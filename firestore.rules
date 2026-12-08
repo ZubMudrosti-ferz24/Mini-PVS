@@ -1,0 +1,349 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'kartashowyar777@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwnerUid(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function chamberDoc(chamberId) {
+      return get(/databases/$(database)/documents/chambers/$(chamberId));
+    }
+
+    function chamberExists(chamberId) {
+      return exists(/databases/$(database)/documents/chambers/$(chamberId));
+    }
+
+    function isChamberOwner(chamberId) {
+      return isVerifiedUser() && chamberExists(chamberId) && chamberDoc(chamberId).data.ownerId == request.auth.uid;
+    }
+
+    function memberPath(chamberId, uid) {
+      return /databases/$(database)/documents/chambers/$(chamberId)/members/$(uid);
+    }
+
+    function isChamberMember(chamberId) {
+      return isVerifiedUser() && (
+        isAdmin() ||
+        isChamberOwner(chamberId) ||
+        exists(memberPath(chamberId, request.auth.uid))
+      );
+    }
+
+    function isChamberEditor(chamberId) {
+      return isVerifiedUser() && (
+        isAdmin() ||
+        isChamberOwner(chamberId) ||
+        (exists(memberPath(chamberId, request.auth.uid)) &&
+          get(memberPath(chamberId, request.auth.uid)).data.role in ['owner', 'editor'])
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'activeChamberId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('activeChamberId' in data) || isValidId(data.activeChamberId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChamber(data) {
+      return data.keys().hasAll(['title', 'serverName', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'serverName', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.serverName is string && data.serverName.size() >= 2 && data.serverName.size() <= 80
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'inviteCode', 'addedBy', 'createdAt'])
+        && data.uid == memberUid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['owner', 'editor', 'analyst']
+        && (!('inviteCode' in data) || isValidId(data.inviteCode))
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInvite(data, chamberId) {
+      return data.keys().hasAll(['chamberId', 'invitedEmail', 'role', 'createdBy', 'active', 'createdAt'])
+        && data.keys().hasOnly(['chamberId', 'invitedEmail', 'role', 'createdBy', 'active', 'createdAt'])
+        && data.chamberId == chamberId
+        && isValidId(data.chamberId)
+        && data.invitedEmail is string && data.invitedEmail.size() >= 1 && data.invitedEmail.size() <= 160
+        && data.role in ['editor', 'analyst']
+        && isValidId(data.createdBy)
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLawAct(data, chamberId) {
+      return data.keys().hasAll([
+          'chamberId', 'title', 'shortCode', 'hierarchyLevel',
+          'editionDate', 'editionStatus', 'articleCount', 'charCount',
+          'chunkCount', 'authorId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'chamberId', 'title', 'shortCode', 'hierarchyLevel',
+          'editionDate', 'editionStatus', 'articleCount', 'charCount',
+          'chunkCount', 'authorId', 'createdAt', 'updatedAt'
+        ])
+        && data.chamberId == chamberId
+        && isValidId(data.chamberId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
+        && data.shortCode is string && data.shortCode.size() >= 1 && data.shortCode.size() <= 40
+        && data.hierarchyLevel is int && data.hierarchyLevel >= 1 && data.hierarchyLevel <= 5
+        && data.editionDate is string && data.editionDate.size() >= 1 && data.editionDate.size() <= 60
+        && data.editionStatus in ['active', 'archived', 'unverified']
+        && data.articleCount is int && data.articleCount >= 0 && data.articleCount <= 5000
+        && data.charCount is int && data.charCount >= 0 && data.charCount <= 10000000
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 50
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLawActChunk(data, chamberId, actId) {
+      return data.keys().hasAll(['chamberId', 'actId', 'chunkIndex', 'content', 'authorId', 'createdAt'])
+        && data.keys().hasOnly(['chamberId', 'actId', 'chunkIndex', 'content', 'authorId', 'createdAt'])
+        && data.chamberId == chamberId
+        && data.actId == actId
+        && isValidId(data.chamberId)
+        && isValidId(data.actId)
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 50
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 400000
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLegalCase(data, chamberId) {
+      return data.keys().hasAll([
+          'chamberId', 'title', 'mode', 'documentType',
+          'inputFacts', 'outputMarkdown', 'citedActs',
+          'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'chamberId', 'title', 'mode', 'documentType',
+          'inputFacts', 'outputMarkdown', 'citedActs',
+          'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.chamberId == chamberId
+        && isValidId(data.chamberId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
+        && data.mode in ['analysis', 'document', 'consultation']
+        && data.documentType is string && data.documentType.size() <= 80
+        && data.inputFacts is string && data.inputFacts.size() >= 1 && data.inputFacts.size() <= 40000
+        && data.outputMarkdown is string && data.outputMarkdown.size() >= 1 && data.outputMarkdown.size() <= 120000
+        && data.citedActs is list && data.citedActs.size() <= 30
+        && (data.citedActs.size() == 0 || (data.citedActs[0] is string && data.citedActs[0].size() <= 200))
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId}/private/profile {
+      allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
+      allow create: if isValidId(userId) && isVerifiedUser() && isOwnerUid(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerifiedUser() && isOwnerUid(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeChamberId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /chambers/{chamberId} {
+      allow get: if isValidId(chamberId) && isChamberMember(chamberId);
+      allow list: if isVerifiedUser() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isValidId(chamberId) && isVerifiedUser()
+        && isValidChamber(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(chamberId) && isVerifiedUser()
+        && isValidChamber(incoming())
+        && (isAdmin() || existing().ownerId == request.auth.uid)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'serverName', 'updatedAt']);
+      allow delete: if isValidId(chamberId) && isVerifiedUser() && (isAdmin() || isChamberOwner(chamberId));
+
+      match /members/{memberUid} {
+        allow get: if isValidId(chamberId) && isValidId(memberUid)
+          && (isOwnerUid(memberUid) || isChamberMember(chamberId));
+        allow list: if isChamberMember(chamberId);
+        allow create: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
+          && chamberExists(chamberId)
+          && isValidMember(incoming(), memberUid)
+          && incoming().createdAt == request.time
+          && (
+            (
+              (isAdmin() || isChamberOwner(chamberId))
+              && incoming().addedBy == request.auth.uid
+            ) || (
+              memberUid == request.auth.uid
+              && incoming().addedBy == request.auth.uid
+              && ('inviteCode' in incoming())
+              && exists(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode))
+              && get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.active == true
+              && get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.role == incoming().role
+              && (
+                get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.invitedEmail == '*' ||
+                get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.invitedEmail == request.auth.token.email
+              )
+            )
+          );
+        allow update: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
+          && isValidMember(incoming(), memberUid)
+          && (isAdmin() || isChamberOwner(chamberId))
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
+        allow delete: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
+          && (isAdmin() || isChamberOwner(chamberId) || isOwnerUid(memberUid));
+      }
+
+      match /invites/{inviteId} {
+        allow get: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
+          && (
+            isAdmin() ||
+            isChamberOwner(chamberId) ||
+            (
+              existing().active == true &&
+              (existing().invitedEmail == '*' || existing().invitedEmail == request.auth.token.email)
+            )
+          );
+        allow list: if isVerifiedUser() && (isAdmin() || isChamberOwner(chamberId));
+        allow create: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
+          && (isAdmin() || isChamberOwner(chamberId))
+          && isValidInvite(incoming(), chamberId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
+          && (isAdmin() || isChamberOwner(chamberId))
+          && isValidInvite(incoming(), chamberId)
+          && incoming().chamberId == existing().chamberId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'invitedEmail']);
+        allow delete: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
+          && (isAdmin() || isChamberOwner(chamberId));
+      }
+
+      match /acts/{actId} {
+        allow get: if isValidId(chamberId) && isValidId(actId) && isChamberMember(chamberId);
+        allow list: if isChamberMember(chamberId);
+        allow create: if isValidId(chamberId) && isValidId(actId)
+          && isChamberEditor(chamberId)
+          && isValidLawAct(incoming(), chamberId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(chamberId) && isValidId(actId)
+          && isChamberEditor(chamberId)
+          && isValidLawAct(incoming(), chamberId)
+          && incoming().chamberId == existing().chamberId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'shortCode', 'hierarchyLevel', 'editionDate',
+            'editionStatus', 'articleCount', 'charCount', 'chunkCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(chamberId) && isValidId(actId) && isChamberEditor(chamberId);
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && isChamberMember(chamberId);
+          allow list: if isChamberMember(chamberId);
+          allow create: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId)
+            && isChamberEditor(chamberId)
+            && exists(/databases/$(database)/documents/chambers/$(chamberId)/acts/$(actId))
+            && isValidLawActChunk(incoming(), chamberId, actId)
+            && incoming().authorId == request.auth.uid
+            && incoming().createdAt == request.time;
+          allow update: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId)
+            && isChamberEditor(chamberId)
+            && isValidLawActChunk(incoming(), chamberId, actId)
+            && incoming().chamberId == existing().chamberId
+            && incoming().actId == existing().actId
+            && incoming().authorId == existing().authorId
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'content']);
+          allow delete: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && isChamberEditor(chamberId);
+        }
+      }
+
+      match /cases/{caseId} {
+        allow get: if isValidId(chamberId) && isValidId(caseId) && isChamberMember(chamberId);
+        allow list: if isChamberMember(chamberId);
+        allow create: if isValidId(chamberId) && isValidId(caseId)
+          && isChamberMember(chamberId)
+          && isValidLegalCase(incoming(), chamberId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(chamberId) && isValidId(caseId)
+          && isChamberMember(chamberId)
+          && (isAdmin() || isChamberOwner(chamberId) || existing().authorId == request.auth.uid)
+          && isValidLegalCase(incoming(), chamberId)
+          && incoming().chamberId == existing().chamberId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'mode', 'documentType', 'inputFacts', 'outputMarkdown', 'citedActs', 'updatedAt'
+          ]);
+        allow delete: if isValidId(chamberId) && isValidId(caseId)
+          && (isAdmin() || isChamberOwner(chamberId) || existing().authorId == request.auth.uid);
+      }
+    }
+  }
+}

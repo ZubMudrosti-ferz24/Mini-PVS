@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private user account metadata isolated from shared chamber documents.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "activeChamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Chamber": {
+      "title": "Chamber",
+      "description": "Shared judicial workspace for the Supreme Court of San Andreas (Majestic RP, Orlando).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "serverName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "serverName", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ChamberMember": {
+      "title": "ChamberMember",
+      "description": "Authorized colleague inside a shared judicial chamber (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["owner", "editor", "analyst"] },
+        "inviteCode": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "addedBy", "createdAt"]
+    },
+    "ChamberInvite": {
+      "title": "ChamberInvite",
+      "description": "Invite record allowing a colleague to join a shared judicial chamber.",
+      "type": "object",
+      "properties": {
+        "chamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitedEmail": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["editor", "analyst"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chamberId", "invitedEmail", "role", "createdBy", "active", "createdAt"]
+    },
+    "LawAct": {
+      "title": "LawAct",
+      "description": "Metadata for an uploaded normative legal act of San Andreas (Orlando).",
+      "type": "object",
+      "properties": {
+        "chamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "shortCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "hierarchyLevel": { "type": "integer" },
+        "editionDate": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "editionStatus": { "type": "string", "enum": ["active", "archived", "unverified"] },
+        "articleCount": { "type": "integer" },
+        "charCount": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "chamberId",
+        "title",
+        "shortCode",
+        "hierarchyLevel",
+        "editionDate",
+        "editionStatus",
+        "articleCount",
+        "charCount",
+        "chunkCount",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LawActChunk": {
+      "title": "LawActChunk",
+      "description": "Text chunk of a normative legal act stored under acts/{actId}/chunks to support large corpora.",
+      "type": "object",
+      "properties": {
+        "chamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunkIndex": { "type": "integer" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 400000 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chamberId", "actId", "chunkIndex", "content", "authorId", "createdAt"]
+    },
+    "LegalCase": {
+      "title": "LegalCase",
+      "description": "Saved legal analysis, consultation, or judicial act draft.",
+      "type": "object",
+      "properties": {
+        "chamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "mode": { "type": "string", "enum": ["analysis", "document", "consultation"] },
+        "documentType": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "inputFacts": { "type": "string", "minLength": 1, "maxLength": 40000 },
+        "outputMarkdown": { "type": "string", "minLength": 1, "maxLength": 120000 },
+        "citedActs": { "type": "array" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "chamberId",
+        "title",
+        "mode",
+        "documentType",
+        "inputFacts",
+        "outputMarkdown",
+        "citedActs",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Private profile and email isolation for a user."
+    },
+    "/chambers/{chamberId}": {
+      "schema": { "$ref": "#/entities/Chamber" },
+      "description": "Shared judicial chamber metadata."
+    },
+    "/chambers/{chamberId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ChamberMember" },
+      "description": "Chamber membership roster with roles (owner, editor, analyst)."
+    },
+    "/chambers/{chamberId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/ChamberInvite" },
+      "description": "Invite tokens enabling invited colleagues to join the chamber."
+    },
+    "/chambers/{chamberId}/acts/{actId}": {
+      "schema": { "$ref": "#/entities/LawAct" },
+      "description": "Catalog of normative legal acts for San Andreas (Orlando)."
+    },
+    "/chambers/{chamberId}/acts/{actId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/LawActChunk" },
+      "description": "Text chunks of large normative legal acts."
+    },
+    "/chambers/{chamberId}/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/LegalCase" },
+      "description": "Saved case analyses, consultations, and judicial act drafts."
+    }
+  }
+}

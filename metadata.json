@@ -1,0 +1,6 @@
+{
+  "name": "Аналитик ВС · San Andreas (Orlando)",
+  "description": "Независимый юридический аналитик и помощник Председателя Верховного суда штата San Andreas (Majestic RP, Orlando) с общей базой НПА.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const blueprint = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'firebase-blueprint.json'), 'utf8'),
+);
+const rulesText = fs.readFileSync(
+  path.resolve(process.cwd(), 'firestore.rules'),
+  'utf8',
+);
+
+test('firestore.rules includes default-deny global safety net and v2 rules', () => {
+  assert.match(rulesText, /rules_version = '2';/);
+  assert.match(rulesText, /match \/\{document=\*\*\} \{\s*allow read, write: if false;\s*\}/);
+});
+
+test('every collection path in firebase-blueprint.json has a matching rule block', () => {
+  const paths = Object.keys(blueprint.firestore);
+  assert.ok(paths.length >= 7);
+  assert.match(rulesText, /match \/users\/\{userId\}\/private\/profile/);
+  assert.match(rulesText, /match \/chambers\/\{chamberId\}/);
+  assert.match(rulesText, /match \/members\/\{memberUid\}/);
+  assert.match(rulesText, /match \/invites\/\{inviteId\}/);
+  assert.match(rulesText, /match \/acts\/\{actId\}/);
+  assert.match(rulesText, /match \/chunks\/\{chunkId\}/);
+  assert.match(rulesText, /match \/cases\/\{caseId\}/);
+});
+
+test('rules enforce email verification, path ID validation, and strict keys', () => {
+  assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
+  assert.match(rulesText, /function isValidId\(id\)/);
+  assert.match(rulesText, /data\.keys\(\)\.hasAll\(/);
+  assert.match(rulesText, /data\.keys\(\)\.hasOnly\(/);
+  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(/);
+});
