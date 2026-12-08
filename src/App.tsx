@@ -9,26 +9,33 @@ import {
   fetchChamberAccess,
   fetchChamberActs,
   fetchChamberCases,
+  fetchChamberCharter,
   loadLocalActs,
   loadLocalCases,
+  loadLocalCharter,
   makeSafeId,
   revokeChamberInvite,
   saveChamberAct,
   saveChamberCase,
+  saveChamberCharter,
   saveLocalActs,
   saveLocalCases,
+  saveLocalCharter,
   type ChamberSummary,
 } from './services/chamberService';
 import type {
   AnalysisMode,
   ChamberInvite,
   ChamberMember,
+  CharterConfig,
   EditionStatus,
   HierarchyLevel,
   LawAct,
   LegalCaseRecord,
   MatchedArticleRef,
+  ThemeMode,
 } from './types/legal';
+import { createDefaultCharterConfig } from './utils/defaultCharter';
 import { parseLegislationText } from './utils/legalParser';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar, type NavTab } from './components/TopBar';
@@ -37,6 +44,18 @@ import { LegislationRegistry } from './components/LegislationRegistry';
 import { CaseArchive } from './components/CaseArchive';
 import { RulesCharterView } from './components/RulesCharterView';
 import { ColleagueAccessModal } from './components/ColleagueAccessModal';
+
+const THEME_STORAGE_KEY = 'vs_orlando_theme_v1';
+
+function getInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'dark';
+}
 
 function getInviteFromUrl(): { chamberId: string; inviteCode: string } | null {
   const params = new URLSearchParams(window.location.search);
@@ -50,6 +69,7 @@ function getInviteFromUrl(): { chamberId: string; inviteCode: string } | null {
 
 function AppContent() {
   const [activeTab, setActiveTab] = useState<NavTab>('workbench');
+  const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [chamber, setChamber] = useState<ChamberSummary | null>(null);
@@ -59,6 +79,7 @@ function AppContent() {
 
   const [acts, setActs] = useState<LawAct[]>([]);
   const [cases, setCases] = useState<LegalCaseRecord[]>([]);
+  const [charter, setCharter] = useState<CharterConfig>(() => createDefaultCharterConfig());
   const [members, setMembers] = useState<ChamberMember[]>([]);
   const [invites, setInvites] = useState<ChamberInvite[]>([]);
   const [selectedCase, setSelectedCase] = useState<LegalCaseRecord | null>(null);
@@ -66,6 +87,25 @@ function AppContent() {
   const [pendingInvite] = useState<{ chamberId: string; inviteCode: string } | null>(() =>
     getInviteFromUrl(),
   );
+
+  // Sync theme class on <html> and persist
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   // Startup connection validation
   useEffect(() => {
@@ -91,6 +131,7 @@ function AppContent() {
       setInvites([]);
       setActs(loadLocalActs());
       setCases(loadLocalCases());
+      setCharter(loadLocalCharter());
       return;
     }
 
@@ -104,15 +145,17 @@ function AppContent() {
         if (cancelled) return;
         setChamber(activeChamber);
 
-        const [loadedActs, loadedCases, accessData] = await Promise.all([
+        const [loadedActs, loadedCases, loadedCharter, accessData] = await Promise.all([
           fetchChamberActs(activeChamber.id),
           fetchChamberCases(activeChamber.id),
+          fetchChamberCharter(activeChamber.id),
           fetchChamberAccess(activeChamber.id, activeChamber.myRole === 'owner'),
         ]);
 
         if (cancelled) return;
         setActs(loadedActs);
         setCases(loadedCases);
+        setCharter(loadedCharter);
         setMembers(accessData.members);
         setInvites(accessData.invites);
 
@@ -288,6 +331,23 @@ function AppContent() {
     [user, chamber],
   );
 
+  const handleSaveCharter = useCallback(
+    async (next: Omit<CharterConfig, 'updatedAtMs'>) => {
+      if (user && chamber) {
+        const saved = await saveChamberCharter(chamber.id, next, user.uid);
+        setCharter(saved);
+        return;
+      }
+      const localNext: CharterConfig = {
+        ...next,
+        updatedAtMs: Date.now(),
+      };
+      saveLocalCharter(localNext);
+      setCharter(localNext);
+    },
+    [user, chamber],
+  );
+
   const handleCreateInvite = useCallback(
     async (invitedEmail: string, role: 'editor' | 'analyst') => {
       if (!user || !chamber) {
@@ -312,38 +372,46 @@ function AppContent() {
   const canEditLaws = !user || !chamber ? true : chamber.myRole !== 'analyst';
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#121215] text-slate-900 dark:text-[#F3F4F6] transition-colors">
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenAccessModal={() => setAccessModalOpen(true)}
         isSignedIn={Boolean(user)}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
-      {/* Contextual Cloud / Invite Banner */}
-      {authReady && (
-        <div className="bg-white border-b border-slate-200">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            {user ? (
-              <span>
-                Общая база: <strong className="font-medium text-slate-900">{chamber?.title || 'Подключение...'}</strong> · {user.email}
-              </span>
-            ) : (
-              <span>
-                {pendingInvite
-                  ? 'Вы открыли пригласительную ссылку коллеги. Войдите через Google, чтобы подключиться к общей базе законов.'
-                  : 'Локальный режим · данные сохраняются в этом браузере. Войдите через Google для общей базы с другом.'}
-              </span>
-            )}
-            {syncLoading && <span className="font-mono-tabular">Синхронизация с облаком...</span>}
+      {/* Invite Banner (only shown when colleague opens an invite link before signing in) */}
+      {authReady && !user && pendingInvite && (
+        <div className="bg-white dark:bg-[#19191D] border-b border-slate-200 dark:border-[#2A2A32]">
+          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 dark:text-[#D4D4D8]">
+            <span>
+              Вы открыли пригласительную ссылку коллеги. Войдите через Google, чтобы подключиться к общей базе законов.
+            </span>
+            <button
+              type="button"
+              onClick={() => setAccessModalOpen(true)}
+              className="text-xs font-medium text-[#D9165E] dark:text-[#F43F85] hover:underline whitespace-nowrap shrink-0"
+            >
+              Войти
+            </button>
           </div>
         </div>
       )}
 
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {syncLoading && user && acts.length === 0 ? (
+          <div className="py-12 text-center text-sm text-slate-500 dark:text-[#9CA3AF]">
+            Загрузка базы...
+          </div>
+        ) : null}
+
         {activeTab === 'workbench' && (
           <LegalWorkbench
             acts={acts}
+            actsReady={authReady && !syncLoading}
+            charter={charter}
             selectedCase={selectedCase}
             onSaveCase={handleSaveCase}
             onNavigateToLaws={() => setActiveTab('laws')}
@@ -370,15 +438,19 @@ function AppContent() {
           />
         )}
 
-        {activeTab === 'rules' && <RulesCharterView />}
+        {activeTab === 'rules' && (
+          <RulesCharterView
+            charter={charter}
+            canEdit={canEditLaws}
+            onSaveCharter={handleSaveCharter}
+          />
+        )}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-slate-500">
-          <span>
-            Материалы носят вымышленный характер для ролевой игры · Majestic Role Play, сервер Orlando
-          </span>
-          <span>Верховный суд штата San Andreas</span>
+      <footer className="border-t border-slate-200 dark:border-[#2A2A32] bg-white dark:bg-[#19191D]">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#9CA3AF]">
+          <span>Верховный суд штата San Andreas · Majestic Role Play, сервер Orlando</span>
+          <span>Материалы для ролевой игры</span>
         </div>
       </footer>
 

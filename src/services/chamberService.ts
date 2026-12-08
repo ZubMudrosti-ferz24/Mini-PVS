@@ -17,10 +17,13 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { createDemoSeedActs, createDemoSeedCases } from '../data/seedLegislation';
+import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import type {
   ChamberInvite,
   ChamberMember,
   ChamberRole,
+  CharterConfig,
+  CharterMode,
   EditionStatus,
   HierarchyLevel,
   LawAct,
@@ -34,6 +37,7 @@ import {
 
 const LOCAL_ACTS_KEY = 'vs_orlando_acts_v1';
 const LOCAL_CASES_KEY = 'vs_orlando_cases_v1';
+const LOCAL_CHARTER_KEY = 'vs_orlando_charter_v1';
 
 export interface ChamberSummary {
   id: string;
@@ -92,6 +96,30 @@ export function loadLocalCases(): LegalCaseRecord[] {
 
 export function saveLocalCases(cases: LegalCaseRecord[]): void {
   localStorage.setItem(LOCAL_CASES_KEY, JSON.stringify(cases));
+}
+
+export function loadLocalCharter(): CharterConfig {
+  try {
+    const raw = localStorage.getItem(LOCAL_CHARTER_KEY);
+    if (!raw) return createDefaultCharterConfig();
+    const parsed = JSON.parse(raw) as Partial<CharterConfig>;
+    const mode: CharterMode =
+      parsed.mode === 'custom_replace' || parsed.mode === 'custom_append'
+        ? parsed.mode
+        : 'default';
+    return {
+      mode,
+      title: String(parsed.title || createDefaultCharterConfig().title).slice(0, 160),
+      content: String(parsed.content || '').slice(0, 80_000),
+      updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : Date.now(),
+    };
+  } catch {
+    return createDefaultCharterConfig();
+  }
+}
+
+export function saveLocalCharter(charter: CharterConfig): void {
+  localStorage.setItem(LOCAL_CHARTER_KEY, JSON.stringify(charter));
 }
 
 // --- Firestore Cloud Chamber Persistence ---
@@ -605,5 +633,71 @@ export async function revokeChamberInvite(chamberId: string, inviteId: string): 
     await deleteDoc(doc(db, 'chambers', chamberId, 'invites', inviteId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, invitePath);
+  }
+}
+
+export async function fetchChamberCharter(chamberId: string): Promise<CharterConfig> {
+  const charterPath = `chambers/${chamberId}/settings/charter`;
+  try {
+    const snap = await getDoc(doc(db, 'chambers', chamberId, 'settings', 'charter'));
+    if (!snap.exists()) {
+      return createDefaultCharterConfig();
+    }
+    const data = snap.data();
+    const mode: CharterMode =
+      data.mode === 'custom_replace' || data.mode === 'custom_append'
+        ? data.mode
+        : 'default';
+    return {
+      mode,
+      title: String(data.title || createDefaultCharterConfig().title),
+      content: String(data.content || ''),
+      updatedAtMs: toMillis(data.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, charterPath);
+  }
+}
+
+export async function saveChamberCharter(
+  chamberId: string,
+  charter: Omit<CharterConfig, 'updatedAtMs'>,
+  uid: string,
+): Promise<CharterConfig> {
+  const charterPath = `chambers/${chamberId}/settings/charter`;
+  try {
+    const ref = doc(db, 'chambers', chamberId, 'settings', 'charter');
+    const existingSnap = await getDoc(ref);
+    const safeTitle = (charter.title.trim() || 'Пользовательское ТЗ').slice(0, 160);
+    const safeContent = charter.content.slice(0, 80_000);
+
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        mode: charter.mode,
+        title: safeTitle,
+        content: safeContent,
+        authorId: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        chamberId,
+        mode: charter.mode,
+        title: safeTitle,
+        content: safeContent,
+        authorId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      mode: charter.mode,
+      title: safeTitle,
+      content: safeContent,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, charterPath);
   }
 }

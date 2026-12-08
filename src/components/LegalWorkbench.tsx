@@ -11,6 +11,7 @@ import {
 import {
   DOCUMENT_TYPES,
   type AnalysisMode,
+  type CharterConfig,
   type LawAct,
   type LegalCaseRecord,
   type MatchedArticleRef,
@@ -20,6 +21,8 @@ import { LegalOutputRenderer } from './LegalOutputRenderer';
 
 interface LegalWorkbenchProps {
   acts: LawAct[];
+  actsReady: boolean;
+  charter: CharterConfig;
   selectedCase: LegalCaseRecord | null;
   onSaveCase: (payload: {
     id?: string;
@@ -48,12 +51,14 @@ interface AnalyzeResponse {
 
 const MODE_OPTIONS: Array<{ id: AnalysisMode; label: string }> = [
   { id: 'analysis', label: 'Правовой анализ' },
-  { id: 'document', label: 'Проект судебного акта' },
-  { id: 'consultation', label: 'Консультация по тексту' },
+  { id: 'document', label: 'Проект акта' },
+  { id: 'consultation', label: 'Консультация' },
 ];
 
 export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   acts,
+  actsReady,
+  charter,
   selectedCase,
   onSaveCase,
   onNavigateToLaws,
@@ -80,7 +85,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const [formError, setFormError] = useState<string>('');
   const [apiError, setApiError] = useState<string>('');
 
-  // Sync when user opens a saved case from Archive
   React.useEffect(() => {
     if (selectedCase) {
       setMode(selectedCase.mode);
@@ -96,7 +100,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
   const activeActsCount = acts.filter((a) => a.editionStatus !== 'archived').length;
   const totalArticles = acts.reduce((sum, a) => sum + a.articleCount, 0);
-  const totalChars = acts.reduce((sum, a) => sum + a.charCount, 0);
+  const hasCustomCharter = charter.mode !== 'default' && charter.content.trim().length > 0;
 
   const handleFillSample = () => {
     setFormError('');
@@ -130,6 +134,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           query,
           extraNotes,
           includeArchived,
+          charter: hasCustomCharter ? charter : null,
           acts: acts.map((a) => ({
             id: a.id,
             chamberId: a.chamberId,
@@ -244,30 +249,34 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   return (
     <section aria-label="Рабочее место аналитика" className="space-y-6">
       {/* Workspace Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-[#2A2A33]">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 text-balance">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white text-balance">
             Судебная аналитика и подготовка актов
           </h1>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-slate-600">
-            <span>Majestic Role Play · Сервер Orlando</span>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-[#A1A1AA]">
+            <span>Сервер Orlando</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-tabular">
-              Активных НПА: {activeActsCount} ({acts.length} всего)
+              НПА: {activeActsCount}
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-tabular">Статей: {totalArticles}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-tabular">
-              Объём: {Math.round(totalChars / 1000)} тыс. симв.
-            </span>
+            {hasCustomCharter && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[#D9165E] dark:text-[#F43F85] font-medium">
+                  ТЗ: {charter.title}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
         <div
           role="tablist"
           aria-label="Режим работы аналитика"
-          className="inline-flex max-w-full overflow-x-auto items-center p-1 bg-slate-100 border border-slate-200 rounded-lg self-start lg:self-auto"
+          className="inline-flex max-w-full overflow-x-auto items-center p-1 bg-slate-100 dark:bg-[#141418] border border-slate-200 dark:border-[#2A2A33] rounded-lg self-start lg:self-auto"
         >
           {MODE_OPTIONS.map((opt) => {
             const active = mode === opt.id;
@@ -280,8 +289,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 onClick={() => setMode(opt.id)}
                 className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-[#272730] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {opt.label}
@@ -291,18 +300,18 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         </div>
       </div>
 
-      {acts.length === 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 text-sm text-amber-900">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+      {actsReady && acts.length === 0 && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-sm text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
             <span>
-              В базе пока нет ни одного нормативного акта штата San Andreas (Orlando). Аналитик не сможет ссылаться на нормы и будет ставить пометку проверки.
+              В базе пока нет нормативных актов Orlando. Загрузите кодексы и законы для точных ссылок.
             </span>
           </div>
           <button
             type="button"
             onClick={onNavigateToLaws}
-            className="px-3.5 py-1.5 text-xs font-medium bg-amber-900 text-white rounded-md hover:bg-amber-800 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+            className="px-3.5 py-1.5 text-xs font-medium bg-amber-900 dark:bg-amber-700 text-white rounded-md hover:bg-amber-800 dark:hover:bg-amber-600 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
           >
             Загрузить законы
           </button>
@@ -315,46 +324,46 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between gap-4"
+          className="lg:col-span-5 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                 Материалы дела и запрос
               </h2>
               <button
                 type="button"
                 onClick={handleFillSample}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2 whitespace-nowrap shrink-0"
+                className="text-xs font-medium text-slate-600 dark:text-[#A1A1AA] hover:text-[#D9165E] dark:hover:text-[#F43F85] underline underline-offset-2 whitespace-nowrap shrink-0"
               >
                 Пример фабулы
               </button>
             </div>
 
             <div>
-              <label htmlFor="case-title" className="block text-xs font-medium text-slate-700 mb-1.5">
-                Название дела или запроса (для архива)
+              <label htmlFor="case-title" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                Название дела (для архива)
               </label>
               <input
                 id="case-title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Например: Иск №412 — оспаривание увольнения из FIB"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+                placeholder="Иск №412 — оспаривание увольнения"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E]"
               />
             </div>
 
             {mode === 'document' && (
               <div>
-                <label htmlFor="doc-type" className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Вид судебного или юридического акта
+                <label htmlFor="doc-type" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                  Вид судебного акта
                 </label>
                 <select
                   id="doc-type"
                   value={documentType}
                   onChange={(e) => setDocumentType(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E]"
                 >
                   {DOCUMENT_TYPES.map((dt) => (
                     <option key={dt} value={dt}>
@@ -366,10 +375,10 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             )}
 
             <div>
-              <label htmlFor="case-facts" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="case-facts" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
                 {mode === 'consultation'
-                  ? 'Текст проекта документа или правовой позиции для проверки *'
-                  : 'Обстоятельства дела, доводы сторон и доказательства *'}
+                  ? 'Текст проекта документа или позиции *'
+                  : 'Обстоятельства дела, доводы и доказательства *'}
               </label>
               <textarea
                 id="case-facts"
@@ -382,24 +391,24 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 }}
                 placeholder={
                   mode === 'consultation'
-                    ? 'Вставьте черновик иска, постановления, ходатайства или опишите позицию, которую нужно проверить...'
-                    : 'Опишите установленные факты, заявления сторон, имеющиеся доказательства (бодикамеры, протоколы, свидетели) и поставленный перед судом вопрос...'
+                    ? 'Вставьте черновик иска, постановления, ходатайства или правовую позицию...'
+                    : 'Опишите установленные факты, заявления сторон, имеющиеся доказательства и вопрос...'
                 }
-                className="w-full px-3 py-2.5 text-sm leading-relaxed bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900 resize-y"
+                className="w-full px-3 py-2.5 text-sm leading-relaxed bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E] resize-y"
               />
             </div>
 
             <div>
-              <label htmlFor="case-notes" className="block text-xs font-medium text-slate-700 mb-1.5">
-                Дополнительные уточнения или реквизиты дела (необязательно)
+              <label htmlFor="case-notes" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                Уточнения или реквизиты (необязательно)
               </label>
               <textarea
                 id="case-notes"
                 rows={3}
                 value={extraNotes}
                 onChange={(e) => setExtraNotes(e.target.value)}
-                placeholder="Дата заседания, состав суда, конкретные вопросы к аналитику или ссылки на номера статей..."
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900 resize-y"
+                placeholder="Дата, состав суда, номера статей..."
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E] resize-y"
               />
             </div>
 
@@ -409,28 +418,25 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 type="checkbox"
                 checked={includeArchived}
                 onChange={(e) => setIncludeArchived(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                className="h-4 w-4 rounded border-slate-300 dark:border-[#3A3A46] accent-[#D9165E]"
               />
-              <label htmlFor="include-archived" className="text-xs text-slate-700">
-                Включать устаревшие (архивные) редакции актов для сверки коллизий во времени
+              <label htmlFor="include-archived" className="text-xs text-slate-700 dark:text-[#A1A1AA]">
+                Учитывать архивные редакции актов
               </label>
             </div>
 
             {formError && (
-              <p role="alert" className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+              <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md px-3 py-2">
                 {formError}
               </p>
             )}
           </div>
 
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
-            <span className="text-xs text-slate-500">
-              Строго по базе Orlando · без штампов ИИ
-            </span>
+          <div className="pt-3 border-t border-slate-100 dark:border-[#272730] flex items-center justify-end">
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto px-5 py-2.5 text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
               {loading
                 ? 'Идёт правовой разбор...'
@@ -444,22 +450,22 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         </form>
 
         {/* Right: Output Document Sheet */}
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-5 sm:p-6 flex flex-col justify-between min-h-[540px]">
+        <div className="lg:col-span-7 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 sm:p-6 flex flex-col justify-between min-h-[540px]">
           <div className="flex flex-col flex-1">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-[#2A2A33]">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                   {mode === 'document'
                     ? 'Проект судебного документа'
                     : mode === 'consultation'
                     ? 'Заключение по результатам проверки'
-                    : 'Правовое заключение аналитика'}
+                    : 'Правовое заключение'}
                 </h2>
                 {contextMeta && (
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-[#9CA3AF] mt-0.5">
                     {contextMeta.usedFullCorpus
-                      ? `Передан весь актуальный корпус (${contextMeta.includedActTitles.length} НПА)`
-                      : `Подобраны релевантные статьи из ${contextMeta.includedActTitles.length} НПА`}
+                      ? `Актуальный корпус (${contextMeta.includedActTitles.length} НПА)`
+                      : `Статьи из ${contextMeta.includedActTitles.length} НПА`}
                   </p>
                 )}
               </div>
@@ -470,7 +476,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     type="button"
                     onClick={handleHumanize}
                     disabled={humanizing}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200/70 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-slate-100 dark:bg-[#23232A] border border-slate-200 dark:border-[#343440] rounded-md hover:bg-slate-200/70 dark:hover:bg-[#2D2D36] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${humanizing ? 'animate-spin' : ''}`} aria-hidden="true" />
                     {humanizing ? 'Правка...' : 'Убрать штампы ИИ'}
@@ -478,24 +484,24 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36] transition-colors whitespace-nowrap shrink-0"
                   >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
                     {copied ? 'Скопировано' : 'Скопировать'}
                   </button>
                   <button
                     type="button"
                     onClick={handleDownloadTxt}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36] transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    Скачать .txt
+                    .txt
                   </button>
                   <button
                     type="button"
                     onClick={handleSave}
                     disabled={saving}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
                     {savedNotice ? 'Сохранено' : saving ? 'Сохранение...' : 'В архив'}
@@ -505,13 +511,13 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             </div>
 
             {apiError && (
-              <div role="alert" className="mb-4 p-3.5 bg-red-50 border border-red-200 rounded-md text-sm text-red-800">
+              <div role="alert" className="mb-4 p-3.5 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md text-sm text-red-800 dark:text-red-300">
                 {apiError}
               </div>
             )}
 
             {contextMeta?.warnings && contextMeta.warnings.length > 0 && (
-              <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 space-y-1">
+              <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 rounded-md text-xs text-amber-900 dark:text-amber-200 space-y-1">
                 {contextMeta.warnings.map((w, idx) => (
                   <p key={idx}>{w}</p>
                 ))}
@@ -520,13 +526,13 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
             {loading ? (
               <div className="space-y-3 py-4" aria-busy="true" aria-label="Формирование заключения">
-                <div className="h-5 w-1/3 bg-slate-100 rounded" />
-                <div className="h-4 w-full bg-slate-100 rounded" />
-                <div className="h-4 w-11/12 bg-slate-100 rounded" />
-                <div className="h-4 w-4/5 bg-slate-100 rounded" />
-                <div className="h-5 w-2/5 bg-slate-100 rounded mt-6" />
-                <div className="h-4 w-full bg-slate-100 rounded" />
-                <div className="h-4 w-10/12 bg-slate-100 rounded" />
+                <div className="h-5 w-1/3 bg-slate-100 dark:bg-[#272730] rounded" />
+                <div className="h-4 w-full bg-slate-100 dark:bg-[#272730] rounded" />
+                <div className="h-4 w-11/12 bg-slate-100 dark:bg-[#272730] rounded" />
+                <div className="h-4 w-4/5 bg-slate-100 dark:bg-[#272730] rounded" />
+                <div className="h-5 w-2/5 bg-slate-100 dark:bg-[#272730] rounded mt-6" />
+                <div className="h-4 w-full bg-slate-100 dark:bg-[#272730] rounded" />
+                <div className="h-4 w-10/12 bg-slate-100 dark:bg-[#272730] rounded" />
               </div>
             ) : output ? (
               <div className="flex-1 overflow-y-auto pr-1">
@@ -534,12 +540,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4">
-                <FileText className="w-9 h-9 text-slate-300 mb-3" aria-hidden="true" />
-                <p className="text-sm font-medium text-slate-800 max-w-md">
-                  Опишите обстоятельства дела или вставьте проект документа слева, чтобы получить беспристрастный разбор по базе НПА штата San Andreas (Orlando).
-                </p>
-                <p className="text-xs text-slate-500 mt-2 max-w-md">
-                  Аналитик опирается только на загруженные вами кодексы и законы, отмечает пробелы пометкой [ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ] и пишет живым сухим языком без нейросетевых штампов.
+                <FileText className="w-8 h-8 text-slate-300 dark:text-[#3A3A46] mb-3" aria-hidden="true" />
+                <p className="text-sm text-slate-600 dark:text-[#A1A1AA] max-w-md">
+                  Заполните фабулу дела или вставьте проект документа слева, чтобы получить разбор по базе НПА Orlando.
                 </p>
               </div>
             )}
@@ -547,26 +550,22 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
           {/* Style Audit & Matched Context Footer */}
           {(styleAudit || (contextMeta && contextMeta.matchedRefs.length > 0)) && (
-            <div className="mt-5 pt-3.5 border-t border-slate-200 space-y-2 text-xs text-slate-600">
+            <div className="mt-5 pt-3.5 border-t border-slate-200 dark:border-[#2A2A33] space-y-1.5 text-xs text-slate-600 dark:text-[#9CA3AF]">
               {styleAudit && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className={styleAudit.clean ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
+                  <span className={styleAudit.clean ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-300 font-medium'}>
                     {styleAudit.clean
-                      ? 'Проверка стиля: клише ИИ не обнаружены'
-                      : `Обнаружены речевые маркеры ИИ (${styleAudit.foundCliches.join(', ') || 'избыток тире'}) — нажмите «Убрать штампы ИИ»`}
+                      ? 'Стиль: клише не обнаружены'
+                      : `Найдены маркеры ИИ (${styleAudit.foundCliches.join(', ') || 'избыток тире'})`}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">Слов: {styleAudit.wordCount}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular">
-                    Длинных тире на 100 слов: {styleAudit.emDashPer100Words}
-                  </span>
                 </div>
               )}
 
               {contextMeta && contextMeta.matchedRefs.length > 0 && (
-                <div className="text-slate-500">
-                  <span className="font-medium text-slate-700">Использованные статьи базы: </span>
+                <div>
+                  <span className="font-medium text-slate-700 dark:text-[#D4D4D8]">Нормы: </span>
                   {contextMeta.matchedRefs
                     .slice(0, 6)
                     .map((r) => `${r.shortCode} ${r.articleNumber}`)

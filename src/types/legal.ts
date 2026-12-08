@@ -6,6 +6,17 @@ export type AnalysisMode = 'analysis' | 'document' | 'consultation';
 
 export type ChamberRole = 'owner' | 'editor' | 'analyst';
 
+export type ThemeMode = 'dark' | 'light';
+
+export type CharterMode = 'default' | 'custom_replace' | 'custom_append';
+
+export interface CharterConfig {
+  mode: CharterMode;
+  title: string;
+  content: string;
+  updatedAtMs: number;
+}
+
 export const HIERARCHY_LABELS: Record<HierarchyLevel, string> = {
   1: '1. Конституция штата',
   2: '2. Кодексы и конституционные законы',

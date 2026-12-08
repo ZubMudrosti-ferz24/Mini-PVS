@@ -1,4 +1,6 @@
 import React from 'react';
+import { Moon, Sun } from 'lucide-react';
+import type { ThemeMode } from '../types/legal';
 
 export type NavTab = 'workbench' | 'laws' | 'archive' | 'rules';
 
@@ -7,6 +9,8 @@ interface TopBarProps {
   onSelectTab: (tab: NavTab) => void;
   onOpenAccessModal: () => void;
   isSignedIn: boolean;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -21,14 +25,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectTab,
   onOpenAccessModal,
   isSignedIn,
+  theme,
+  onToggleTheme,
 }) => {
   return (
-    <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
+    <header className="sticky top-0 z-30 bg-white dark:bg-[#19191D] border-b border-slate-200 dark:border-[#2A2A32]">
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
         <button
           type="button"
           onClick={() => onSelectTab('workbench')}
-          className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left hover:text-slate-700 transition-colors"
+          className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 text-left hover:text-[#D9165E] dark:hover:text-[#F43F85] transition-colors"
         >
           Верховный суд · Orlando
         </button>
@@ -46,8 +52,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onClick={() => onSelectTab(item.id)}
                 className={`py-1.5 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                   active
-                    ? 'border-slate-900 text-slate-900'
-                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                    ? 'border-[#D9165E] dark:border-[#E11D67] text-slate-900 dark:text-white'
+                    : 'border-transparent text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-[#3A3A46]'
                 }`}
               >
                 {item.label}
@@ -56,11 +62,25 @@ export const TopBar: React.FC<TopBarProps> = ({
           })}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
+            title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-md border border-slate-200 dark:border-[#2E2E38] bg-slate-50 dark:bg-[#23232A] text-slate-700 dark:text-[#E4E4E7] hover:bg-slate-100 dark:hover:bg-[#2D2D36] transition-colors shrink-0"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Moon className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onOpenAccessModal}
-            className="px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md transition-colors whitespace-nowrap shrink-0"
           >
             {isSignedIn ? (
               'Доступ коллеги'
@@ -77,7 +97,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Compact mobile navigation row */}
       <nav
         aria-label="Мобильная навигация"
-        className="md:hidden flex items-center gap-4 px-4 py-2 border-t border-slate-100 overflow-x-auto"
+        className="md:hidden flex items-center gap-4 px-4 py-2 border-t border-slate-100 dark:border-[#24242C] overflow-x-auto"
       >
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
@@ -88,8 +108,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onSelectTab(item.id)}
               className={`text-xs font-medium whitespace-nowrap shrink-0 pb-1 border-b-2 ${
                 active
-                  ? 'border-slate-900 text-slate-900'
-                  : 'border-transparent text-slate-600'
+                  ? 'border-[#D9165E] dark:border-[#E11D67] text-slate-900 dark:text-white'
+                  : 'border-transparent text-slate-600 dark:text-[#A1A1AA]'
               }`}
             >
               {item.label}

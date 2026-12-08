@@ -19,6 +19,26 @@ test('buildSystemInstruction switches instructions for judicial document draftin
   assert.match(consultPrompt, /КОНСУЛЬТАЦИЯ ПО ТЕКСТУ/);
 });
 
+test('buildSystemInstruction injects custom TZ in replace and append modes', () => {
+  const replacePrompt = buildSystemInstruction('analysis', '', {
+    mode: 'custom_replace',
+    title: 'Регламент Апелляции v2',
+    content: 'Всегда начинать ответ со сводки процессуальных сроков.',
+  });
+  assert.match(replacePrompt, /ПОЛЬЗОВАТЕЛЬСКИЙ РЕГЛАМЕНТ \(ТЗ: Регламент Апелляции v2\)/);
+  assert.match(replacePrompt, /Всегда начинать ответ со сводки процессуальных сроков\./);
+  assert.doesNotMatch(replacePrompt, /I\. ИСТОЧНИКИ ПРАВА:/);
+
+  const appendPrompt = buildSystemInstruction('analysis', '', {
+    mode: 'custom_append',
+    title: 'Доп. правила',
+    content: 'Проверять полномочия прокурора отдельно.',
+  });
+  assert.match(appendPrompt, /I\. ИСТОЧНИКИ ПРАВА:/);
+  assert.match(appendPrompt, /ДОПОЛНИТЕЛЬНЫЕ ТРЕБОВАНИЯ ПОЛЬЗОВАТЕЛЬСКОГО ТЗ \(Доп\. правила\)/);
+  assert.match(appendPrompt, /Проверять полномочия прокурора отдельно\./);
+});
+
 test('buildAnalyzeUserPrompt combines legislation context with case query', () => {
   const userPrompt = buildAnalyzeUserPrompt({
     legalContextText: '=== РЕЕСТР ===\nУК SA',

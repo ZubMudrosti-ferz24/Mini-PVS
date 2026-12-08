@@ -132,6 +132,21 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ChamberCharter": {
+      "title": "ChamberCharter",
+      "description": "Custom or default system charter (TZ) configuration shared within a judicial chamber.",
+      "type": "object",
+      "properties": {
+        "chamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "enum": ["default", "custom_replace", "custom_append"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "content": { "type": "string", "minLength": 0, "maxLength": 80000 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chamberId", "mode", "title", "content", "authorId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -162,6 +177,10 @@
     "/chambers/{chamberId}/cases/{caseId}": {
       "schema": { "$ref": "#/entities/LegalCase" },
       "description": "Saved case analyses, consultations, and judicial act drafts."
+    },
+    "/chambers/{chamberId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ChamberCharter" },
+      "description": "Shared chamber settings including custom system TZ charter."
     }
   }
 }

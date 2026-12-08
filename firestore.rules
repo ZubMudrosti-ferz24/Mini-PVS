@@ -183,6 +183,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidChamberCharter(data, chamberId) {
+      return data.keys().hasAll(['chamberId', 'mode', 'title', 'content', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['chamberId', 'mode', 'title', 'content', 'authorId', 'createdAt', 'updatedAt'])
+        && data.chamberId == chamberId
+        && isValidId(data.chamberId)
+        && data.mode in ['default', 'custom_replace', 'custom_append']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.content is string && data.content.size() <= 80000
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId}/private/profile {
       allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
@@ -343,6 +356,28 @@ service cloud.firestore {
           ]);
         allow delete: if isValidId(chamberId) && isValidId(caseId)
           && (isAdmin() || isChamberOwner(chamberId) || existing().authorId == request.auth.uid);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isValidId(chamberId) && settingId == 'charter' && isChamberMember(chamberId);
+        allow list: if false;
+        allow create: if isValidId(chamberId) && settingId == 'charter'
+          && isChamberEditor(chamberId)
+          && isValidChamberCharter(incoming(), chamberId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(chamberId) && settingId == 'charter'
+          && isChamberEditor(chamberId)
+          && isValidChamberCharter(incoming(), chamberId)
+          && incoming().chamberId == existing().chamberId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().authorId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'mode', 'title', 'content', 'authorId', 'updatedAt'
+          ]);
+        allow delete: if isValidId(chamberId) && settingId == 'charter' && isChamberEditor(chamberId);
       }
     }
   }

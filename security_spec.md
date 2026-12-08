@@ -7,6 +7,7 @@
 4. Every string field has strict `.size()` bounds and ID path parameters validate against `^[a-zA-Z0-9_\-]+$`.
 5. Timestamps (`createdAt`, `updatedAt`) are strictly enforced against `request.time`.
 6. Immutable ownership/parent fields (`ownerId`, `authorId`, `chamberId`, `actId`, `createdAt`) cannot be altered on update.
+7. Shared chamber settings (`/chambers/{chamberId}/settings/charter`) are readable only by verified chamber members (`get` only, `list` disabled) and writable only by `owner` or `editor` roles.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated read/list on acts**: `GET /chambers/orlando/acts` with `auth == null`.

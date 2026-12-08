@@ -8,7 +8,13 @@ import { buildLegalContext } from './src/utils/legalRetriever';
 import { parseLegislationText } from './src/utils/legalParser';
 import { auditAiCliches } from './src/utils/antiAiStyle';
 import { buildAnalyzeUserPrompt, buildSystemInstruction } from './server/legalPrompt';
-import type { AnalysisMode, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
+import type {
+  AnalysisMode,
+  CharterConfig,
+  EditionStatus,
+  HierarchyLevel,
+  LawAct,
+} from './src/types/legal';
 
 const app = express();
 app.use(express.json({ limit: '15mb' }));
@@ -59,6 +65,7 @@ app.post('/api/analyze', async (req, res) => {
       extraNotes = '',
       includeArchived = false,
       acts = [],
+      charter = null,
     } = req.body as {
       mode?: AnalysisMode;
       documentType?: string;
@@ -66,6 +73,7 @@ app.post('/api/analyze', async (req, res) => {
       extraNotes?: string;
       includeArchived?: boolean;
       acts?: IncomingActPayload[];
+      charter?: Partial<CharterConfig> | null;
     };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
@@ -106,7 +114,18 @@ app.post('/api/analyze', async (req, res) => {
       includeArchived: Boolean(includeArchived),
     });
 
-    const systemInstruction = buildSystemInstruction(mode, documentType);
+    const normalizedCharter =
+      charter &&
+      typeof charter.content === 'string' &&
+      (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
+        ? {
+            mode: charter.mode,
+            title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
+            content: charter.content.slice(0, 80_000),
+          }
+        : null;
+
+    const systemInstruction = buildSystemInstruction(mode, documentType, normalizedCharter);
     const userPrompt = buildAnalyzeUserPrompt({
       legalContextText: contextResult.contextText,
       userQuery: query,

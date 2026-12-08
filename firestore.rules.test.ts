@@ -18,7 +18,7 @@ test('firestore.rules includes default-deny global safety net and v2 rules', () 
 
 test('every collection path in firebase-blueprint.json has a matching rule block', () => {
   const paths = Object.keys(blueprint.firestore);
-  assert.ok(paths.length >= 7);
+  assert.ok(paths.length >= 8);
   assert.match(rulesText, /match \/users\/\{userId\}\/private\/profile/);
   assert.match(rulesText, /match \/chambers\/\{chamberId\}/);
   assert.match(rulesText, /match \/members\/\{memberUid\}/);
@@ -26,6 +26,7 @@ test('every collection path in firebase-blueprint.json has a matching rule block
   assert.match(rulesText, /match \/acts\/\{actId\}/);
   assert.match(rulesText, /match \/chunks\/\{chunkId\}/);
   assert.match(rulesText, /match \/cases\/\{caseId\}/);
+  assert.match(rulesText, /match \/settings\/\{settingId\}/);
 });
 
 test('rules enforce email verification, path ID validation, and strict keys', () => {

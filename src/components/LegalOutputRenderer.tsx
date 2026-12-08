@@ -14,7 +14,7 @@ function renderTextWithBoldAndCode(text: string, keyPrefix: string): React.React
   boldParts.forEach((bp, idx) => {
     if (bp.startsWith('**') && bp.endsWith('**') && bp.length > 4) {
       nodes.push(
-        <strong key={`${keyPrefix}_b_${idx}`} className="font-semibold text-slate-900">
+        <strong key={`${keyPrefix}_b_${idx}`} className="font-semibold text-slate-900 dark:text-white">
           {renderMarkersOnly(bp.slice(2, -2), `${keyPrefix}_bm_${idx}`)}
         </strong>,
       );
@@ -38,7 +38,7 @@ function renderMarkersOnly(text: string, keyPrefix: string): React.ReactNode[] {
       nodes.push(
         <span
           key={`${keyPrefix}_m_${idx}`}
-          className="inline-block font-mono-tabular text-xs font-medium text-amber-800 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded mx-0.5"
+          className="inline-block font-mono-tabular text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700/60 px-1.5 py-0.5 rounded mx-0.5"
         >
           {CHECK_MARKER}
         </span>,
@@ -60,7 +60,7 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <ul
           key={`ul_${keyBase}`}
-          className="my-3 space-y-1.5 pl-5 list-disc text-[15px] leading-relaxed text-slate-800"
+          className="my-3 space-y-1.5 pl-5 list-disc text-[15px] leading-relaxed text-slate-800 dark:text-[#E4E4E7]"
         >
           {ulItems.map((item, i) => (
             <li key={`li_${keyBase}_${i}`}>
@@ -75,7 +75,7 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <ol
           key={`ol_${keyBase}`}
-          className="my-3 space-y-1.5 pl-5 list-decimal text-[15px] leading-relaxed text-slate-800"
+          className="my-3 space-y-1.5 pl-5 list-decimal text-[15px] leading-relaxed text-slate-800 dark:text-[#E4E4E7]"
         >
           {olItems.map((item, i) => (
             <li key={`oli_${keyBase}_${i}`}>
@@ -101,7 +101,7 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <h3
           key={`h3_${index}`}
-          className="font-display text-lg font-bold text-slate-900 mt-5 mb-2 first:mt-0"
+          className="font-display text-lg font-bold text-slate-900 dark:text-white mt-5 mb-2 first:mt-0"
         >
           {renderTextWithBoldAndCode(line.slice(4), `h3_${index}`)}
         </h3>,
@@ -114,7 +114,7 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <h2
           key={`h2_${index}`}
-          className="font-display text-xl font-bold text-slate-900 mt-6 mb-2.5 pb-1.5 border-b border-slate-200 first:mt-0"
+          className="font-display text-xl font-bold text-slate-900 dark:text-white mt-6 mb-2.5 pb-1.5 border-b border-slate-200 dark:border-[#2A2A33] first:mt-0"
         >
           {renderTextWithBoldAndCode(line.slice(3), `h2_${index}`)}
         </h2>,
@@ -127,7 +127,7 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <h1
           key={`h1_${index}`}
-          className="font-display text-2xl font-bold text-slate-900 mb-3"
+          className="font-display text-2xl font-bold text-slate-900 dark:text-white mb-3"
         >
           {renderTextWithBoldAndCode(line.slice(2), `h1_${index}`)}
         </h1>,
@@ -150,7 +150,7 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
 
     flushLists(index);
     elements.push(
-      <p key={`p_${index}`} className="text-[15px] leading-relaxed text-slate-800 my-2.5">
+      <p key={`p_${index}`} className="text-[15px] leading-relaxed text-slate-800 dark:text-[#E4E4E7] my-2.5">
         {renderTextWithBoldAndCode(line, `p_${index}`)}
       </p>,
     );
