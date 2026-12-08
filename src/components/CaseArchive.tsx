@@ -4,6 +4,8 @@ import type { AnalysisMode, LegalCaseRecord } from '../types/legal';
 
 interface CaseArchiveProps {
   cases: LegalCaseRecord[];
+  canAnalyze: boolean;
+  canEditArchive: boolean;
   onOpenCase: (record: LegalCaseRecord) => void;
   onDeleteCase: (caseId: string) => Promise<void>;
 }
@@ -16,6 +18,8 @@ const MODE_LABELS: Record<AnalysisMode, string> = {
 
 export const CaseArchive: React.FC<CaseArchiveProps> = ({
   cases,
+  canAnalyze,
+  canEditArchive,
   onOpenCase,
   onDeleteCase,
 }) => {
@@ -132,14 +136,16 @@ export const CaseArchive: React.FC<CaseArchiveProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onOpenCase(item)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md whitespace-nowrap shrink-0"
-                  >
-                    Открыть
-                    <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                  {canAnalyze && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCase(item)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md whitespace-nowrap shrink-0"
+                    >
+                      Открыть
+                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleCopy(item)}
@@ -149,14 +155,16 @@ export const CaseArchive: React.FC<CaseArchiveProps> = ({
                     <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                     {copiedId === item.id ? 'Скопировано' : 'Копия'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteCase(item.id)}
-                    aria-label={`Удалить запись «${item.title}»`}
-                    className="p-1.5 text-slate-500 dark:text-[#9CA3AF] hover:text-red-700 dark:hover:text-red-400 border border-slate-200 dark:border-[#343440] rounded-md hover:border-red-200 dark:hover:border-red-800/60 transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
+                  {canEditArchive && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCase(item.id)}
+                      aria-label={`Удалить запись «${item.title}»`}
+                      className="p-1.5 text-slate-500 dark:text-[#9CA3AF] hover:text-red-700 dark:hover:text-red-400 border border-slate-200 dark:border-[#343440] rounded-md hover:border-red-200 dark:hover:border-red-800/60 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

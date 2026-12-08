@@ -1,24 +1,26 @@
 # Security Specification & Red Team Audit (Firestore Rules)
 
 ## 1. Data Invariants
-1. A chamber document (`/chambers/{chamberId}`) can only be created or modified by its `ownerId` or the verified platform admin (`kartashowyar777@gmail.com`).
-2. User PII (`email`) is strictly isolated inside `/users/{userId}/private/profile` (readable only by `userId` or admin) and inside `/chambers/{chamberId}/invites/{inviteId}` (single-doc `get` only if verified email matches or wildcard invite token is known; never listable by non-owners).
-3. Membership in `/chambers/{chamberId}/members/{memberUid}` grants read access to `/chambers/{chamberId}/acts` and `/chambers/{chamberId}/cases`. A user cannot self-assign `owner` or `editor` role without a matching active invite document in `/chambers/{chamberId}/invites/{inviteCode}` (verified via `get()`).
-4. Every string field has strict `.size()` bounds and ID path parameters validate against `^[a-zA-Z0-9_\-]+$`.
-5. Timestamps (`createdAt`, `updatedAt`) are strictly enforced against `request.time`.
-6. Immutable ownership/parent fields (`ownerId`, `authorId`, `chamberId`, `actId`, `createdAt`) cannot be altered on update.
-7. Shared chamber settings (`/chambers/{chamberId}/settings/charter`) are readable only by verified chamber members (`get` only, `list` disabled) and writable only by `owner` or `editor` roles.
+1. Zero-leak default isolation: Unapproved or newly signed-in users can read and create ONLY their own `/accessRequests/{uid}` record (`status: 'pending'`, `chamberId: ''`, all permission booleans `false`) and their private profile `/users/{uid}/private/profile`. They have zero read or write access to any `/chambers/{chamberId}` document or subcollection.
+2. Verified primary owner (`kartashowyar777@gmail.com` with `email_verified == true`) always holds full administrative control over `/accessRequests` and `/chambers/{chamberId}` (`isAdmin()`).
+3. Approval & granular permissions in `/accessRequests/{uid}` (`status: 'approved'`, matching `chamberId`) strictly gate all chamber subcollections:
+   - `acts` / `chunks` read requires `fullOwner || viewLaws || editLaws || analyze`; mutation requires `fullOwner || editLaws`.
+   - `cases` read requires `fullOwner || viewArchive || editArchive`; creation/mutation/deletion requires `fullOwner || editArchive`.
+   - `settings/charter` read requires `fullOwner || viewCharter || editCharter || analyze`; mutation requires `fullOwner || editCharter`.
+   - `/accessRequests` list/review requires `isAdmin()` or an approved user with `fullOwner || manageAccess`.
+4. A delegated `manageAccess` user cannot modify or delete the primary owner's access record (`kartashowyar777@gmail.com`), and cannot grant `fullOwner: true` unless they already hold `fullOwner: true`.
+5. Every string field has strict `.size()` bounds, IDs validate against `^[a-zA-Z0-9_\-]+$`, timestamps (`createdAt`, `requestedAt`, `updatedAt`) enforce `request.time`, and immutable fields cannot change on update.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
-1. **Unauthenticated read/list on acts**: `GET /chambers/orlando/acts` with `auth == null`.
-2. **Unverified email write**: `CREATE /chambers/orlando/acts/uk_sa` with `email_verified: false`.
-3. **PII leak attempt**: User B calling `GET /users/userA/private/profile`.
-4. **Invite scraping**: Non-owner calling `LIST /chambers/orlando/invites`.
-5. **Self-assigned owner privilege escalation**: Outsider calling `CREATE /chambers/orlando/members/outsiderUid` with `role: 'owner'` and fake `inviteCode`.
-6. **Role mismatch on invite redemption**: Invited `'analyst'` trying to write `role: 'editor'` in `members/{uid}`.
-7. **Shadow field injection**: Editor creating `LawAct` with an extra undeclared field `{ isOfficial: true }`.
-8. **ID Poisoning**: Creating an act with `{actId}` exceeding 128 chars or containing invalid symbols.
-9. **Resource exhaustion**: Creating `LegalCase` with `inputFacts` > 40,000 chars or `citedActs` > 30 items.
-10. **Immutable timestamp / author spoofing**: Creating `LegalCase` with `authorId: 'someone_else'` or `createdAt` in the past.
-11. **Analyst mutating legislation**: Member with `role: 'analyst'` attempting `UPDATE` or `DELETE` on `/chambers/orlando/acts/uk_sa`.
-12. **Blanket list / cross-chamber read**: Authenticated user not in `chambers/otherChamber/members` calling `LIST /chambers/otherChamber/cases`.
+1. **Unauthenticated read/list on acts or accessRequests**: `GET /chambers/orlando/acts` or `GET /accessRequests/u1` with `auth == null`.
+2. **Unverified email write**: `CREATE /accessRequests/u1` or `CREATE /chambers/orlando/acts/uk_sa` with `email_verified: false`.
+3. **Self-approval privilege escalation**: Non-owner calling `CREATE /accessRequests/u1` with `status: 'approved'` or `permissions.analyze: true` or `chamberId: 'orlando_123'`.
+4. **Self-update permission escalation**: Pending user calling `UPDATE /accessRequests/u1` changing `status` to `'approved'` or flipping any boolean in `permissions`.
+5. **Cross-user access request scraping**: Pending or regular approved user (without `manageAccess`) calling `GET /accessRequests/otherUid` or `LIST /accessRequests`.
+6. **Delegated manager tampering with primary owner**: Approved user with `manageAccess: true` (non-admin) calling `UPDATE` or `DELETE` on primary owner's `/accessRequests/{ownerUid}` doc.
+7. **Unauthorized chamber creation**: Non-admin signed-in user calling `CREATE /chambers/rogueChamber`.
+8. **Shadow field injection**: User creating `AccessRequest` or `LawAct` with an extra undeclared field `{ isVerified: true }`.
+9. **ID Poisoning**: Creating any doc with `{actId}` or `{userId}` exceeding 128 chars or containing invalid symbols.
+10. **Granular permission bypass (Laws)**: Approved user with `analyze: true, editLaws: false` attempting `CREATE` / `UPDATE` / `DELETE` on `/chambers/orlando/acts/uk_sa`.
+11. **Granular permission bypass (Archive & Charter)**: Approved user with `viewArchive: true, editArchive: false` attempting `CREATE /chambers/orlando/cases/c1`, or `viewCharter: true, editCharter: false` attempting `UPDATE /chambers/orlando/settings/charter`.
+12. **Cross-chamber / revoked access leak**: User with `status: 'rejected'` or approved for `chamberA` attempting `LIST /chambers/chamberB/acts` or `GET /chambers/chamberB/cases/c1`.

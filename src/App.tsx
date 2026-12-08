@@ -1,32 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider, testConnection } from './firebase';
 import {
-  createChamberInvite,
+  deleteAccessRequestRecord,
   deleteChamberAct,
   deleteChamberCase,
-  ensureUserChamber,
-  fetchChamberAccess,
   fetchChamberActs,
+  fetchChamberById,
   fetchChamberCases,
   fetchChamberCharter,
-  loadLocalActs,
-  loadLocalCases,
-  loadLocalCharter,
-  makeSafeId,
-  revokeChamberInvite,
+  resolveUserAccessSession,
   saveChamberAct,
   saveChamberCase,
   saveChamberCharter,
-  saveLocalActs,
-  saveLocalCases,
-  saveLocalCharter,
+  subscribeAllAccessRequests,
+  subscribeMyAccessRequest,
+  updateAccessRequestPermissions,
   type ChamberSummary,
 } from './services/chamberService';
 import type {
+  AccessRequestRecord,
+  AccessStatus,
   AnalysisMode,
-  ChamberInvite,
-  ChamberMember,
   CharterConfig,
   EditionStatus,
   HierarchyLevel,
@@ -34,16 +29,24 @@ import type {
   LegalCaseRecord,
   MatchedArticleRef,
   ThemeMode,
+  UserPermissions,
 } from './types/legal';
 import { createDefaultCharterConfig } from './utils/defaultCharter';
-import { parseLegislationText } from './utils/legalParser';
+import {
+  canReadCharterConfig,
+  canReadLawsCorpus,
+  createEmptyPermissions,
+  hasEffectivePermission,
+  isPrimaryOwnerEmail,
+} from './utils/permissions';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AuthGate } from './components/AuthGate';
 import { TopBar, type NavTab } from './components/TopBar';
 import { LegalWorkbench } from './components/LegalWorkbench';
 import { LegislationRegistry } from './components/LegislationRegistry';
 import { CaseArchive } from './components/CaseArchive';
 import { RulesCharterView } from './components/RulesCharterView';
-import { ColleagueAccessModal } from './components/ColleagueAccessModal';
+import { AccessManagementModal } from './components/AccessManagementModal';
 
 const THEME_STORAGE_KEY = 'vs_orlando_theme_v1';
 
@@ -57,38 +60,24 @@ function getInitialTheme(): ThemeMode {
   return 'dark';
 }
 
-function getInviteFromUrl(): { chamberId: string; inviteCode: string } | null {
-  const params = new URLSearchParams(window.location.search);
-  const chamberId = params.get('chamber');
-  const inviteCode = params.get('invite');
-  if (chamberId && inviteCode) {
-    return { chamberId, inviteCode };
-  }
-  return null;
-}
-
 function AppContent() {
   const [activeTab, setActiveTab] = useState<NavTab>('workbench');
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [accessRecord, setAccessRecord] = useState<AccessRequestRecord | null>(null);
   const [chamber, setChamber] = useState<ChamberSummary | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [accessModalOpen, setAccessModalOpen] = useState(false);
 
+  const [allAccessRequests, setAllAccessRequests] = useState<AccessRequestRecord[]>([]);
   const [acts, setActs] = useState<LawAct[]>([]);
   const [cases, setCases] = useState<LegalCaseRecord[]>([]);
   const [charter, setCharter] = useState<CharterConfig>(() => createDefaultCharterConfig());
-  const [members, setMembers] = useState<ChamberMember[]>([]);
-  const [invites, setInvites] = useState<ChamberInvite[]>([]);
   const [selectedCase, setSelectedCase] = useState<LegalCaseRecord | null>(null);
 
-  const [pendingInvite] = useState<{ chamberId: string; inviteCode: string } | null>(() =>
-    getInviteFromUrl(),
-  );
-
-  // Sync theme class on <html> and persist
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -107,12 +96,10 @@ function AppContent() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Startup connection validation
   useEffect(() => {
     void testConnection();
   }, []);
 
-  // Auth listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
@@ -121,56 +108,142 @@ function AppContent() {
     return unsub;
   }, []);
 
-  // Load either Firestore chamber (when signed in) or Local Sandbox (when guest)
+  const loadSession = useCallback(async (currentUser: User) => {
+    setAccessLoading(true);
+    setAuthError('');
+    try {
+      const session = await resolveUserAccessSession(currentUser);
+      setAccessRecord(session.access);
+      setChamber(session.chamber);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось проверить статус доступа.',
+      );
+      setAccessRecord(null);
+      setChamber(null);
+    } finally {
+      setAccessLoading(false);
+    }
+  }, []);
+
+  // Resolve user access when auth state changes
   useEffect(() => {
     if (!authReady) return;
 
     if (!user) {
+      setAccessRecord(null);
       setChamber(null);
-      setMembers([]);
-      setInvites([]);
-      setActs(loadLocalActs());
-      setCases(loadLocalCases());
-      setCharter(loadLocalCharter());
+      setAllAccessRequests([]);
+      setActs([]);
+      setCases([]);
+      setCharter(createDefaultCharterConfig());
+      setSelectedCase(null);
+      setAccessModalOpen(false);
+      setAccessLoading(false);
       return;
     }
 
+    void loadSession(user);
+  }, [authReady, user, loadSession]);
+
+  // Real-time watch of non-owner's own access request (instant unlock on approval / instant lock on revoke)
+  useEffect(() => {
+    if (!authReady || !user || !accessRecord) return;
+    if (isPrimaryOwnerEmail(user.email)) return;
+
+    const unsub = subscribeMyAccessRequest(
+      user.uid,
+      (updated) => {
+        setAccessRecord(updated);
+        if (updated.status === 'approved' && updated.chamberId) {
+          void fetchChamberById(updated.chamberId, updated.permissions).then((loaded) => {
+            if (loaded) setChamber(loaded);
+          });
+        } else {
+          setChamber(null);
+          setActs([]);
+          setCases([]);
+          setSelectedCase(null);
+          setAccessModalOpen(false);
+        }
+      },
+      (err) => {
+        setAuthError(err.message);
+      },
+    );
+
+    return unsub;
+  }, [authReady, user, accessRecord?.uid]);
+
+  const permissions = useMemo<UserPermissions>(
+    () => accessRecord?.permissions || createEmptyPermissions(),
+    [accessRecord],
+  );
+
+  const isApprovedPortal = Boolean(user && accessRecord?.status === 'approved' && chamber);
+
+  // Neutral HTML title until user is verified and approved
+  useEffect(() => {
+    if (isApprovedPortal) {
+      document.title = 'Аналитик ВС · San Andreas (Orlando)';
+    } else {
+      document.title = 'Рабочий портал';
+    }
+  }, [isApprovedPortal]);
+
+  const canAnalyze = hasEffectivePermission(permissions, 'analyze');
+  const canViewLaws = hasEffectivePermission(permissions, 'viewLaws');
+  const canEditLaws = hasEffectivePermission(permissions, 'editLaws');
+  const canViewArchive = hasEffectivePermission(permissions, 'viewArchive');
+  const canEditArchive = hasEffectivePermission(permissions, 'editArchive');
+  const canViewCharter = hasEffectivePermission(permissions, 'viewCharter');
+  const canEditCharter = hasEffectivePermission(permissions, 'editCharter');
+  const canManageAccess = hasEffectivePermission(permissions, 'manageAccess');
+
+  const availableTabs = useMemo<NavTab[]>(() => {
+    const tabs: NavTab[] = [];
+    if (canAnalyze) tabs.push('workbench');
+    if (canViewLaws) tabs.push('laws');
+    if (canViewArchive) tabs.push('archive');
+    if (canViewCharter) tabs.push('rules');
+    return tabs;
+  }, [canAnalyze, canViewLaws, canViewArchive, canViewCharter]);
+
+  useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.includes(activeTab)) {
+      setActiveTab(availableTabs[0]);
+    }
+  }, [availableTabs, activeTab]);
+
+  // Fetch permitted chamber resources once approved
+  useEffect(() => {
+    if (!isApprovedPortal || !chamber) return;
+
     let cancelled = false;
     setSyncLoading(true);
-    setAuthError('');
 
     (async () => {
       try {
-        const activeChamber = await ensureUserChamber(user, pendingInvite);
-        if (cancelled) return;
-        setChamber(activeChamber);
-
-        const [loadedActs, loadedCases, loadedCharter, accessData] = await Promise.all([
-          fetchChamberActs(activeChamber.id),
-          fetchChamberCases(activeChamber.id),
-          fetchChamberCharter(activeChamber.id),
-          fetchChamberAccess(activeChamber.id, activeChamber.myRole === 'owner'),
+        const [loadedActs, loadedCases, loadedCharter] = await Promise.all([
+          canReadLawsCorpus(permissions) ? fetchChamberActs(chamber.id) : Promise.resolve([]),
+          canViewArchive ? fetchChamberCases(chamber.id) : Promise.resolve([]),
+          canReadCharterConfig(permissions)
+            ? fetchChamberCharter(chamber.id)
+            : Promise.resolve(createDefaultCharterConfig()),
         ]);
 
         if (cancelled) return;
         setActs(loadedActs);
         setCases(loadedCases);
         setCharter(loadedCharter);
-        setMembers(accessData.members);
-        setInvites(accessData.invites);
-
-        if (pendingInvite) {
-          const cleanUrl = new URL(window.location.href);
-          cleanUrl.searchParams.delete('chamber');
-          cleanUrl.searchParams.delete('invite');
-          window.history.replaceState({}, '', cleanUrl.toString());
-        }
       } catch (err) {
         if (!cancelled) {
           setAuthError(
             err instanceof Error
               ? err.message
-              : 'Не удалось загрузить данные облачной базы.',
+              : 'Не удалось загрузить данные рабочей базы.',
           );
         }
       } finally {
@@ -181,13 +254,26 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, pendingInvite]);
+  }, [isApprovedPortal, chamber, permissions, canViewArchive]);
+
+  // Subscribe to all access requests for owner / access managers
+  useEffect(() => {
+    if (!isApprovedPortal || !canManageAccess) {
+      setAllAccessRequests([]);
+      return;
+    }
+
+    const unsub = subscribeAllAccessRequests(
+      (rows) => setAllAccessRequests(rows),
+      (err) => setAuthError(err.message),
+    );
+    return unsub;
+  }, [isApprovedPortal, canManageAccess]);
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');
     try {
       await signInWithPopup(auth, googleProvider);
-      setAccessModalOpen(false);
     } catch (err) {
       setAuthError(
         err instanceof Error ? `Ошибка входа: ${err.message}` : 'Не удалось выполнить вход.',
@@ -201,6 +287,11 @@ function AppContent() {
     setAccessModalOpen(false);
   }, []);
 
+  const handleRefreshStatus = useCallback(async () => {
+    if (!user) return;
+    await loadSession(user);
+  }, [user, loadSession]);
+
   const handleSaveAct = useCallback(
     async (input: {
       id?: string;
@@ -211,41 +302,13 @@ function AppContent() {
       editionStatus: EditionStatus;
       fullText: string;
     }) => {
-      if (user && chamber) {
-        const saved = await saveChamberAct(chamber.id, input, user.uid);
-        setActs((prev) => {
-          const filtered = prev.filter((a) => a.id !== saved.id);
-          return [...filtered, saved].sort((a, b) => a.hierarchyLevel - b.hierarchyLevel);
-        });
-        return;
+      if (!user || !chamber) {
+        throw new Error('Нет активного доступа к базе.');
       }
-
-      const now = Date.now();
-      const actId = input.id || makeSafeId('act');
-      const articles = parseLegislationText(input.fullText);
-      const nextAct: LawAct = {
-        id: actId,
-        chamberId: 'local-sandbox',
-        title: input.title,
-        shortCode: input.shortCode,
-        hierarchyLevel: input.hierarchyLevel,
-        editionDate: input.editionDate,
-        editionStatus: input.editionStatus,
-        articleCount: articles.length,
-        charCount: input.fullText.length,
-        chunkCount: 1,
-        fullText: input.fullText,
-        articles,
-        authorId: 'local',
-        createdAtMs: now,
-        updatedAtMs: now,
-      };
+      const saved = await saveChamberAct(chamber.id, input, user.uid);
       setActs((prev) => {
-        const updated = [...prev.filter((a) => a.id !== actId), nextAct].sort(
-          (a, b) => a.hierarchyLevel - b.hierarchyLevel,
-        );
-        saveLocalActs(updated);
-        return updated;
+        const filtered = prev.filter((a) => a.id !== saved.id);
+        return [...filtered, saved].sort((a, b) => a.hierarchyLevel - b.hierarchyLevel);
       });
     },
     [user, chamber],
@@ -253,16 +316,9 @@ function AppContent() {
 
   const handleDeleteAct = useCallback(
     async (actId: string) => {
-      if (user && chamber) {
-        await deleteChamberAct(chamber.id, actId);
-        setActs((prev) => prev.filter((a) => a.id !== actId));
-        return;
-      }
-      setActs((prev) => {
-        const updated = prev.filter((a) => a.id !== actId);
-        saveLocalActs(updated);
-        return updated;
-      });
+      if (!user || !chamber) return;
+      await deleteChamberAct(chamber.id, actId);
+      setActs((prev) => prev.filter((a) => a.id !== actId));
     },
     [user, chamber],
   );
@@ -278,172 +334,156 @@ function AppContent() {
       citedActs: string[];
       matchedRefs?: MatchedArticleRef[];
     }): Promise<LegalCaseRecord> => {
-      if (user && chamber) {
-        const saved = await saveChamberCase(chamber.id, {
-          ...payload,
-          authorId: user.uid,
-          authorName: user.displayName || user.email || 'Судья',
-        });
-        setCases((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
-        return saved;
+      if (!user || !chamber) {
+        throw new Error('Нет активного доступа к базе.');
       }
-
-      const now = Date.now();
-      const caseId = payload.id || makeSafeId('case');
-      const localRecord: LegalCaseRecord = {
-        id: caseId,
-        chamberId: 'local-sandbox',
-        title: payload.title,
-        mode: payload.mode,
-        documentType: payload.documentType,
-        inputFacts: payload.inputFacts,
-        outputMarkdown: payload.outputMarkdown,
-        citedActs: payload.citedActs,
-        matchedRefs: payload.matchedRefs,
-        authorId: 'local',
-        authorName: 'Локальный стенд',
-        createdAtMs: now,
-        updatedAtMs: now,
-      };
-      setCases((prev) => {
-        const updated = [localRecord, ...prev.filter((c) => c.id !== caseId)];
-        saveLocalCases(updated);
-        return updated;
+      const saved = await saveChamberCase(chamber.id, {
+        ...payload,
+        authorId: user.uid,
+        authorName: user.displayName || user.email || 'Пользователь',
       });
-      return localRecord;
+      setCases((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
+      return saved;
     },
     [user, chamber],
   );
 
   const handleDeleteCase = useCallback(
     async (caseId: string) => {
-      if (user && chamber) {
-        await deleteChamberCase(chamber.id, caseId);
-        setCases((prev) => prev.filter((c) => c.id !== caseId));
-        return;
-      }
-      setCases((prev) => {
-        const updated = prev.filter((c) => c.id !== caseId);
-        saveLocalCases(updated);
-        return updated;
-      });
+      if (!user || !chamber) return;
+      await deleteChamberCase(chamber.id, caseId);
+      setCases((prev) => prev.filter((c) => c.id !== caseId));
     },
     [user, chamber],
   );
 
   const handleSaveCharter = useCallback(
     async (next: Omit<CharterConfig, 'updatedAtMs'>) => {
-      if (user && chamber) {
-        const saved = await saveChamberCharter(chamber.id, next, user.uid);
-        setCharter(saved);
-        return;
-      }
-      const localNext: CharterConfig = {
-        ...next,
-        updatedAtMs: Date.now(),
-      };
-      saveLocalCharter(localNext);
-      setCharter(localNext);
-    },
-    [user, chamber],
-  );
-
-  const handleCreateInvite = useCallback(
-    async (invitedEmail: string, role: 'editor' | 'analyst') => {
       if (!user || !chamber) {
-        throw new Error('Требуется вход в облачную базу.');
+        throw new Error('Нет активного доступа к базе.');
       }
-      const created = await createChamberInvite(chamber.id, invitedEmail, role, user.uid);
-      setInvites((prev) => [created, ...prev]);
-      return created;
+      const saved = await saveChamberCharter(chamber.id, next, user.uid);
+      setCharter(saved);
     },
     [user, chamber],
   );
 
-  const handleRevokeInvite = useCallback(
-    async (inviteId: string) => {
-      if (!user || !chamber) return;
-      await revokeChamberInvite(chamber.id, inviteId);
-      setInvites((prev) => prev.filter((i) => i.id !== inviteId));
+  const handleUpdateUserAccess = useCallback(
+    async (targetUid: string, status: AccessStatus, nextPerms: UserPermissions) => {
+      if (!user || !chamber) {
+        throw new Error('Нет активного доступа.');
+      }
+      await updateAccessRequestPermissions(targetUid, chamber.id, status, nextPerms, user.uid);
     },
     [user, chamber],
   );
 
-  const canEditLaws = !user || !chamber ? true : chamber.myRole !== 'analyst';
+  const handleDeleteAccessRequest = useCallback(async (targetUid: string) => {
+    await deleteAccessRequestRecord(targetUid);
+  }, []);
+
+  if (!authReady || !user || accessLoading || !isApprovedPortal || !chamber) {
+    return (
+      <AuthGate
+        loading={!authReady || (Boolean(user) && accessLoading)}
+        isSignedIn={Boolean(user)}
+        userEmail={user?.email || null}
+        accessStatus={accessRecord?.status || null}
+        authError={authError}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        onRefreshStatus={handleRefreshStatus}
+      />
+    );
+  }
+
+  const pendingCount = allAccessRequests.filter((r) => r.status === 'pending').length;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#121215] text-slate-900 dark:text-[#F3F4F6] transition-colors">
       <TopBar
         activeTab={activeTab}
+        availableTabs={availableTabs}
         onSelectTab={setActiveTab}
         onOpenAccessModal={() => setAccessModalOpen(true)}
-        isSignedIn={Boolean(user)}
+        canManageAccess={canManageAccess}
+        pendingCount={pendingCount}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
 
-      {/* Invite Banner (only shown when colleague opens an invite link before signing in) */}
-      {authReady && !user && pendingInvite && (
-        <div className="bg-white dark:bg-[#19191D] border-b border-slate-200 dark:border-[#2A2A32]">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 dark:text-[#D4D4D8]">
-            <span>
-              Вы открыли пригласительную ссылку коллеги. Войдите через Google, чтобы подключиться к общей базе законов.
-            </span>
-            <button
-              type="button"
-              onClick={() => setAccessModalOpen(true)}
-              className="text-xs font-medium text-[#D9165E] dark:text-[#F43F85] hover:underline whitespace-nowrap shrink-0"
-            >
-              Войти
-            </button>
-          </div>
-        </div>
-      )}
-
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
-        {syncLoading && user && acts.length === 0 ? (
+        {syncLoading && acts.length === 0 && availableTabs.length > 0 ? (
           <div className="py-12 text-center text-sm text-slate-500 dark:text-[#9CA3AF]">
             Загрузка базы...
           </div>
         ) : null}
 
-        {activeTab === 'workbench' && (
-          <LegalWorkbench
-            acts={acts}
-            actsReady={authReady && !syncLoading}
-            charter={charter}
-            selectedCase={selectedCase}
-            onSaveCase={handleSaveCase}
-            onNavigateToLaws={() => setActiveTab('laws')}
-          />
-        )}
+        {availableTabs.length === 0 ? (
+          <div className="max-w-lg mx-auto my-12 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-6 text-center space-y-4">
+            <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+              Доступ подтверждён
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-[#A1A1AA]">
+              {canManageAccess
+                ? 'У вас открыт доступ к управлению заявками пользователей.'
+                : 'Рабочие разделы для вашей учётной записи пока не выбраны владельцем.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setAccessModalOpen(true)}
+              className="inline-flex items-center justify-center px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md"
+            >
+              {canManageAccess ? 'Открыть заявки и доступ' : 'Посмотреть права доступа'}
+            </button>
+          </div>
+        ) : (
+          <>
+            {activeTab === 'workbench' && canAnalyze && (
+              <LegalWorkbench
+                acts={acts}
+                actsReady={authReady && !syncLoading}
+                charter={charter}
+                selectedCase={selectedCase}
+                canEditLaws={canEditLaws}
+                canEditArchive={canEditArchive}
+                onSaveCase={handleSaveCase}
+                onNavigateToLaws={() => setActiveTab('laws')}
+              />
+            )}
 
-        {activeTab === 'laws' && (
-          <LegislationRegistry
-            acts={acts}
-            canEdit={canEditLaws}
-            onSaveAct={handleSaveAct}
-            onDeleteAct={handleDeleteAct}
-          />
-        )}
+            {activeTab === 'laws' && canViewLaws && (
+              <LegislationRegistry
+                acts={acts}
+                canEdit={canEditLaws}
+                onSaveAct={handleSaveAct}
+                onDeleteAct={handleDeleteAct}
+              />
+            )}
 
-        {activeTab === 'archive' && (
-          <CaseArchive
-            cases={cases}
-            onOpenCase={(record) => {
-              setSelectedCase(record);
-              setActiveTab('workbench');
-            }}
-            onDeleteCase={handleDeleteCase}
-          />
-        )}
+            {activeTab === 'archive' && canViewArchive && (
+              <CaseArchive
+                cases={cases}
+                canAnalyze={canAnalyze}
+                canEditArchive={canEditArchive}
+                onOpenCase={(record) => {
+                  setSelectedCase(record);
+                  setActiveTab('workbench');
+                }}
+                onDeleteCase={handleDeleteCase}
+              />
+            )}
 
-        {activeTab === 'rules' && (
-          <RulesCharterView
-            charter={charter}
-            canEdit={canEditLaws}
-            onSaveCharter={handleSaveCharter}
-          />
+            {activeTab === 'rules' && canViewCharter && (
+              <RulesCharterView
+                charter={charter}
+                canEdit={canEditCharter}
+                onSaveCharter={handleSaveCharter}
+              />
+            )}
+          </>
         )}
       </main>
 
@@ -454,18 +494,15 @@ function AppContent() {
         </div>
       </footer>
 
-      <ColleagueAccessModal
+      <AccessManagementModal
         isOpen={accessModalOpen}
         onClose={() => setAccessModalOpen(false)}
         user={user}
-        chamber={chamber}
-        members={members}
-        invites={invites}
-        authError={authError}
-        onSignIn={handleSignIn}
+        myPermissions={permissions}
+        requests={allAccessRequests}
+        onUpdateUserAccess={handleUpdateUserAccess}
+        onDeleteRequest={handleDeleteAccessRequest}
         onSignOut={handleSignOut}
-        onCreateInvite={handleCreateInvite}
-        onRevokeInvite={handleRevokeInvite}
       />
     </div>
   );

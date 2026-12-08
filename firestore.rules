@@ -27,15 +27,127 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isPrimaryOwner() {
+      return isVerifiedUser() && request.auth.token.email == 'kartashowyar777@gmail.com';
+    }
+
     function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'kartashowyar777@gmail.com' ||
+      return isPrimaryOwner() || (
+        isVerifiedUser() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
     function isOwnerUid(userId) {
       return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function accessPath(uid) {
+      return /databases/$(database)/documents/accessRequests/$(uid);
+    }
+
+    function hasAccessRecord(uid) {
+      return exists(accessPath(uid));
+    }
+
+    function accessData(uid) {
+      return get(accessPath(uid)).data;
+    }
+
+    function isApprovedForChamber(chamberId) {
+      return isVerifiedUser()
+        && hasAccessRecord(request.auth.uid)
+        && accessData(request.auth.uid).status == 'approved'
+        && accessData(request.auth.uid).chamberId == chamberId;
+    }
+
+    function isApprovedFullOwner(chamberId) {
+      return isApprovedForChamber(chamberId)
+        && accessData(request.auth.uid).permissions.fullOwner == true;
+    }
+
+    function canManageAccessRequests() {
+      return isAdmin() || (
+        isVerifiedUser()
+        && hasAccessRecord(request.auth.uid)
+        && accessData(request.auth.uid).status == 'approved'
+        && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.manageAccess == true
+        )
+      );
+    }
+
+    function canManageChamberAccess(chamberId) {
+      return isAdmin() || (
+        isApprovedForChamber(chamberId) && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.manageAccess == true
+        )
+      );
+    }
+
+    function canReadChamber(chamberId) {
+      return isAdmin() || isApprovedForChamber(chamberId);
+    }
+
+    function canReadActs(chamberId) {
+      return isAdmin() || (
+        isApprovedForChamber(chamberId) && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.viewLaws == true ||
+          accessData(request.auth.uid).permissions.editLaws == true ||
+          accessData(request.auth.uid).permissions.analyze == true
+        )
+      );
+    }
+
+    function canEditActs(chamberId) {
+      return isAdmin() || (
+        isApprovedForChamber(chamberId) && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.editLaws == true
+        )
+      );
+    }
+
+    function canReadArchive(chamberId) {
+      return isAdmin() || (
+        isApprovedForChamber(chamberId) && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.viewArchive == true ||
+          accessData(request.auth.uid).permissions.editArchive == true
+        )
+      );
+    }
+
+    function canEditArchive(chamberId) {
+      return isAdmin() || (
+        isApprovedForChamber(chamberId) && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.editArchive == true
+        )
+      );
+    }
+
+    function canReadCharter(chamberId) {
+      return isAdmin() || (
+        isApprovedForChamber(chamberId) && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.viewCharter == true ||
+          accessData(request.auth.uid).permissions.editCharter == true ||
+          accessData(request.auth.uid).permissions.analyze == true
+        )
+      );
+    }
+
+    function canEditCharter(chamberId) {
+      return isAdmin() || (
+        isApprovedForChamber(chamberId) && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          accessData(request.auth.uid).permissions.editCharter == true
+        )
+      );
     }
 
     function chamberDoc(chamberId) {
@@ -50,28 +162,62 @@ service cloud.firestore {
       return isVerifiedUser() && chamberExists(chamberId) && chamberDoc(chamberId).data.ownerId == request.auth.uid;
     }
 
-    function memberPath(chamberId, uid) {
-      return /databases/$(database)/documents/chambers/$(chamberId)/members/$(uid);
-    }
-
-    function isChamberMember(chamberId) {
-      return isVerifiedUser() && (
-        isAdmin() ||
-        isChamberOwner(chamberId) ||
-        exists(memberPath(chamberId, request.auth.uid))
-      );
-    }
-
-    function isChamberEditor(chamberId) {
-      return isVerifiedUser() && (
-        isAdmin() ||
-        isChamberOwner(chamberId) ||
-        (exists(memberPath(chamberId, request.auth.uid)) &&
-          get(memberPath(chamberId, request.auth.uid)).data.role in ['owner', 'editor'])
-      );
-    }
-
     // --- Validation Blueprints ---
+    function isValidPermissions(perms) {
+      return perms is map
+        && perms.keys().hasAll([
+          'fullOwner', 'analyze', 'viewLaws', 'editLaws',
+          'viewArchive', 'editArchive', 'viewCharter', 'editCharter', 'manageAccess'
+        ])
+        && perms.keys().hasOnly([
+          'fullOwner', 'analyze', 'viewLaws', 'editLaws',
+          'viewArchive', 'editArchive', 'viewCharter', 'editCharter', 'manageAccess'
+        ])
+        && perms.fullOwner is bool
+        && perms.analyze is bool
+        && perms.viewLaws is bool
+        && perms.editLaws is bool
+        && perms.viewArchive is bool
+        && perms.editArchive is bool
+        && perms.viewCharter is bool
+        && perms.editCharter is bool
+        && perms.manageAccess is bool;
+    }
+
+    function isAllFalsePermissions(perms) {
+      return !perms.fullOwner
+        && !perms.analyze
+        && !perms.viewLaws
+        && !perms.editLaws
+        && !perms.viewArchive
+        && !perms.editArchive
+        && !perms.viewCharter
+        && !perms.editCharter
+        && !perms.manageAccess;
+    }
+
+    function isValidAccessRequest(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'status', 'chamberId',
+          'permissions', 'requestedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'status', 'chamberId',
+          'permissions', 'reviewedBy', 'requestedAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.chamberId is string && data.chamberId.size() <= 128
+        && (data.chamberId == '' || isValidId(data.chamberId))
+        && isValidPermissions(data.permissions)
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && data.requestedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'displayName', 'activeChamberId', 'createdAt', 'updatedAt'])
@@ -197,6 +343,68 @@ service cloud.firestore {
     }
 
     // --- Collection Rules ---
+    match /accessRequests/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser()
+        && (isOwnerUid(userId) || canManageAccessRequests());
+      allow list: if isVerifiedUser()
+        && (isAdmin() || (canManageAccessRequests() && existing().uid is string));
+      allow create: if isValidId(userId) && isVerifiedUser()
+        && isValidAccessRequest(incoming(), userId)
+        && incoming().requestedAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwnerUid(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().status == 'pending'
+            && incoming().chamberId == ''
+            && isAllFalsePermissions(incoming().permissions)
+          )
+        );
+      allow update: if isValidId(userId) && isVerifiedUser()
+        && isValidAccessRequest(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().requestedAt == existing().requestedAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'chamberId', 'permissions', 'reviewedBy', 'displayName', 'email', 'updatedAt'
+            ])
+          ) || (
+            canManageAccessRequests()
+            && !isOwnerUid(userId)
+            && existing().email != 'kartashowyar777@gmail.com'
+            && (incoming().chamberId == '' || incoming().chamberId == accessData(request.auth.uid).chamberId)
+            && (
+              accessData(request.auth.uid).permissions.fullOwner == true ||
+              incoming().permissions.fullOwner == false
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'chamberId', 'permissions', 'reviewedBy', 'updatedAt'
+            ])
+          ) || (
+            isOwnerUid(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().status == existing().status
+            && incoming().chamberId == existing().chamberId
+            && incoming().permissions == existing().permissions
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isVerifiedUser()
+        && !isOwnerUid(userId)
+        && (
+          isAdmin() || (
+            canManageAccessRequests()
+            && existing().email != 'kartashowyar777@gmail.com'
+          )
+        );
+    }
+
     match /users/{userId}/private/profile {
       allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
       allow create: if isValidId(userId) && isVerifiedUser() && isOwnerUid(userId)
@@ -213,95 +421,72 @@ service cloud.firestore {
     }
 
     match /chambers/{chamberId} {
-      allow get: if isValidId(chamberId) && isChamberMember(chamberId);
+      allow get: if isValidId(chamberId) && canReadChamber(chamberId);
       allow list: if isVerifiedUser() && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow create: if isValidId(chamberId) && isVerifiedUser()
+      allow create: if isValidId(chamberId) && isAdmin()
         && isValidChamber(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(chamberId) && isVerifiedUser()
         && isValidChamber(incoming())
-        && (isAdmin() || existing().ownerId == request.auth.uid)
+        && (isAdmin() || isApprovedFullOwner(chamberId))
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'serverName', 'updatedAt']);
-      allow delete: if isValidId(chamberId) && isVerifiedUser() && (isAdmin() || isChamberOwner(chamberId));
+      allow delete: if isValidId(chamberId) && isAdmin();
 
       match /members/{memberUid} {
         allow get: if isValidId(chamberId) && isValidId(memberUid)
-          && (isOwnerUid(memberUid) || isChamberMember(chamberId));
-        allow list: if isChamberMember(chamberId);
+          && (canManageChamberAccess(chamberId) || (isOwnerUid(memberUid) && isApprovedForChamber(chamberId)));
+        allow list: if canManageChamberAccess(chamberId);
         allow create: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
           && chamberExists(chamberId)
           && isValidMember(incoming(), memberUid)
-          && incoming().createdAt == request.time
-          && (
-            (
-              (isAdmin() || isChamberOwner(chamberId))
-              && incoming().addedBy == request.auth.uid
-            ) || (
-              memberUid == request.auth.uid
-              && incoming().addedBy == request.auth.uid
-              && ('inviteCode' in incoming())
-              && exists(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode))
-              && get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.active == true
-              && get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.role == incoming().role
-              && (
-                get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.invitedEmail == '*' ||
-                get(/databases/$(database)/documents/chambers/$(chamberId)/invites/$(incoming().inviteCode)).data.invitedEmail == request.auth.token.email
-              )
-            )
-          );
+          && canManageChamberAccess(chamberId)
+          && incoming().addedBy == request.auth.uid
+          && incoming().createdAt == request.time;
         allow update: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
           && isValidMember(incoming(), memberUid)
-          && (isAdmin() || isChamberOwner(chamberId))
+          && canManageChamberAccess(chamberId)
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
         allow delete: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
-          && (isAdmin() || isChamberOwner(chamberId) || isOwnerUid(memberUid));
+          && (isAdmin() || canManageChamberAccess(chamberId));
       }
 
       match /invites/{inviteId} {
-        allow get: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
-          && (
-            isAdmin() ||
-            isChamberOwner(chamberId) ||
-            (
-              existing().active == true &&
-              (existing().invitedEmail == '*' || existing().invitedEmail == request.auth.token.email)
-            )
-          );
-        allow list: if isVerifiedUser() && (isAdmin() || isChamberOwner(chamberId));
+        allow get: if isValidId(chamberId) && isValidId(inviteId) && canManageChamberAccess(chamberId);
+        allow list: if canManageChamberAccess(chamberId);
         allow create: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
-          && (isAdmin() || isChamberOwner(chamberId))
+          && (isAdmin() || isApprovedFullOwner(chamberId))
           && isValidInvite(incoming(), chamberId)
           && incoming().createdBy == request.auth.uid
           && incoming().createdAt == request.time;
         allow update: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
-          && (isAdmin() || isChamberOwner(chamberId))
+          && (isAdmin() || isApprovedFullOwner(chamberId))
           && isValidInvite(incoming(), chamberId)
           && incoming().chamberId == existing().chamberId
           && incoming().createdBy == existing().createdBy
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'invitedEmail']);
         allow delete: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
-          && (isAdmin() || isChamberOwner(chamberId));
+          && (isAdmin() || isApprovedFullOwner(chamberId));
       }
 
       match /acts/{actId} {
-        allow get: if isValidId(chamberId) && isValidId(actId) && isChamberMember(chamberId);
-        allow list: if isChamberMember(chamberId);
+        allow get: if isValidId(chamberId) && isValidId(actId) && canReadActs(chamberId);
+        allow list: if canReadActs(chamberId);
         allow create: if isValidId(chamberId) && isValidId(actId)
-          && isChamberEditor(chamberId)
+          && canEditActs(chamberId)
           && isValidLawAct(incoming(), chamberId)
           && incoming().authorId == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(chamberId) && isValidId(actId)
-          && isChamberEditor(chamberId)
+          && canEditActs(chamberId)
           && isValidLawAct(incoming(), chamberId)
           && incoming().chamberId == existing().chamberId
           && incoming().authorId == existing().authorId
@@ -311,41 +496,40 @@ service cloud.firestore {
             'title', 'shortCode', 'hierarchyLevel', 'editionDate',
             'editionStatus', 'articleCount', 'charCount', 'chunkCount', 'updatedAt'
           ]);
-        allow delete: if isValidId(chamberId) && isValidId(actId) && isChamberEditor(chamberId);
+        allow delete: if isValidId(chamberId) && isValidId(actId) && canEditActs(chamberId);
 
         match /chunks/{chunkId} {
-          allow get: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && isChamberMember(chamberId);
-          allow list: if isChamberMember(chamberId);
+          allow get: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && canReadActs(chamberId);
+          allow list: if canReadActs(chamberId);
           allow create: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId)
-            && isChamberEditor(chamberId)
+            && canEditActs(chamberId)
             && exists(/databases/$(database)/documents/chambers/$(chamberId)/acts/$(actId))
             && isValidLawActChunk(incoming(), chamberId, actId)
             && incoming().authorId == request.auth.uid
             && incoming().createdAt == request.time;
           allow update: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId)
-            && isChamberEditor(chamberId)
+            && canEditActs(chamberId)
             && isValidLawActChunk(incoming(), chamberId, actId)
             && incoming().chamberId == existing().chamberId
             && incoming().actId == existing().actId
             && incoming().authorId == existing().authorId
             && incoming().createdAt == existing().createdAt
             && incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'content']);
-          allow delete: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && isChamberEditor(chamberId);
+          allow delete: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && canEditActs(chamberId);
         }
       }
 
       match /cases/{caseId} {
-        allow get: if isValidId(chamberId) && isValidId(caseId) && isChamberMember(chamberId);
-        allow list: if isChamberMember(chamberId);
+        allow get: if isValidId(chamberId) && isValidId(caseId) && canReadArchive(chamberId);
+        allow list: if canReadArchive(chamberId);
         allow create: if isValidId(chamberId) && isValidId(caseId)
-          && isChamberMember(chamberId)
+          && canEditArchive(chamberId)
           && isValidLegalCase(incoming(), chamberId)
           && incoming().authorId == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(chamberId) && isValidId(caseId)
-          && isChamberMember(chamberId)
-          && (isAdmin() || isChamberOwner(chamberId) || existing().authorId == request.auth.uid)
+          && canEditArchive(chamberId)
           && isValidLegalCase(incoming(), chamberId)
           && incoming().chamberId == existing().chamberId
           && incoming().authorId == existing().authorId
@@ -354,21 +538,20 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'mode', 'documentType', 'inputFacts', 'outputMarkdown', 'citedActs', 'updatedAt'
           ]);
-        allow delete: if isValidId(chamberId) && isValidId(caseId)
-          && (isAdmin() || isChamberOwner(chamberId) || existing().authorId == request.auth.uid);
+        allow delete: if isValidId(chamberId) && isValidId(caseId) && canEditArchive(chamberId);
       }
 
       match /settings/{settingId} {
-        allow get: if isValidId(chamberId) && settingId == 'charter' && isChamberMember(chamberId);
+        allow get: if isValidId(chamberId) && settingId == 'charter' && canReadCharter(chamberId);
         allow list: if false;
         allow create: if isValidId(chamberId) && settingId == 'charter'
-          && isChamberEditor(chamberId)
+          && canEditCharter(chamberId)
           && isValidChamberCharter(incoming(), chamberId)
           && incoming().authorId == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(chamberId) && settingId == 'charter'
-          && isChamberEditor(chamberId)
+          && canEditCharter(chamberId)
           && isValidChamberCharter(incoming(), chamberId)
           && incoming().chamberId == existing().chamberId
           && incoming().createdAt == existing().createdAt
@@ -377,7 +560,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'mode', 'title', 'content', 'authorId', 'updatedAt'
           ]);
-        allow delete: if isValidId(chamberId) && settingId == 'charter' && isChamberEditor(chamberId);
+        allow delete: if isValidId(chamberId) && settingId == 'charter' && canEditCharter(chamberId);
       }
     }
   }

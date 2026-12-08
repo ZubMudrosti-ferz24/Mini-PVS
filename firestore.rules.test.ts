@@ -18,7 +18,8 @@ test('firestore.rules includes default-deny global safety net and v2 rules', () 
 
 test('every collection path in firebase-blueprint.json has a matching rule block', () => {
   const paths = Object.keys(blueprint.firestore);
-  assert.ok(paths.length >= 8);
+  assert.ok(paths.length >= 9);
+  assert.match(rulesText, /match \/accessRequests\/\{userId\}/);
   assert.match(rulesText, /match \/users\/\{userId\}\/private\/profile/);
   assert.match(rulesText, /match \/chambers\/\{chamberId\}/);
   assert.match(rulesText, /match \/members\/\{memberUid\}/);
@@ -35,4 +36,22 @@ test('rules enforce email verification, path ID validation, and strict keys', ()
   assert.match(rulesText, /data\.keys\(\)\.hasAll\(/);
   assert.match(rulesText, /data\.keys\(\)\.hasOnly\(/);
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(/);
+});
+
+test('accessRequests strictly locks self-creation to pending with empty permissions and protects primary owner', () => {
+  assert.match(rulesText, /function isValidPermissions\(perms\)/);
+  assert.match(rulesText, /function isAllFalsePermissions\(perms\)/);
+  assert.match(rulesText, /incoming\(\)\.status == 'pending'/);
+  assert.match(rulesText, /incoming\(\)\.chamberId == ''/);
+  assert.match(rulesText, /kartashowyar777@gmail\.com/);
+});
+
+test('granular permission helpers gate acts, archive, charter, and access management', () => {
+  assert.match(rulesText, /function canReadActs\(chamberId\)/);
+  assert.match(rulesText, /function canEditActs\(chamberId\)/);
+  assert.match(rulesText, /function canReadArchive\(chamberId\)/);
+  assert.match(rulesText, /function canEditArchive\(chamberId\)/);
+  assert.match(rulesText, /function canReadCharter\(chamberId\)/);
+  assert.match(rulesText, /function canEditCharter\(chamberId\)/);
+  assert.match(rulesText, /function canManageAccessRequests\(\)/);
 });

@@ -17,6 +17,7 @@ import {
   type MatchedArticleRef,
 } from '../types/legal';
 import type { StyleAuditResult } from '../utils/antiAiStyle';
+import { auth } from '../firebase';
 import { LegalOutputRenderer } from './LegalOutputRenderer';
 
 interface LegalWorkbenchProps {
@@ -24,6 +25,8 @@ interface LegalWorkbenchProps {
   actsReady: boolean;
   charter: CharterConfig;
   selectedCase: LegalCaseRecord | null;
+  canEditLaws: boolean;
+  canEditArchive: boolean;
   onSaveCase: (payload: {
     id?: string;
     title: string;
@@ -60,6 +63,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   actsReady,
   charter,
   selectedCase,
+  canEditLaws,
+  canEditArchive,
   onSaveCase,
   onNavigateToLaws,
 }) => {
@@ -125,9 +130,13 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
     setLoading(true);
     try {
+      const idToken = await auth.currentUser?.getIdToken();
       const response = await fetch('/api/analyze', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           mode,
           documentType: mode === 'document' ? documentType : '',
@@ -175,9 +184,13 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     setHumanizing(true);
     setApiError('');
     try {
+      const idToken = await auth.currentUser?.getIdToken();
       const response = await fetch('/api/humanize', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({ text: output }),
       });
       const data = await response.json();
@@ -308,13 +321,15 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               В базе пока нет нормативных актов Orlando. Загрузите кодексы и законы для точных ссылок.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onNavigateToLaws}
-            className="px-3.5 py-1.5 text-xs font-medium bg-amber-900 dark:bg-amber-700 text-white rounded-md hover:bg-amber-800 dark:hover:bg-amber-600 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-          >
-            Загрузить законы
-          </button>
+          {canEditLaws && (
+            <button
+              type="button"
+              onClick={onNavigateToLaws}
+              className="px-3.5 py-1.5 text-xs font-medium bg-amber-900 dark:bg-amber-700 text-white rounded-md hover:bg-amber-800 dark:hover:bg-amber-600 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              Загрузить законы
+            </button>
+          )}
         </div>
       )}
 
@@ -497,15 +512,17 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     .txt
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleSave}
-                    disabled={saving}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                    {savedNotice ? 'Сохранено' : saving ? 'Сохранение...' : 'В архив'}
-                  </button>
+                  {canEditArchive && (
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                      {savedNotice ? 'Сохранено' : saving ? 'Сохранение...' : 'В архив'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

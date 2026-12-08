@@ -8,6 +8,7 @@ import { buildLegalContext } from './src/utils/legalRetriever';
 import { parseLegislationText } from './src/utils/legalParser';
 import { auditAiCliches } from './src/utils/antiAiStyle';
 import { buildAnalyzeUserPrompt, buildSystemInstruction } from './server/legalPrompt';
+import { verifyAnalyzeAccess } from './server/authGuard';
 import type {
   AnalysisMode,
   CharterConfig,
@@ -58,6 +59,12 @@ app.get('/api/health', (_req, res) => {
 
 app.post('/api/analyze', async (req, res) => {
   try {
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    if (!accessCheck.ok) {
+      res.status(accessCheck.status).json({ error: accessCheck.error });
+      return;
+    }
+
     const {
       mode = 'analysis',
       documentType = '',
@@ -182,6 +189,12 @@ app.post('/api/analyze', async (req, res) => {
 
 app.post('/api/humanize', async (req, res) => {
   try {
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    if (!accessCheck.ok) {
+      res.status(accessCheck.status).json({ error: accessCheck.error });
+      return;
+    }
+
     const { text = '' } = req.body as { text?: string };
     if (!text || typeof text !== 'string' || text.trim().length < 20) {
       res.status(400).json({ error: 'Передайте текст документа для редактуры стиля.' });

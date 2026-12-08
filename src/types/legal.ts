@@ -10,6 +10,32 @@ export type ThemeMode = 'dark' | 'light';
 
 export type CharterMode = 'default' | 'custom_replace' | 'custom_append';
 
+export type AccessStatus = 'pending' | 'approved' | 'rejected';
+
+export interface UserPermissions {
+  fullOwner: boolean;
+  analyze: boolean;
+  viewLaws: boolean;
+  editLaws: boolean;
+  viewArchive: boolean;
+  editArchive: boolean;
+  viewCharter: boolean;
+  editCharter: boolean;
+  manageAccess: boolean;
+}
+
+export interface AccessRequestRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  status: AccessStatus;
+  chamberId: string;
+  permissions: UserPermissions;
+  reviewedBy?: string;
+  requestedAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface CharterConfig {
   mode: CharterMode;
   title: string;

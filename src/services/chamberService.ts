@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -16,11 +17,16 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { createDemoSeedActs, createDemoSeedCases } from '../data/seedLegislation';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
+import {
+  createEmptyPermissions,
+  createFullOwnerPermissions,
+  isPrimaryOwnerEmail,
+  normalizePermissions,
+} from '../utils/permissions';
 import type {
-  ChamberInvite,
-  ChamberMember,
+  AccessRequestRecord,
+  AccessStatus,
   ChamberRole,
   CharterConfig,
   CharterMode,
@@ -28,6 +34,7 @@ import type {
   HierarchyLevel,
   LawAct,
   LegalCaseRecord,
+  UserPermissions,
 } from '../types/legal';
 import {
   chunkTextForFirestore,
@@ -35,16 +42,17 @@ import {
   reconstructTextFromChunks,
 } from '../utils/legalParser';
 
-const LOCAL_ACTS_KEY = 'vs_orlando_acts_v1';
-const LOCAL_CASES_KEY = 'vs_orlando_cases_v1';
-const LOCAL_CHARTER_KEY = 'vs_orlando_charter_v1';
-
 export interface ChamberSummary {
   id: string;
   title: string;
   serverName: string;
   ownerId: string;
   myRole: ChamberRole;
+}
+
+export interface UserAccessSession {
+  access: AccessRequestRecord;
+  chamber: ChamberSummary | null;
 }
 
 function toMillis(val: unknown): number {
@@ -59,91 +67,40 @@ export function makeSafeId(prefix: string): string {
   return `${prefix}_${time}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-// --- Local Sandbox Persistence ---
-export function loadLocalActs(): LawAct[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_ACTS_KEY);
-    if (!raw) {
-      const seed = createDemoSeedActs();
-      localStorage.setItem(LOCAL_ACTS_KEY, JSON.stringify(seed));
-      return seed;
-    }
-    const parsed = JSON.parse(raw) as LawAct[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return createDemoSeedActs();
-  }
+function parseAccessRequestData(uid: string, data: Record<string, unknown>): AccessRequestRecord {
+  const statusRaw = String(data.status || 'pending');
+  const status: AccessStatus =
+    statusRaw === 'approved' || statusRaw === 'rejected' ? statusRaw : 'pending';
+  const rawPerms = (data.permissions || {}) as Partial<UserPermissions>;
+  return {
+    uid: String(data.uid || uid),
+    email: String(data.email || ''),
+    displayName: String(data.displayName || 'Пользователь'),
+    status,
+    chamberId: String(data.chamberId || ''),
+    permissions: normalizePermissions(rawPerms),
+    reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
+    requestedAtMs: toMillis(data.requestedAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
 }
 
-export function saveLocalActs(acts: LawAct[]): void {
-  localStorage.setItem(LOCAL_ACTS_KEY, JSON.stringify(acts));
-}
-
-export function loadLocalCases(): LegalCaseRecord[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_CASES_KEY);
-    if (!raw) {
-      const seed = createDemoSeedCases();
-      localStorage.setItem(LOCAL_CASES_KEY, JSON.stringify(seed));
-      return seed;
-    }
-    const parsed = JSON.parse(raw) as LegalCaseRecord[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return createDemoSeedCases();
-  }
-}
-
-export function saveLocalCases(cases: LegalCaseRecord[]): void {
-  localStorage.setItem(LOCAL_CASES_KEY, JSON.stringify(cases));
-}
-
-export function loadLocalCharter(): CharterConfig {
-  try {
-    const raw = localStorage.getItem(LOCAL_CHARTER_KEY);
-    if (!raw) return createDefaultCharterConfig();
-    const parsed = JSON.parse(raw) as Partial<CharterConfig>;
-    const mode: CharterMode =
-      parsed.mode === 'custom_replace' || parsed.mode === 'custom_append'
-        ? parsed.mode
-        : 'default';
-    return {
-      mode,
-      title: String(parsed.title || createDefaultCharterConfig().title).slice(0, 160),
-      content: String(parsed.content || '').slice(0, 80_000),
-      updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : Date.now(),
-    };
-  } catch {
-    return createDefaultCharterConfig();
-  }
-}
-
-export function saveLocalCharter(charter: CharterConfig): void {
-  localStorage.setItem(LOCAL_CHARTER_KEY, JSON.stringify(charter));
-}
-
-// --- Firestore Cloud Chamber Persistence ---
-export async function ensureUserChamber(
-  user: User,
-  inviteParams?: { chamberId: string; inviteCode: string } | null,
-): Promise<ChamberSummary> {
+async function ensureOwnerChamber(user: User, email: string, displayName: string): Promise<ChamberSummary> {
   const uid = user.uid;
-  const email = (user.email || 'user@example.com').slice(0, 160);
-  const displayName = (user.displayName || email.split('@')[0] || 'Судья').slice(0, 100);
-  const profilePath = `users/${uid}/private/profile`;
-
+  const profileRef = doc(db, 'users', uid, 'private', 'profile');
   let existingActiveChamberId: string | undefined;
+
   try {
-    const profileSnap = await getDoc(doc(db, 'users', uid, 'private', 'profile'));
+    const profileSnap = await getDoc(profileRef);
     if (profileSnap.exists()) {
       existingActiveChamberId = profileSnap.data().activeChamberId as string | undefined;
-      await updateDoc(doc(db, 'users', uid, 'private', 'profile'), {
+      await updateDoc(profileRef, {
         displayName,
         email,
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'users', uid, 'private', 'profile'), {
+      await setDoc(profileRef, {
         uid,
         email,
         displayName,
@@ -152,90 +109,34 @@ export async function ensureUserChamber(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, profilePath);
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/profile`);
   }
 
-  // 1. Handle invite link redemption if present
-  if (inviteParams?.chamberId && inviteParams?.inviteCode) {
-    const { chamberId, inviteCode } = inviteParams;
-    const invitePath = `chambers/${chamberId}/invites/${inviteCode}`;
-    try {
-      const inviteSnap = await getDoc(doc(db, 'chambers', chamberId, 'invites', inviteCode));
-      if (inviteSnap.exists() && inviteSnap.data().active === true) {
-        const invitedRole = inviteSnap.data().role as 'editor' | 'analyst';
-        const memberDocRef = doc(db, 'chambers', chamberId, 'members', uid);
-        const existingMember = await getDoc(memberDocRef);
-        if (!existingMember.exists()) {
-          await setDoc(memberDocRef, {
-            uid,
-            displayName,
-            role: invitedRole,
-            inviteCode,
-            addedBy: uid,
-            createdAt: serverTimestamp(),
-          });
-        }
-        await updateDoc(doc(db, 'users', uid, 'private', 'profile'), {
-          activeChamberId: chamberId,
-          updatedAt: serverTimestamp(),
-        });
-        const chamberSnap = await getDoc(doc(db, 'chambers', chamberId));
-        if (chamberSnap.exists()) {
-          const d = chamberSnap.data();
-          return {
-            id: chamberId,
-            title: String(d.title),
-            serverName: String(d.serverName),
-            ownerId: String(d.ownerId),
-            myRole: d.ownerId === uid ? 'owner' : invitedRole,
-          };
-        }
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, invitePath);
-    }
-  }
-
-  // 2. Try loading existing activeChamberId if still accessible
   if (existingActiveChamberId) {
     try {
       const chamberSnap = await getDoc(doc(db, 'chambers', existingActiveChamberId));
       if (chamberSnap.exists()) {
         const d = chamberSnap.data();
-        let myRole: ChamberRole = d.ownerId === uid ? 'owner' : 'analyst';
-        if (d.ownerId !== uid) {
-          const memSnap = await getDoc(
-            doc(db, 'chambers', existingActiveChamberId, 'members', uid),
-          );
-          if (memSnap.exists()) {
-            myRole = (memSnap.data().role as ChamberRole) || 'analyst';
-          }
-        }
         return {
           id: existingActiveChamberId,
           title: String(d.title),
           serverName: String(d.serverName),
           ownerId: String(d.ownerId),
-          myRole,
+          myRole: 'owner',
         };
       }
     } catch {
-      // Chamber may have been deleted or access revoked; fall through to owned/default chamber
+      // Fall through to query or create
     }
   }
 
-  // 3. Query owned chambers
   try {
-    const ownedQuery = query(
-      collection(db, 'chambers'),
-      where('ownerId', '==', uid),
-      limit(5),
-    );
+    const ownedQuery = query(collection(db, 'chambers'), where('ownerId', '==', uid), limit(5));
     const ownedSnap = await getDocs(ownedQuery);
     if (!ownedSnap.empty) {
       const firstDoc = ownedSnap.docs[0];
       const d = firstDoc.data();
-      await updateDoc(doc(db, 'users', uid, 'private', 'profile'), {
+      await updateDoc(profileRef, {
         activeChamberId: firstDoc.id,
         updatedAt: serverTimestamp(),
       });
@@ -251,9 +152,7 @@ export async function ensureUserChamber(
     handleFirestoreError(error, OperationType.LIST, 'chambers');
   }
 
-  // 4. Create personal / Supreme Court chamber for the user
   const chamberId = `orlando_${uid.slice(0, 14).replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const chamberPath = `chambers/${chamberId}`;
   try {
     await setDoc(doc(db, 'chambers', chamberId), {
       title: 'Верховный суд штата San Andreas',
@@ -269,7 +168,7 @@ export async function ensureUserChamber(
       addedBy: uid,
       createdAt: serverTimestamp(),
     });
-    await updateDoc(doc(db, 'users', uid, 'private', 'profile'), {
+    await updateDoc(profileRef, {
       activeChamberId: chamberId,
       updatedAt: serverTimestamp(),
     });
@@ -281,7 +180,278 @@ export async function ensureUserChamber(
       myRole: 'owner',
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, chamberPath);
+    handleFirestoreError(error, OperationType.CREATE, `chambers/${chamberId}`);
+  }
+}
+
+export async function resolveUserAccessSession(user: User): Promise<UserAccessSession> {
+  const uid = user.uid;
+  const email = (user.email || '').trim().slice(0, 160);
+  if (!email) {
+    throw new Error('Учётная запись Google не содержит подтверждённого email.');
+  }
+  const displayName = (user.displayName || email.split('@')[0] || 'Пользователь').slice(0, 100);
+  const accessRef = doc(db, 'accessRequests', uid);
+  const accessPath = `accessRequests/${uid}`;
+
+  if (isPrimaryOwnerEmail(email)) {
+    const chamber = await ensureOwnerChamber(user, email, displayName);
+    const fullPerms = createFullOwnerPermissions();
+
+    try {
+      const existingSnap = await getDoc(accessRef);
+      if (existingSnap.exists()) {
+        await updateDoc(accessRef, {
+          status: 'approved',
+          chamberId: chamber.id,
+          permissions: fullPerms,
+          reviewedBy: uid,
+          displayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(accessRef, {
+          uid,
+          email,
+          displayName,
+          status: 'approved',
+          chamberId: chamber.id,
+          permissions: fullPerms,
+          reviewedBy: uid,
+          requestedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, accessPath);
+    }
+
+    const now = Date.now();
+    return {
+      access: {
+        uid,
+        email,
+        displayName,
+        status: 'approved',
+        chamberId: chamber.id,
+        permissions: fullPerms,
+        reviewedBy: uid,
+        requestedAtMs: now,
+        updatedAtMs: now,
+      },
+      chamber,
+    };
+  }
+
+  // Non-owner flow: isolate private profile and submit/fetch /accessRequests/{uid}
+  const profileRef = doc(db, 'users', uid, 'private', 'profile');
+  try {
+    const profileSnap = await getDoc(profileRef);
+    if (profileSnap.exists()) {
+      await updateDoc(profileRef, {
+        displayName,
+        email,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(profileRef, {
+        uid,
+        email,
+        displayName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/profile`);
+  }
+
+  let accessRecord: AccessRequestRecord;
+  try {
+    const snap = await getDoc(accessRef);
+    if (!snap.exists()) {
+      const emptyPerms = createEmptyPermissions();
+      await setDoc(accessRef, {
+        uid,
+        email,
+        displayName,
+        status: 'pending',
+        chamberId: '',
+        permissions: emptyPerms,
+        requestedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const now = Date.now();
+      accessRecord = {
+        uid,
+        email,
+        displayName,
+        status: 'pending',
+        chamberId: '',
+        permissions: emptyPerms,
+        requestedAtMs: now,
+        updatedAtMs: now,
+      };
+    } else {
+      accessRecord = parseAccessRequestData(uid, snap.data() as Record<string, unknown>);
+      if (accessRecord.displayName !== displayName || accessRecord.email !== email) {
+        await updateDoc(accessRef, {
+          displayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+        accessRecord = { ...accessRecord, displayName, email };
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, accessPath);
+  }
+
+  if (accessRecord.status !== 'approved' || !accessRecord.chamberId) {
+    return { access: accessRecord, chamber: null };
+  }
+
+  try {
+    const chamberSnap = await getDoc(doc(db, 'chambers', accessRecord.chamberId));
+    if (!chamberSnap.exists()) {
+      return { access: accessRecord, chamber: null };
+    }
+    const d = chamberSnap.data();
+    return {
+      access: accessRecord,
+      chamber: {
+        id: accessRecord.chamberId,
+        title: String(d.title),
+        serverName: String(d.serverName),
+        ownerId: String(d.ownerId),
+        myRole: accessRecord.permissions.fullOwner
+          ? 'owner'
+          : accessRecord.permissions.editLaws
+          ? 'editor'
+          : 'analyst',
+      },
+    };
+  } catch {
+    return { access: accessRecord, chamber: null };
+  }
+}
+
+export function subscribeMyAccessRequest(
+  uid: string,
+  onUpdate: (record: AccessRequestRecord) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  const ref = doc(db, 'accessRequests', uid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (snap.exists()) {
+        onUpdate(parseAccessRequestData(uid, snap.data() as Record<string, unknown>));
+      }
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, `accessRequests/${uid}`);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export function subscribeAllAccessRequests(
+  onUpdate: (records: AccessRequestRecord[]) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  const q = query(collection(db, 'accessRequests'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) =>
+        parseAccessRequestData(d.id, d.data() as Record<string, unknown>),
+      );
+      const priority: Record<AccessStatus, number> = {
+        pending: 0,
+        approved: 1,
+        rejected: 2,
+      };
+      rows.sort((a, b) => {
+        if (priority[a.status] !== priority[b.status]) {
+          return priority[a.status] - priority[b.status];
+        }
+        return b.updatedAtMs - a.updatedAtMs;
+      });
+      onUpdate(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'accessRequests');
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function updateAccessRequestPermissions(
+  targetUid: string,
+  chamberId: string,
+  status: AccessStatus,
+  permissions: UserPermissions,
+  reviewerUid: string,
+): Promise<void> {
+  const path = `accessRequests/${targetUid}`;
+  const finalPermissions =
+    status === 'rejected' ? createEmptyPermissions() : normalizePermissions(permissions);
+
+  try {
+    await updateDoc(doc(db, 'accessRequests', targetUid), {
+      status,
+      chamberId: status === 'approved' ? chamberId : '',
+      permissions: finalPermissions,
+      reviewedBy: reviewerUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAccessRequestRecord(targetUid: string): Promise<void> {
+  const path = `accessRequests/${targetUid}`;
+  try {
+    await deleteDoc(doc(db, 'accessRequests', targetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchChamberById(
+  chamberId: string,
+  permissions: UserPermissions,
+): Promise<ChamberSummary | null> {
+  try {
+    const chamberSnap = await getDoc(doc(db, 'chambers', chamberId));
+    if (!chamberSnap.exists()) return null;
+    const d = chamberSnap.data();
+    return {
+      id: chamberId,
+      title: String(d.title),
+      serverName: String(d.serverName),
+      ownerId: String(d.ownerId),
+      myRole: permissions.fullOwner
+        ? 'owner'
+        : permissions.editLaws
+        ? 'editor'
+        : 'analyst',
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -386,7 +556,6 @@ export async function saveChamberAct(
       });
     }
 
-    // Remove existing chunks if updating, then write new chunks
     if (isUpdate) {
       const oldChunks = await getDocs(
         query(collection(db, 'chambers', chamberId, 'acts', actId, 'chunks'), limit(50)),
@@ -551,88 +720,6 @@ export async function deleteChamberCase(chamberId: string, caseId: string): Prom
     await deleteDoc(doc(db, 'chambers', chamberId, 'cases', caseId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, casePath);
-  }
-}
-
-export async function fetchChamberAccess(
-  chamberId: string,
-  canManageInvites: boolean,
-): Promise<{ members: ChamberMember[]; invites: ChamberInvite[] }> {
-  const membersPath = `chambers/${chamberId}/members`;
-  try {
-    const membersSnap = await getDocs(query(collection(db, 'chambers', chamberId, 'members'), limit(50)));
-    const members: ChamberMember[] = membersSnap.docs.map((d) => {
-      const data = d.data();
-      return {
-        uid: String(data.uid),
-        displayName: String(data.displayName),
-        role: data.role as ChamberRole,
-        addedBy: String(data.addedBy),
-        createdAtMs: toMillis(data.createdAt),
-      };
-    });
-
-    let invites: ChamberInvite[] = [];
-    if (canManageInvites) {
-      const invitesSnap = await getDocs(
-        query(collection(db, 'chambers', chamberId, 'invites'), limit(30)),
-      );
-      invites = invitesSnap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          chamberId,
-          invitedEmail: String(data.invitedEmail),
-          role: data.role as 'editor' | 'analyst',
-          active: Boolean(data.active),
-          createdAtMs: toMillis(data.createdAt),
-        };
-      });
-    }
-
-    return { members, invites };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, membersPath);
-  }
-}
-
-export async function createChamberInvite(
-  chamberId: string,
-  invitedEmail: string,
-  role: 'editor' | 'analyst',
-  uid: string,
-): Promise<ChamberInvite> {
-  const inviteId = makeSafeId('inv');
-  const invitePath = `chambers/${chamberId}/invites/${inviteId}`;
-  const emailValue = (invitedEmail.trim().toLowerCase() || '*').slice(0, 160);
-  try {
-    await setDoc(doc(db, 'chambers', chamberId, 'invites', inviteId), {
-      chamberId,
-      invitedEmail: emailValue,
-      role,
-      createdBy: uid,
-      active: true,
-      createdAt: serverTimestamp(),
-    });
-    return {
-      id: inviteId,
-      chamberId,
-      invitedEmail: emailValue,
-      role,
-      active: true,
-      createdAtMs: Date.now(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, invitePath);
-  }
-}
-
-export async function revokeChamberInvite(chamberId: string, inviteId: string): Promise<void> {
-  const invitePath = `chambers/${chamberId}/invites/${inviteId}`;
-  try {
-    await deleteDoc(doc(db, 'chambers', chamberId, 'invites', inviteId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, invitePath);
   }
 }
 

@@ -147,9 +147,66 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chamberId", "mode", "title", "content", "authorId", "createdAt", "updatedAt"]
+    },
+    "AccessPermissions": {
+      "title": "AccessPermissions",
+      "description": "Granular feature and owner-level permission flags assigned to an approved user.",
+      "type": "object",
+      "properties": {
+        "fullOwner": { "type": "boolean" },
+        "analyze": { "type": "boolean" },
+        "viewLaws": { "type": "boolean" },
+        "editLaws": { "type": "boolean" },
+        "viewArchive": { "type": "boolean" },
+        "editArchive": { "type": "boolean" },
+        "viewCharter": { "type": "boolean" },
+        "editCharter": { "type": "boolean" },
+        "manageAccess": { "type": "boolean" }
+      },
+      "required": [
+        "fullOwner",
+        "analyze",
+        "viewLaws",
+        "editLaws",
+        "viewArchive",
+        "editArchive",
+        "viewCharter",
+        "editCharter",
+        "manageAccess"
+      ]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Zero-leak access request and granular permission grant record keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "chamberId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "permissions": { "type": "object", "$ref": "#/entities/AccessPermissions" },
+        "reviewedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "status",
+        "chamberId",
+        "permissions",
+        "requestedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/accessRequests/{userId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Pending, approved, and rejected portal access requests with granular feature permissions."
+    },
     "/users/{userId}/private/profile": {
       "schema": { "$ref": "#/entities/UserPrivateProfile" },
       "description": "Private profile and email isolation for a user."
