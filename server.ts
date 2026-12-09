@@ -172,6 +172,44 @@ app.post('/api/llm/test-slot', async (req, res) => {
   res.json(result);
 });
 
+app.get('/api/chambers/acts', async (req, res) => {
+  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false,
+  });
+  if (!accessCheck.ok) {
+    res.status(accessCheck.status).json({ error: accessCheck.error });
+    return;
+  }
+  if (!accessCheck.canReadLaws) {
+    res.status(403).json({ error: 'Недостаточно прав для просмотра законодательной базы.' });
+    return;
+  }
+
+  const requestedChamberId = typeof req.query.chamberId === 'string' ? req.query.chamberId : '';
+  const effectiveChamberId =
+    accessCheck.chamberId ||
+    (accessCheck.isPrimaryOwner ? requestedChamberId : '');
+  if (
+    !effectiveChamberId ||
+    !/^[a-zA-Z0-9_-]{1,128}$/.test(effectiveChamberId) ||
+    (accessCheck.chamberId && requestedChamberId && requestedChamberId !== accessCheck.chamberId)
+  ) {
+    res.status(403).json({ error: 'Нет доступа к законодательной базе этой палаты.' });
+    return;
+  }
+
+  try {
+    // Reuse the same server-side cache as AI analysis instead of making every browser
+    // download every act and chunk directly from Firestore on each new session.
+    const acts = await getChamberActsCached(effectiveChamberId, accessCheck.idToken);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ acts });
+  } catch (err) {
+    console.error('Failed to load chamber acts:', err instanceof Error ? err.message : String(err));
+    res.status(503).json({ error: 'Не удалось загрузить законодательную базу. Повторите попытку позже.' });
+  }
+});
+
 app.post('/api/chambers/invalidate-cache', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
