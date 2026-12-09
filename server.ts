@@ -67,10 +67,11 @@ import {
 import type { AnalysisMode, CharterConfig, LawAct } from './src/types/legal';
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_QUERY_CHARS = 30_000;
+const MAX_IMPORTED_DOCUMENT_CHARS = 100_000;
 const MAX_EXTRA_NOTES_CHARS = 30_000;
 
 function getRetrievalMaxChars(): number {
@@ -204,6 +205,7 @@ app.post('/api/analyze', async (req, res) => {
       mode = 'analysis',
       documentType = '',
       query = '',
+      isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
       charter = null,
@@ -212,6 +214,7 @@ app.post('/api/analyze', async (req, res) => {
       mode?: AnalysisMode;
       documentType?: string;
       query?: string;
+      isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
       charter?: Partial<CharterConfig> | null;
@@ -224,9 +227,10 @@ app.post('/api/analyze', async (req, res) => {
       return;
     }
 
-    if (query.length > MAX_QUERY_CHARS) {
+    const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
+    if (query.length > queryLimit) {
       res.status(400).json({
-        error: `Основной запрос превышает лимит ${MAX_QUERY_CHARS.toLocaleString('ru-RU')} символов.`,
+        error: `Основной запрос превышает лимит ${queryLimit.toLocaleString('ru-RU')} символов.`,
       });
       return;
     }
@@ -503,6 +507,7 @@ app.post('/api/heavy-mode', async (req, res) => {
     const {
       chamberId: requestedChamberId = '',
       query = '',
+      isDocumentImport = false,
       extraNotes = '',
       externalDraft = '',
       includeArchived = false,
@@ -510,14 +515,16 @@ app.post('/api/heavy-mode', async (req, res) => {
     } = req.body as {
       chamberId?: string;
       query?: string;
+      isDocumentImport?: boolean;
       extraNotes?: string;
       externalDraft?: string;
       includeArchived?: boolean;
       charter?: Partial<CharterConfig> | null;
     };
 
-    if (typeof query !== 'string' || query.trim().length < 5 || query.length > MAX_QUERY_CHARS) {
-      res.status(400).json({ error: 'Фабула должна содержать от 5 до 30 000 символов.' });
+    const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
+    if (typeof query !== 'string' || query.trim().length < 5 || query.length > queryLimit) {
+      res.status(400).json({ error: `Фабула должна содержать от 5 до ${queryLimit.toLocaleString('ru-RU')} символов.` });
       return;
     }
     if (typeof extraNotes !== 'string' || extraNotes.length > MAX_EXTRA_NOTES_CHARS) {
@@ -788,6 +795,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       mode = 'analysis',
       documentType = '',
       query = '',
+      isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
       charter = null,
@@ -796,6 +804,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       mode?: AnalysisMode;
       documentType?: string;
       query?: string;
+      isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
       charter?: Partial<CharterConfig> | null;
@@ -807,9 +816,10 @@ app.post('/api/analyze-stream', async (req, res) => {
       });
       return;
     }
-    if (query.length > MAX_QUERY_CHARS) {
+    const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
+    if (query.length > queryLimit) {
       res.status(400).json({
-        error: `Основной запрос превышает лимит ${MAX_QUERY_CHARS.toLocaleString('ru-RU')} символов.`,
+        error: `Основной запрос превышает лимит ${queryLimit.toLocaleString('ru-RU')} символов.`,
       });
       return;
     }
