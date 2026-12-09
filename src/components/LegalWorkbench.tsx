@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -171,6 +171,55 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const followupAbortRef = useRef<AbortController | null>(null);
+  const outputScrollRef = useRef<HTMLDivElement>(null);
+  const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
+
+  const tocItems = useMemo(() => {
+    return output
+      .replace(/\\r\\n/g, '\\n')
+      .split('\\n')
+      .map((line, lineIndex) => {
+        const match = line.trim().match(/^(#{1,3})\\s+(.+)$/);
+        if (!match) return null;
+        return {
+          id: `main-output-heading-${lineIndex}`,
+          level: match[1].length,
+          title: match[2].replace(/\\*\\*/g, '').replace(/`/g, '').trim(),
+        };
+      })
+      .filter((item): item is { id: string; level: number; title: string } => Boolean(item));
+  }, [output]);
+
+  const handleOutputScroll = () => {
+    const container = outputScrollRef.current;
+    if (!container) return;
+    const threshold = container.getBoundingClientRect().top + 56;
+    const headings = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-toc-id]'),
+    );
+    let currentId: string | null = headings[0]?.dataset.tocId || null;
+    for (const heading of headings) {
+      if (heading.getBoundingClientRect().top <= threshold) {
+        currentId = heading.dataset.tocId || currentId;
+      } else {
+        break;
+      }
+    }
+    setActiveTopicId(currentId);
+  };
+
+  const jumpToTopic = (topicId: string) => {
+    const container = outputScrollRef.current;
+    const target = container?.querySelector<HTMLElement>(`[data-toc-id="${topicId}"]`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActiveTopicId(topicId);
+  };
+
+  React.useEffect(() => {
+    if (tocItems.length > 0 && !tocItems.some((item) => item.id === activeTopicId)) {
+      setActiveTopicId(tocItems[0].id);
+    }
+  }, [tocItems, activeTopicId]);
 
   React.useEffect(() => {
     if (selectedCase) {
@@ -967,12 +1016,12 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       )}
 
       {/* Main 2-column Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-6 items-stretch min-h-0 lg:h-[calc(100dvh-200px)]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-4 xl:gap-6 items-stretch min-h-0 min-w-0 lg:h-[calc(100dvh-200px)] lg:min-h-[520px]">
         {/* Left: Input Form */}
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="lg:col-span-4 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-y-auto bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 flex flex-col justify-between gap-4"
+          className="min-w-0 lg:col-span-4 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-y-auto bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -1246,7 +1295,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         </form>
 
         {/* Right: Output Document Sheet */}
-        <div className="lg:col-span-8 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-hidden bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 sm:p-6 flex flex-col min-h-0 h-full">
+        <div className="min-w-0 lg:col-span-8 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-hidden bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 sm:p-6 flex flex-col min-h-0 h-full">
           <div className="flex flex-col flex-1 min-h-0">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-[#2A2A33]">
               <div>
@@ -1434,8 +1483,13 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 <div className="h-4 w-10/12 bg-slate-100 dark:bg-[#272730] rounded" />
               </div>
             ) : output ? (
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 space-y-5">
-                <LegalOutputRenderer content={output} />
+              <div className="flex-1 min-h-0 min-w-0 flex gap-3 overflow-hidden">
+                <div
+                  ref={outputScrollRef}
+                  onScroll={handleOutputScroll}
+                  className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain pr-2 space-y-5 scroll-smooth"
+                >
+                <LegalOutputRenderer content={output} headingPrefix="main-output" />
 
                 {/* Follow-up conversation thread (in-page state, compact context) */}
                 {(followups.length > 0 || followupLoading) && (
@@ -1467,6 +1521,36 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                       </div>
                     )}
                   </div>
+                )}
+                </div>
+                {tocItems.length > 0 && (
+                  <aside
+                    aria-label="Быстрая навигация по ответу"
+                    className="hidden lg:flex w-[clamp(7rem,18%,12rem)] shrink-0 min-h-0 flex-col border-l border-slate-200 dark:border-[#2A2A33] pl-3"
+                  >
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-[#9CA3AF] mb-2">
+                      Содержание
+                    </div>
+                    <nav className="min-h-0 overflow-y-auto overscroll-contain space-y-1 pr-1">
+                      {tocItems.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => jumpToTopic(item.id)}
+                          aria-current={activeTopicId === item.id ? 'location' : undefined}
+                          title={item.title}
+                          className={`block w-full rounded px-2 py-1.5 text-left text-[11px] leading-snug transition-colors break-words ${
+                            activeTopicId === item.id
+                              ? 'bg-[#D9165E]/10 text-[#D9165E] dark:text-[#F43F85] font-semibold'
+                              : 'text-slate-600 dark:text-[#A1A1AA] hover:bg-slate-100 dark:hover:bg-[#272730]'
+                          }`}
+                          style={{ paddingLeft: `${8 + (item.level - 1) * 9}px` }}
+                        >
+                          {item.title}
+                        </button>
+                      ))}
+                    </nav>
+                  </aside>
                 )}
               </div>
             ) : (
