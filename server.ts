@@ -706,20 +706,26 @@ function writeSseEvent(
   res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 }
 
-function initSseResponse(res: express.Response): AbortController {
+function createResponseAbortController(res: express.Response): AbortController {
+  const controller = new AbortController();
+  const abortOnDisconnect = () => {
+    if (!res.writableFinished) controller.abort();
+  };
+  res.on('close', abortOnDisconnect);
+  if (res.destroyed && !res.writableFinished) controller.abort();
+  return controller;
+}
+
+function initSseResponse(
+  res: express.Response,
+  controller: AbortController = createResponseAbortController(res),
+): AbortController {
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
-
-  const controller = new AbortController();
-  res.on('close', () => {
-    if (!res.writableFinished) {
-      controller.abort();
-    }
-  });
   return controller;
 }
 
@@ -1101,6 +1107,8 @@ app.post('/api/analyze-stream', async (req, res) => {
 });
 
 app.post('/api/followup-stream', async (req, res) => {
+  // Listen for disconnects before any authentication/cache awaits; otherwise an early Stop can be missed.
+  const abortController = createResponseAbortController(res);
   try {
     const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
     if (!accessCheck.ok) {
@@ -1187,7 +1195,7 @@ app.post('/api/followup-stream', async (req, res) => {
     });
 
     consumeUserDailyRequest(accessCheck.uid, { isOwner });
-    const abortController = initSseResponse(res);
+    initSseResponse(res, abortController);
 
     try {
       let lastText = '';
