@@ -59,6 +59,7 @@ test('evaluateFirestoreAccessDocument denies pending, rejected, and non-analyze 
     {
       approved: true,
       canAnalyze: false,
+      canReadLaws: false,
       isFullOwner: false,
       chamberId: 'orlando_1',
       status: 'approved',
