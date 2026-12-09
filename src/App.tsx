@@ -450,7 +450,7 @@ function AppContent() {
         const filtered = prev.filter((a) => a.id !== saved.id);
         return [...filtered, saved].sort((a, b) => a.hierarchyLevel - b.hierarchyLevel);
       });
-      void notifyActsCacheInvalidated(chamber.id);
+      await notifyActsCacheInvalidated(chamber.id);
     },
     [user, chamber, notifyActsCacheInvalidated],
   );
