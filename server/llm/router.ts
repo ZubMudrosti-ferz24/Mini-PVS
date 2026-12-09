@@ -71,6 +71,35 @@ function slotMatchesTier(slot: ExternalSlotConfig, tier: LlmGenerateParams['tier
   return slot.role === 'writer' || slot.role === 'both';
 }
 
+function priorityRank(step: CandidateStep, priority: string[]): number {
+  const candidates = [
+    step.model.toLowerCase(),
+    step.providerLabel.toLowerCase(),
+    step.slot ? `ext${step.slot.slot}` : '',
+    step.slot?.baseUrl.toLowerCase().includes('cloudflare') ? 'cloudflare' : '',
+  ].filter(Boolean);
+  for (let i = 0; i < priority.length; i++) {
+    const wanted = priority[i].toLowerCase();
+    if (candidates.some((candidate) => candidate === wanted || candidate.includes(wanted) || wanted.includes(candidate))) {
+      return i;
+    }
+  }
+  return Number.MAX_SAFE_INTEGER;
+}
+
+function applyPriority(steps: CandidateStep[], config: LlmConfig, tier: LlmGenerateParams['tier']): CandidateStep[] {
+  const priority = tier === 'check'
+    ? config.priorityCheck || []
+    : tier === 'fallback'
+      ? config.priorityFallback || []
+      : config.priorityMain || [];
+  if (!priority.length) return steps;
+  return steps
+    .map((step, index) => ({ step, index, rank: priorityRank(step, priority) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ step }) => step);
+}
+
 function buildCandidates(
   config: LlmConfig,
   params: LlmGenerateParams,
@@ -141,6 +170,7 @@ function buildCandidates(
         { model: config.modelCheck, primaryRetries: 1 },
         { model: config.modelFallback, primaryRetries: 0 },
       ]);
+      return steps; // Preserve the explicit different-provider requirement.
     } else {
       addGeminiSteps([
         { model: config.modelCheck, primaryRetries: 1 },
@@ -152,7 +182,7 @@ function buildCandidates(
         addExternalSteps();
       }
     }
-    return steps;
+    return applyPriority(steps, config, params.tier);
   }
 
   if (params.tier === 'fallback') {
@@ -161,7 +191,7 @@ function buildCandidates(
       { model: config.modelMain, primaryRetries: 0 },
     ]);
     addExternalSteps();
-    return steps;
+    return applyPriority(steps, config, params.tier);
   }
 
   // Default: tier === 'main'
@@ -171,7 +201,7 @@ function buildCandidates(
   ]);
   addExternalSteps();
 
-  return steps;
+  return applyPriority(steps, config, params.tier);
 }
 
 function formatFatalClientError(status: number | undefined, rawMessage: string): string {

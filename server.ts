@@ -487,6 +487,216 @@ app.post('/api/analyze', async (req, res) => {
   }
 });
 
+
+/**
+ * Heavy mode: three isolated legal perspectives.
+ * The defense prompt is deliberately constructed without the prosecutor output.
+ */
+app.post('/api/heavy-mode', async (req, res) => {
+  try {
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    if (!accessCheck.ok) {
+      res.status(accessCheck.status).json({ error: accessCheck.error });
+      return;
+    }
+
+    const {
+      chamberId: requestedChamberId = '',
+      query = '',
+      extraNotes = '',
+      externalDraft = '',
+      includeArchived = false,
+      charter = null,
+    } = req.body as {
+      chamberId?: string;
+      query?: string;
+      extraNotes?: string;
+      externalDraft?: string;
+      includeArchived?: boolean;
+      charter?: Partial<CharterConfig> | null;
+    };
+
+    if (typeof query !== 'string' || query.trim().length < 5 || query.length > MAX_QUERY_CHARS) {
+      res.status(400).json({ error: 'Фабула должна содержать от 5 до 30 000 символов.' });
+      return;
+    }
+    if (typeof extraNotes !== 'string' || extraNotes.length > MAX_EXTRA_NOTES_CHARS) {
+      res.status(400).json({ error: 'Уточнения не должны превышать 30 000 символов.' });
+      return;
+    }
+    if (typeof externalDraft !== 'string' || externalDraft.length > 30_000) {
+      res.status(400).json({ error: 'Внешний проект не должен превышать 30 000 символов.' });
+      return;
+    }
+
+    const effectiveChamberId =
+      accessCheck.chamberId ||
+      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string' ? requestedChamberId : '');
+    if (!effectiveChamberId) {
+      res.status(400).json({ error: 'Не определена рабочая палата для загрузки базы НПА.' });
+      return;
+    }
+
+    const isOwner = accessCheck.isPrimaryOwner || accessCheck.isFullOwner;
+    const budgetGate = await checkGlobalDailyBudgetGate(isOwner);
+    if (!budgetGate.allowed) {
+      res.status(429).json({ error: budgetGate.error });
+      return;
+    }
+    const limitPreview = checkUserDailyLimit(accessCheck.uid, { isOwner });
+    if (!limitPreview.allowed) {
+      res.status(429).json({ error: `Достигнут суточный лимит запросов (${limitPreview.limit} в сутки).` });
+      return;
+    }
+
+    const chamberActs = await getChamberActsCached(effectiveChamberId, accessCheck.idToken);
+    const allowExternal = await fetchChamberAllowExternalAi(accessCheck.idToken, effectiveChamberId);
+    const contextResult = buildLegalContext(
+      chamberActs,
+      `${query}\n${extraNotes}`,
+      { maxContextChars: getRetrievalMaxChars(), includeArchived: Boolean(includeArchived) },
+    );
+    const normalizedCharter =
+      charter && typeof charter.content === 'string' &&
+      (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
+        ? {
+            mode: charter.mode,
+            title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
+            content: charter.content.slice(0, 80_000),
+          }
+        : null;
+
+    const commonCase = [
+      'ФАБУЛА ДЕЛА:',
+      query,
+      extraNotes ? `ДОПОЛНИТЕЛЬНЫЕ СВЕДЕНИЯ:\n${extraNotes}` : '',
+      'ЕДИНЫЙ КОНТЕКСТ НОРМАТИВНЫХ АКТОВ (используй только применимые нормы; не выдумывай статьи):',
+      contextResult.contextText,
+    ].filter(Boolean).join('\n\n');
+    const baseSystem = buildSystemInstruction('analysis', '', normalizedCharter);
+    const stages = [
+      {
+        name: 'Прокурор',
+        system: `${baseSystem}\n\nРОЛЬ: ПРОКУРОР. Независимо оцени материалы с позиции обвинения/заявителя. Выдели доказанные обстоятельства, элементы правонарушения, допустимость доказательств, применимые нормы, слабые места и то, что ещё требуется доказать. Не утверждай недоказанное как факт. Не имитируй позицию защиты.`,
+        prompt: `${commonCase}\n\nПодготовь самостоятельную мотивированную позицию прокурора.`,
+      },
+      {
+        name: 'Защита',
+        system: `${baseSystem}\n\nРОЛЬ: ЗАЩИТА. Ты независимый защитник. Ищи оправдывающие и смягчающие обстоятельства, противоречия, пробелы, нарушения процедуры, вопросы допустимости и достаточности доказательств. Не соглашайся автоматически с обвинением. Не выдумывай факты и нормы.`,
+        // Intentionally excludes the prosecutor stage output.
+        prompt: `${commonCase}\n\nПодготовь самостоятельную позицию защиты. Тебе не передаётся и не должна быть известна позиция прокурора.`,
+      },
+      {
+        name: 'Судья',
+        system: `${baseSystem}\n\nРОЛЬ: НЕЗАВИСИМЫЙ СУДЬЯ. Не поддерживай автоматически ни одну сторону. Сопоставь доводы с материалами и нормативным контекстом, укажи какие обстоятельства установлены, какие не доказаны, оцени процессуальные вопросы и сформулируй мотивированный вывод. Если данных недостаточно, прямо укажи это.`,
+        prompt: [
+          commonCase,
+          'ПОЗИЦИЯ ПРОКУРОРА:', '__PROSECUTOR__',
+          'ПОЗИЦИЯ ЗАЩИТЫ:', '__DEFENSE__',
+          externalDraft ? `ДОПОЛНИТЕЛЬНЫЙ ПРОЕКТ/МАТЕРИАЛ ДРУГОЙ МОДЕЛИ (проверь критически, не считай достоверным):\n${externalDraft}` : '',
+          'Подготовь итоговую независимую судебную оценку с мотивировкой и выводом.',
+        ].filter(Boolean).join('\n\n'),
+      },
+    ];
+
+    consumeUserDailyRequest(accessCheck.uid, { isOwner });
+    const profile = { thinking: 'HIGH' as const, maxOutputTokens: 6500, temperature: 0.2 };
+    const runStage = async (stage: { name: string; system: string; prompt: string }) =>
+      generateWithRouter({
+        system: stage.system,
+        prompt: stage.prompt,
+        thinking: profile.thinking,
+        maxOutputTokens: profile.maxOutputTokens,
+        temperature: profile.temperature,
+        tier: 'main',
+        allowExternal,
+      });
+
+    const prosecutor = await runStage(stages[0]);
+    const defense = await runStage(stages[1]);
+    const judge = await runStage({
+      ...stages[2],
+      prompt: stages[2].prompt
+        .replace('__PROSECUTOR__', prosecutor.text)
+        .replace('__DEFENSE__', defense.text),
+    });
+
+    const results = [
+      { name: 'Прокурор', result: prosecutor },
+      { name: 'Защита', result: defense },
+      { name: 'Судья', result: judge },
+    ];
+    for (const stage of results) {
+      void writeAuditLogEntry(effectiveChamberId, {
+        uid: accessCheck.uid,
+        userEmail: accessCheck.email,
+        mode: `heavy-mode: ${stage.name}`,
+        provider: stage.result.meta.provider,
+        providerType: stage.result.meta.providerType,
+        model: stage.result.meta.model,
+        fallbackUsed: stage.result.meta.fallbackUsed,
+        externalUsed: stage.result.meta.externalUsed,
+        promptTokens: stage.result.usage.promptTokens,
+        cachedTokens: stage.result.usage.cachedTokens,
+        candidatesTokens: stage.result.usage.candidatesTokens,
+        totalTokens: stage.result.usage.totalTokens,
+      });
+      await recordUsageSuccess({
+        userEmail: accessCheck.email,
+        mode: 'analysis',
+        model: stage.result.meta.model,
+        provider: stage.result.meta.provider,
+        promptTokens: stage.result.usage.promptTokens,
+        cachedTokens: stage.result.usage.cachedTokens,
+        candidatesTokens: stage.result.usage.candidatesTokens,
+        totalTokens: stage.result.usage.totalTokens,
+        hadRateLimit429: Boolean(stage.result.meta.hadRateLimit429),
+      });
+    }
+
+    const text = [
+      '# Позиция прокурора\n\n' + prosecutor.text,
+      '# Позиция защиты\n\n' + defense.text,
+      '# Итоговая оценка судьи\n\n' + judge.text,
+    ].join('\n\n---\n\n');
+    res.json({
+      text,
+      styleAudit: auditAiCliches(text),
+      verifiedCitations: verifyCitationsAgainstPromptContext(text, contextResult.selectedArticles),
+      usage: results.reduce((sum, stage) => ({
+        promptTokens: sum.promptTokens + stage.result.usage.promptTokens,
+        candidatesTokens: sum.candidatesTokens + stage.result.usage.candidatesTokens,
+        cachedTokens: sum.cachedTokens + stage.result.usage.cachedTokens,
+        totalTokens: sum.totalTokens + stage.result.usage.totalTokens,
+      }), { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 }),
+      meta: {
+        provider: judge.meta.provider,
+        providerType: judge.meta.providerType,
+        model: judge.meta.model,
+        fallbackUsed: results.some((stage) => stage.result.meta.fallbackUsed),
+        externalUsed: results.some((stage) => stage.result.meta.externalUsed),
+        warning: isOwner ? results.map((stage) => stage.result.meta.warning).filter(Boolean).join(' ') : undefined,
+      },
+      contextMeta: {
+        usedFullCorpus: contextResult.usedFullCorpus,
+        includedActTitles: contextResult.includedActTitles,
+        matchedRefs: contextResult.matchedRefs,
+        warnings: contextResult.warnings,
+        totalCorpusChars: contextResult.totalCorpusChars,
+      },
+    });
+  } catch (err) {
+    if (err instanceof LlmExhaustedError && err.status === 429) void recordQuotaHit429();
+    if (err instanceof LlmClientFatalError || err instanceof LlmExhaustedError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Heavy mode endpoint error:', message);
+    res.status(500).json({ error: `Ошибка тяжёлого режима: ${message}` });
+  }
+});
+
 function writeSseEvent(
   res: express.Response,
   event: string,

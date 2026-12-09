@@ -6,9 +6,17 @@ import type {
   SlotPublicInfo,
 } from './types';
 
-export const DEFAULT_MODEL_MAIN = 'gemini-4-hydrogen';
-export const DEFAULT_MODEL_FALLBACK = 'gemini-3.1-flash-lite';
-export const DEFAULT_MODEL_CHECK = 'gemini-3.1-flash-lite';
+export const DEFAULT_MODEL_MAIN = 'gemini-3.5-flash-lite';
+export const DEFAULT_MODEL_FALLBACK = 'gemini-3.8-flash';
+export const DEFAULT_MODEL_CHECK = 'gemini-3.8-flash';
+export const DEFAULT_PRIORITY_MAIN = ['cloudflare', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+export const DEFAULT_PRIORITY_FALLBACK = ['gemini-3.8-flash', 'cloudflare', 'gemini-3.5-flash-lite'];
+export const DEFAULT_PRIORITY_CHECK = ['gemini-3.8-flash', 'cloudflare', 'gemini-3.5-flash-lite'];
+
+function parsePriority(raw: string | undefined, fallback: string[]): string[] {
+  const values = (raw || '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean);
+  return values.length ? Array.from(new Set(values)) : [...fallback];
+}
 export const DEFAULT_EXT_MAX_INPUT_TOKENS = 30_000;
 
 export const FORBIDDEN_PAID_GEMINI_MODELS = new Set<string>([
@@ -98,6 +106,9 @@ export function loadLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
       readExternalSlot(env, 2),
       readExternalSlot(env, 3),
     ],
+    priorityMain: parsePriority(env.LLM_PRIORITY_MAIN, DEFAULT_PRIORITY_MAIN),
+    priorityFallback: parsePriority(env.LLM_PRIORITY_FALLBACK, DEFAULT_PRIORITY_FALLBACK),
+    priorityCheck: parsePriority(env.LLM_PRIORITY_CHECK, DEFAULT_PRIORITY_CHECK),
   };
 }
 

@@ -111,6 +111,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const [extraNotes, setExtraNotes] = useState<string>('');
   const [includeArchived, setIncludeArchived] = useState<boolean>(false);
   const [strictMode, setStrictMode] = useState<boolean>(false);
+  const [heavyMode, setHeavyMode] = useState<boolean>(false);
+  const [externalDraft, setExternalDraft] = useState<string>('');
 
   const [output, setOutput] = useState<string>(selectedCase?.outputMarkdown || '');
   const [styleAudit, setStyleAudit] = useState<StyleAuditResult | null>(null);
@@ -172,6 +174,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
   React.useEffect(() => {
     if (selectedCase) {
+      setHeavyMode(false);
+      setExternalDraft('');
       setMode(selectedCase.mode);
       setDocumentType(selectedCase.documentType || DOCUMENT_TYPES[0]);
       setTitle(selectedCase.title);
@@ -450,6 +454,64 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     }
   };
 
+  const executeHeavyMode = async () => {
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+    setLoading(true);
+    setStreamingStatus('Подготовка единой базы НПА...');
+    needsAutoSaveRef.current = false;
+    setAutoSaveStatus('idle');
+    setAutoSaveError('');
+    setOutput('');
+    setVerifiedCitations([]);
+    setFollowups([]);
+    setStreamingFollowupAnswer('');
+    setStreamingFollowupQuestion('');
+
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      const response = await fetch('/api/heavy-mode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({
+          chamberId,
+          query,
+          extraNotes,
+          externalDraft,
+          includeArchived,
+          charter: hasCustomCharter ? charter : null,
+        }),
+        signal: controller.signal,
+      });
+      const result = (await response.json().catch(() => ({}))) as AnalyzeResponse & { error?: string };
+      if (!response.ok) {
+        setApiError(result.error || 'Не удалось выполнить тяжёлый анализ.');
+        return;
+      }
+      setOutput(result.text || '');
+      setStyleAudit(result.styleAudit || null);
+      setContextMeta(result.contextMeta || null);
+      setVerifiedCitations(result.verifiedCitations || []);
+      setLlmMeta(result.meta || null);
+      setLlmUsage(result.usage || null);
+      setActiveCaseId(undefined);
+      if (result.text) needsAutoSaveRef.current = true;
+      if (strictMode && result.text) void runAiCitationCheck(result.text, result.meta?.provider, true);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setApiError(err instanceof Error ? `Ошибка соединения с сервером: ${err.message}` : 'Ошибка соединения с сервером.');
+      }
+    } finally {
+      analyzeAbortRef.current = null;
+      setLoading(false);
+      setStreamingStatus('');
+      void onRefreshUsage();
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -475,7 +537,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     }
 
     guardUsageBeforeAction('Запустить анализ по делу', () => {
-      void executeMainSubmit();
+      if (heavyMode) void executeHeavyMode();
+      else void executeMainSubmit();
     });
   };
 
@@ -835,14 +898,14 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           className="inline-flex max-w-full overflow-x-auto items-center p-1 bg-slate-100 dark:bg-[#141418] border border-slate-200 dark:border-[#2A2A33] rounded-lg self-start lg:self-auto"
         >
           {MODE_OPTIONS.map((opt) => {
-            const active = mode === opt.id;
+            const active = !heavyMode && mode === opt.id;
             return (
               <button
                 key={opt.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setMode(opt.id)}
+                onClick={() => { setMode(opt.id); setHeavyMode(false); }}
                 className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-white dark:bg-[#272730] text-slate-900 dark:text-white shadow-xs'
@@ -853,6 +916,17 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               </button>
             );
           })}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={heavyMode}
+            onClick={() => setHeavyMode(true)}
+            className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${heavyMode
+              ? 'bg-[#D9165E] text-white shadow-xs'
+              : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-white'}`}
+          >
+            Тяжёлый режим
+          </button>
         </div>
       </div>
 
@@ -1001,6 +1075,26 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               />
             </div>
 
+            {heavyMode && (
+              <div>
+                <label htmlFor="external-draft" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                  Черновик от другой нейросети (необязательно)
+                </label>
+                <textarea
+                  id="external-draft"
+                  rows={5}
+                  maxLength={30_000}
+                  value={externalDraft}
+                  onChange={(e) => setExternalDraft(e.target.value)}
+                  placeholder="Вставьте сторонний проект или заключение. Судья проверит его критически."
+                  className="w-full px-3 py-2 text-sm leading-relaxed bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E] resize-y"
+                />
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
+                  Отдельный вход для судьи; позиции прокурора и защиты друг от друга изолированы.
+                </p>
+              </div>
+            )}
+
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <input
@@ -1123,7 +1217,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 type="submit"
                 className="w-full sm:w-auto px-5 py-2.5 text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md transition-colors whitespace-nowrap shrink-0"
               >
-                {mode === 'document'
+                {heavyMode
+                  ? 'Запустить тяжёлый анализ'
+                  : mode === 'document'
                   ? 'Подготовить проект акта'
                   : mode === 'consultation'
                   ? 'Проверить документ'
@@ -1139,7 +1235,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-[#2A2A33]">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  {mode === 'document'
+                  {heavyMode
+                    ? 'Тяжёлый правовой анализ'
+                    : mode === 'document'
                     ? 'Проект судебного документа'
                     : mode === 'consultation'
                     ? 'Заключение по результатам проверки'
