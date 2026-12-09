@@ -81,6 +81,7 @@ interface AnalyzeResponse {
 }
 
 const MAX_QUERY_CHARS = 30_000;
+const MAX_IMPORTED_DOCUMENT_CHARS = 100_000;
 const MAX_EXTRA_NOTES_CHARS = 30_000;
 
 const MODE_OPTIONS: Array<{ id: AnalysisMode; label: string }> = [
@@ -109,6 +110,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   );
   const [title, setTitle] = useState<string>(selectedCase?.title || '');
   const [query, setQuery] = useState<string>(selectedCase?.inputFacts || '');
+  const [isDocumentImport, setIsDocumentImport] = useState<boolean>(false);
+  const activeQueryLimit = isDocumentImport ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
   const [extraNotes, setExtraNotes] = useState<string>('');
   const [includeArchived, setIncludeArchived] = useState<boolean>(false);
   const [strictMode, setStrictMode] = useState<boolean>(false);
@@ -231,6 +234,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       setDocumentType(selectedCase.documentType || DOCUMENT_TYPES[0]);
       setTitle(selectedCase.title);
       setQuery(selectedCase.inputFacts);
+      setIsDocumentImport(false);
       setOutput(selectedCase.outputMarkdown);
       setActiveCaseId(selectedCase.id);
       needsAutoSaveRef.current = false;
@@ -373,11 +377,12 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       const combinedText = query.trim()
         ? `${query.trim()}\n\n--- Импортировано из файла: ${file.name} ---\n\n${importedText}`
         : importedText;
-      if (combinedText.length > MAX_QUERY_CHARS) {
-        setFormError(`После импорта текст превышает лимит ${MAX_QUERY_CHARS.toLocaleString('ru-RU')} символов. Сократите текст или импортируйте файл без дополнительного содержимого.`);
+      if (combinedText.length > MAX_IMPORTED_DOCUMENT_CHARS) {
+        setFormError(`После импорта текст превышает лимит ${MAX_IMPORTED_DOCUMENT_CHARS.toLocaleString('ru-RU')} символов. Сократите документ.`);
         return;
       }
       setQuery(combinedText);
+      setIsDocumentImport(true);
       setFormError('');
     } catch {
       setFormError('Не удалось прочитать файл. Убедитесь, что это текстовый документ в кодировке UTF-8.');
@@ -480,6 +485,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           mode,
           documentType: mode === 'document' ? documentType : '',
           query,
+          isDocumentImport,
           extraNotes,
           includeArchived,
           charter: hasCustomCharter ? charter : null,
@@ -581,6 +587,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         body: JSON.stringify({
           chamberId,
           query,
+          isDocumentImport,
           extraNotes,
           externalDraft,
           includeArchived,
@@ -628,8 +635,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       return;
     }
 
-    if (query.length > MAX_QUERY_CHARS) {
-      setFormError(`Основной запрос превышает лимит ${MAX_QUERY_CHARS.toLocaleString('ru-RU')} символов.`);
+    if (query.length > activeQueryLimit) {
+      setFormError(`Текст превышает лимит ${activeQueryLimit.toLocaleString('ru-RU')} символов.`);
       return;
     }
 
@@ -1140,7 +1147,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                         : 'text-slate-400 dark:text-[#71717A]'
                     }`}
                   >
-                    {query.length.toLocaleString('ru-RU')} / {MAX_QUERY_CHARS.toLocaleString('ru-RU')}
+                    {query.length.toLocaleString('ru-RU')} / {activeQueryLimit.toLocaleString('ru-RU')}
                   </span>
                 )}
               </div>
@@ -1148,7 +1155,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 id="case-facts"
                 rows={10}
                 required
-                maxLength={MAX_QUERY_CHARS}
+                maxLength={activeQueryLimit}
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -1161,6 +1168,11 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 }
                 className="w-full px-3 py-2.5 text-sm leading-relaxed bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E] resize-y"
               />
+              {isDocumentImport && (
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
+                  Для импортированного документа действует расширенный лимит — до 100 000 символов.
+                </p>
+              )}
             </div>
 
             <div>
