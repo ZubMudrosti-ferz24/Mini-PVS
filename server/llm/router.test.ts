@@ -75,7 +75,7 @@ test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys'
     EXT1_ROLE: 'both',
   });
 
-  assert.equal(cfg.modelMain, 'gemini-4-hydrogen');
+  assert.equal(cfg.modelMain, 'gemini-3.5-flash-lite');
   assert.equal(cfg.externalSlots[0].baseUrl, 'https://api.mistral.ai/v1');
   assert.equal(cfg.externalSlots[0].configured, true);
 
