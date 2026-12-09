@@ -452,3 +452,38 @@ test('configured Cloudflare priority is applied before Gemini for main tier', as
   assert.equal(result.meta.model, '@cf/google/gemma-4-26b-a4b-it');
   assert.equal(result.meta.externalUsed, true);
 });
+
+
+test('testExternalSlotConnection uses chat completions POST for Cloudflare Workers AI', async () => {
+  const cloudflareSlot = {
+    slot: 1 as const,
+    name: 'Cloudflare Workers AI',
+    baseUrl: 'https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1',
+    apiKey: 'cloudflare_secret',
+    model: '@cf/google/gemma-4-26b-a4b-it',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+  let capturedUrl = '';
+  let capturedMethod = '';
+  let capturedBody: Record<string, unknown> = {};
+  const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    capturedUrl = String(url);
+    capturedMethod = String(init?.method || 'GET');
+    capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'OK' } }],
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  const result = await testExternalSlotConnection(cloudflareSlot, mockFetch);
+  assert.equal(result.ok, true);
+  assert.equal(capturedUrl, `${cloudflareSlot.baseUrl}/chat/completions`);
+  assert.equal(capturedMethod, 'POST');
+  assert.equal(capturedBody.model, cloudflareSlot.model);
+  assert.equal(capturedBody.max_tokens, 5);
+});
