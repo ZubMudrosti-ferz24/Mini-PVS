@@ -685,13 +685,31 @@ export async function testExternalSlotConnection(
   }
 
   try {
-    const res = await fetchImpl(`${slot.baseUrl}/models`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${slot.apiKey}`,
-      },
-      signal: AbortSignal.timeout(12_000),
-    });
+    // Cloudflare Workers AI's OpenAI-compatible endpoint does not support GET /models.
+    // Send a minimal chat completion instead to verify both authentication and model access.
+    const isCloudflare = /(^|\\.)api\\.cloudflare\\.com$/i.test(new URL(slot.baseUrl).hostname);
+    const res = isCloudflare
+      ? await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${slot.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: slot.model,
+            messages: [{ role: 'user', content: 'Reply with OK.' }],
+            max_tokens: 5,
+            stream: false,
+          }),
+          signal: AbortSignal.timeout(12_000),
+        })
+      : await fetchImpl(`${slot.baseUrl}/models`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${slot.apiKey}`,
+          },
+          signal: AbortSignal.timeout(12_000),
+        });
 
     if (!res.ok) {
       let reason = `HTTP ${res.status}`;
