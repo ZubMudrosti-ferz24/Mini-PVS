@@ -99,12 +99,15 @@ async function ensureOwnerChamber(user: User, email: string, displayName: string
   try {
     const profileSnap = await getDoc(profileRef);
     if (profileSnap.exists()) {
-      existingActiveChamberId = profileSnap.data().activeChamberId as string | undefined;
-      await updateDoc(profileRef, {
-        displayName,
-        email,
-        updatedAt: serverTimestamp(),
-      });
+      const profileData = profileSnap.data();
+      existingActiveChamberId = profileData.activeChamberId as string | undefined;
+      if (profileData.displayName !== displayName || profileData.email !== email) {
+        await updateDoc(profileRef, {
+          displayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
       await setDoc(profileRef, {
         uid,
@@ -207,15 +210,29 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
     try {
       const existingSnap = await getDoc(accessRef);
       if (existingSnap.exists()) {
-        await updateDoc(accessRef, {
-          status: 'approved',
-          chamberId: chamber.id,
-          permissions: fullPerms,
-          reviewedBy: uid,
-          displayName,
-          email,
-          updatedAt: serverTimestamp(),
-        });
+        const existingData = existingSnap.data();
+        const permissionsChanged =
+          JSON.stringify(normalizePermissions(existingData.permissions as Partial<UserPermissions>)) !==
+          JSON.stringify(fullPerms);
+        const accessNeedsUpdate =
+          existingData.status !== 'approved' ||
+          existingData.chamberId !== chamber.id ||
+          existingData.reviewedBy !== uid ||
+          existingData.displayName !== displayName ||
+          existingData.email !== email ||
+          permissionsChanged;
+
+        if (accessNeedsUpdate) {
+          await updateDoc(accessRef, {
+            status: 'approved',
+            chamberId: chamber.id,
+            permissions: fullPerms,
+            reviewedBy: uid,
+            displayName,
+            email,
+            updatedAt: serverTimestamp(),
+          });
+        }
       } else {
         await setDoc(accessRef, {
           uid,
@@ -255,11 +272,14 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
   try {
     const profileSnap = await getDoc(profileRef);
     if (profileSnap.exists()) {
-      await updateDoc(profileRef, {
-        displayName,
-        email,
-        updatedAt: serverTimestamp(),
-      });
+      const profileData = profileSnap.data();
+      if (profileData.displayName !== displayName || profileData.email !== email) {
+        await updateDoc(profileRef, {
+          displayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
       await setDoc(profileRef, {
         uid,
@@ -488,57 +508,23 @@ async function deleteAllCollectionDocs(
   }
 }
 
-export async function fetchChamberActs(chamberId: string): Promise<LawAct[]> {
-  const actsPath = `chambers/${chamberId}/acts`;
-  try {
-    const actDocs = await fetchAllCollectionDocs(
-      collection(db, 'chambers', chamberId, 'acts'),
-      50,
-    );
-    const acts: LawAct[] = [];
-
-    for (const actDoc of actDocs) {
-      const d = actDoc.data();
-      const chunksPath = `chambers/${chamberId}/acts/${actDoc.id}/chunks`;
-      let fullText = '';
-      try {
-        const chunkDocs = await fetchAllCollectionDocs(
-          collection(db, 'chambers', chamberId, 'acts', actDoc.id, 'chunks'),
-          50,
-        );
-        const rawChunks = chunkDocs.map((c) => ({
-          chunkIndex: Number(c.data().chunkIndex ?? 0),
-          content: String(c.data().content ?? ''),
-        }));
-        fullText = reconstructTextFromChunks(rawChunks);
-      } catch (chunkErr) {
-        handleFirestoreError(chunkErr, OperationType.LIST, chunksPath);
-      }
-
-      const articles = parseLegislationText(fullText);
-      acts.push({
-        id: actDoc.id,
-        chamberId,
-        title: String(d.title),
-        shortCode: String(d.shortCode),
-        hierarchyLevel: Math.min(8, Math.max(1, Number(d.hierarchyLevel) || 3)) as HierarchyLevel,
-        editionDate: String(d.editionDate),
-        editionStatus: d.editionStatus as EditionStatus,
-        articleCount: articles.length,
-        charCount: fullText.length,
-        chunkCount: Number(d.chunkCount ?? 1),
-        fullText,
-        articles,
-        authorId: String(d.authorId),
-        createdAtMs: toMillis(d.createdAt),
-        updatedAtMs: toMillis(d.updatedAt),
-      });
-    }
-
-    return acts.sort((a, b) => a.hierarchyLevel - b.hierarchyLevel);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, actsPath);
+export async function fetchChamberActs(chamberId: string, idToken: string): Promise<LawAct[]> {
+  const response = await fetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${idToken}` },
+    cache: 'no-store',
+  });
+  const payload = (await response.json().catch(() => ({}))) as {
+    acts?: LawAct[];
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error || 'Не удалось загрузить законодательную базу.');
   }
+  if (!Array.isArray(payload.acts)) {
+    throw new Error('Сервер вернул некорректный формат законодательной базы.');
+  }
+  return payload.acts;
 }
 
 export async function saveChamberAct(

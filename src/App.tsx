@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleProvider, testConnection } from './firebase';
+import { auth, googleProvider } from './firebase';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
@@ -71,6 +71,12 @@ function AppContent() {
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessRecord, setAccessRecord] = useState<AccessRequestRecord | null>(null);
   const [chamber, setChamber] = useState<ChamberSummary | null>(null);
+  const chamberRef = useRef<ChamberSummary | null>(null);
+  const actsLoadedForChamberRef = useRef<string | null>(null);
+  const casesLoadedForChamberRef = useRef<string | null>(null);
+  const charterLoadedForChamberRef = useRef<string | null>(null);
+  const settingsLoadedForChamberRef = useRef<string | null>(null);
+  chamberRef.current = chamber;
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [accessModalOpen, setAccessModalOpen] = useState(false);
@@ -100,10 +106,6 @@ function AppContent() {
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
-
-  useEffect(() => {
-    void testConnection();
   }, []);
 
   useEffect(() => {
@@ -144,6 +146,10 @@ function AppContent() {
       setAllAccessRequests([]);
       setActs([]);
       setCases([]);
+      actsLoadedForChamberRef.current = null;
+      casesLoadedForChamberRef.current = null;
+      charterLoadedForChamberRef.current = null;
+      settingsLoadedForChamberRef.current = null;
       setCharter(createDefaultCharterConfig());
       setAllowExternalAi(false);
       setSelectedCase(null);
@@ -165,13 +171,29 @@ function AppContent() {
       (updated) => {
         setAccessRecord(updated);
         if (updated.status === 'approved' && updated.chamberId) {
-          void fetchChamberById(updated.chamberId, updated.permissions).then((loaded) => {
-            if (loaded) setChamber(loaded);
-          });
+          const currentChamber = chamberRef.current;
+          if (currentChamber?.id === updated.chamberId) {
+            const myRole = updated.permissions.fullOwner
+              ? 'owner'
+              : updated.permissions.editLaws
+              ? 'editor'
+              : 'analyst';
+            if (currentChamber.myRole !== myRole) {
+              setChamber({ ...currentChamber, myRole });
+            }
+          } else {
+            void fetchChamberById(updated.chamberId, updated.permissions).then((loaded) => {
+              if (loaded) setChamber(loaded);
+            });
+          }
         } else {
           setChamber(null);
           setActs([]);
           setCases([]);
+          actsLoadedForChamberRef.current = null;
+          casesLoadedForChamberRef.current = null;
+          charterLoadedForChamberRef.current = null;
+          settingsLoadedForChamberRef.current = null;
           setSelectedCase(null);
           setAccessModalOpen(false);
         }
@@ -258,51 +280,110 @@ function AppContent() {
     }
   }, [availableTabs, activeTab]);
 
-  // Fetch permitted chamber resources once approved
+  // Load the law corpus for the active chamber once per chamber session.
+  // The corpus is needed by the workbench, so it remains the only large startup read.
   useEffect(() => {
     if (!isApprovedPortal || !chamber) return;
+    if (!canReadLawsCorpus(permissions)) {
+      setActs([]);
+      return;
+    }
+    if (actsLoadedForChamberRef.current === chamber.id) return;
 
     let cancelled = false;
+    actsLoadedForChamberRef.current = chamber.id;
     setSyncLoading(true);
 
-    (async () => {
-      try {
-        const [loadedActs, loadedCases, loadedCharter, loadedLlmSettings] = await Promise.all([
-          canReadLawsCorpus(permissions) ? fetchChamberActs(chamber.id) : Promise.resolve([]),
-          canViewArchive ? fetchChamberCases(chamber.id) : Promise.resolve([]),
-          canReadCharterConfig(permissions)
-            ? fetchChamberCharter(chamber.id)
-            : Promise.resolve(createDefaultCharterConfig()),
-          fetchChamberLlmSettings(chamber.id).catch(() => ({ allowExternalAi: false, updatedAtMs: 0 })),
-        ]);
-
-        if (cancelled) return;
-        setActs(loadedActs);
-        setCases(loadedCases);
-        setCharter(loadedCharter);
-        setAllowExternalAi(loadedLlmSettings.allowExternalAi);
-      } catch (err) {
+    void (async () => {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Сессия авторизации истекла. Войдите повторно.');
+      return fetchChamberActs(chamber.id, idToken);
+    })()
+      .then((loadedActs) => {
+        if (!cancelled) setActs(loadedActs);
+      })
+      .catch((err) => {
+        actsLoadedForChamberRef.current = null;
         if (!cancelled) {
-          setAuthError(
-            err instanceof Error
-              ? err.message
-              : 'Не удалось загрузить данные рабочей базы.',
-          );
+          setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить законодательную базу.');
         }
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) setSyncLoading(false);
-      }
-    })();
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber, permissions, canViewArchive]);
+  }, [isApprovedPortal, chamber?.id, permissions]);
 
-  // Subscribe to all access requests for owner / access managers
+  // Load case archive only when the user opens it.
   useEffect(() => {
-    if (!isApprovedPortal || !canManageAccess) {
-      setAllAccessRequests([]);
+    if (!isApprovedPortal || !chamber || activeTab !== 'archive' || !canViewArchive) return;
+    if (casesLoadedForChamberRef.current === chamber.id) return;
+
+    let cancelled = false;
+    casesLoadedForChamberRef.current = chamber.id;
+    void fetchChamberCases(chamber.id)
+      .then((loadedCases) => {
+        if (!cancelled) setCases(loadedCases);
+      })
+      .catch((err) => {
+        casesLoadedForChamberRef.current = null;
+        if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить архив дел.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isApprovedPortal, chamber?.id, activeTab, canViewArchive]);
+
+  // Load charter only when its tab is opened.
+  useEffect(() => {
+    if (!isApprovedPortal || !chamber || activeTab !== 'rules' || !canReadCharterConfig(permissions)) return;
+    if (charterLoadedForChamberRef.current === chamber.id) return;
+
+    let cancelled = false;
+    charterLoadedForChamberRef.current = chamber.id;
+    void fetchChamberCharter(chamber.id)
+      .then((loadedCharter) => {
+        if (!cancelled) setCharter(loadedCharter);
+      })
+      .catch((err) => {
+        charterLoadedForChamberRef.current = null;
+        if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить устав.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isApprovedPortal, chamber?.id, activeTab, permissions]);
+
+  // Load external AI settings only when the access/settings modal is opened.
+  useEffect(() => {
+    if (!isApprovedPortal || !chamber || !accessModalOpen) return;
+    if (settingsLoadedForChamberRef.current === chamber.id) return;
+
+    let cancelled = false;
+    settingsLoadedForChamberRef.current = chamber.id;
+    void fetchChamberLlmSettings(chamber.id)
+      .then((settings) => {
+        if (!cancelled) setAllowExternalAi(settings.allowExternalAi);
+      })
+      .catch(() => {
+        settingsLoadedForChamberRef.current = null;
+        if (!cancelled) setAllowExternalAi(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isApprovedPortal, chamber?.id, accessModalOpen]);
+
+  // Subscribe to access requests only while the owner / access manager has the modal open.
+  useEffect(() => {
+    if (!isApprovedPortal || !canManageAccess || !accessModalOpen) {
+      if (!accessModalOpen) setAllAccessRequests([]);
       return;
     }
 
@@ -311,7 +392,7 @@ function AppContent() {
       (err) => setAuthError(err.message),
     );
     return unsub;
-  }, [isApprovedPortal, canManageAccess]);
+  }, [isApprovedPortal, canManageAccess, accessModalOpen]);
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');

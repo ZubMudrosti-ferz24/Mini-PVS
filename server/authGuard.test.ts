@@ -34,6 +34,7 @@ test('evaluateFirestoreAccessDocument denies pending, rejected, and non-analyze 
     {
       approved: false,
       canAnalyze: false,
+      canReadLaws: false,
       isFullOwner: false,
       chamberId: 'orlando_1',
       status: 'pending',
@@ -58,6 +59,7 @@ test('evaluateFirestoreAccessDocument denies pending, rejected, and non-analyze 
     {
       approved: true,
       canAnalyze: false,
+      canReadLaws: false,
       isFullOwner: false,
       chamberId: 'orlando_1',
       status: 'approved',
@@ -84,6 +86,7 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
     {
       approved: true,
       canAnalyze: true,
+      canReadLaws: true,
       isFullOwner: false,
       chamberId: 'orlando_1',
       status: 'approved',
@@ -108,7 +111,38 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
     {
       approved: true,
       canAnalyze: true,
+      canReadLaws: true,
       isFullOwner: true,
+      chamberId: 'orlando_1',
+      status: 'approved',
+    },
+  );
+});
+
+
+test('evaluateFirestoreAccessDocument allows law-view-only users to read the corpus without analyze access', () => {
+  assert.deepEqual(
+    evaluateFirestoreAccessDocument({
+      fields: {
+        status: { stringValue: 'approved' },
+        chamberId: { stringValue: 'orlando_1' },
+        permissions: {
+          mapValue: {
+            fields: {
+              fullOwner: { booleanValue: false },
+              analyze: { booleanValue: false },
+              viewLaws: { booleanValue: true },
+              editLaws: { booleanValue: false },
+            },
+          },
+        },
+      },
+    }),
+    {
+      approved: true,
+      canAnalyze: false,
+      canReadLaws: true,
+      isFullOwner: false,
       chamberId: 'orlando_1',
       status: 'approved',
     },

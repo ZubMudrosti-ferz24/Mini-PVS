@@ -18,6 +18,7 @@ export interface AccessVerificationResult {
   chamberId: string;
   isPrimaryOwner: boolean;
   isFullOwner: boolean;
+  canReadLaws: boolean;
 }
 
 export interface AccessVerificationFailure {
@@ -44,6 +45,7 @@ interface CachedUidAccess {
   isPrimaryOwner: boolean;
   isFullOwner: boolean;
   canAnalyze: boolean;
+  canReadLaws: boolean;
   expiresAtMs: number;
 }
 
@@ -111,6 +113,7 @@ interface FirestoreRestValue {
 export function evaluateFirestoreAccessDocument(docPayload: unknown): {
   approved: boolean;
   canAnalyze: boolean;
+  canReadLaws: boolean;
   isFullOwner: boolean;
   chamberId: string;
   status: string;
@@ -119,6 +122,7 @@ export function evaluateFirestoreAccessDocument(docPayload: unknown): {
     return {
       approved: false,
       canAnalyze: false,
+      canReadLaws: false,
       isFullOwner: false,
       chamberId: '',
       status: 'missing',
@@ -129,6 +133,7 @@ export function evaluateFirestoreAccessDocument(docPayload: unknown): {
     return {
       approved: false,
       canAnalyze: false,
+      canReadLaws: false,
       isFullOwner: false,
       chamberId: '',
       status: 'missing',
@@ -140,10 +145,13 @@ export function evaluateFirestoreAccessDocument(docPayload: unknown): {
   const permFields = fields.permissions?.mapValue?.fields || {};
   const fullOwner = Boolean(permFields.fullOwner?.booleanValue);
   const analyze = Boolean(permFields.analyze?.booleanValue);
+  const canViewLaws = Boolean(permFields.viewLaws?.booleanValue);
+  const canEditLaws = Boolean(permFields.editLaws?.booleanValue);
   const approved = status === 'approved';
   const canAnalyze = approved && (fullOwner || analyze);
+  const canReadLaws = approved && (fullOwner || analyze || canViewLaws || canEditLaws);
 
-  return { approved, canAnalyze, isFullOwner: approved && fullOwner, chamberId, status };
+  return { approved, canAnalyze, canReadLaws, isFullOwner: approved && fullOwner, chamberId, status };
 }
 
 export function evaluateChamberLlmSettingsDocument(docPayload: unknown): boolean {
@@ -321,6 +329,7 @@ export async function verifyAnalyzeAccess(
         chamberId: cachedAccess.chamberId,
         isPrimaryOwner: cachedAccess.isPrimaryOwner,
         isFullOwner: cachedAccess.isFullOwner,
+        canReadLaws: cachedAccess.canReadLaws,
       };
     }
 
@@ -346,6 +355,7 @@ export async function verifyAnalyzeAccess(
         isPrimaryOwner: true,
         isFullOwner: true,
         canAnalyze: true,
+        canReadLaws: true,
         expiresAtMs: nowMs + cacheTtlMs,
       });
 
@@ -357,6 +367,7 @@ export async function verifyAnalyzeAccess(
         chamberId: ownerChamberId,
         isPrimaryOwner: true,
         isFullOwner: true,
+        canReadLaws: true,
       };
     }
 
@@ -375,6 +386,7 @@ export async function verifyAnalyzeAccess(
         isPrimaryOwner: false,
         isFullOwner: false,
         canAnalyze: false,
+        canReadLaws: false,
         expiresAtMs: nowMs + cacheTtlMs,
       });
       return { ok: false, status: 403, error: 'Доступ ожидает подтверждения.' };
@@ -391,6 +403,7 @@ export async function verifyAnalyzeAccess(
         isPrimaryOwner: false,
         isFullOwner: false,
         canAnalyze: false,
+        canReadLaws: false,
         expiresAtMs: nowMs + cacheTtlMs,
       });
       return { ok: false, status: 403, error: 'Доступ ожидает подтверждения.' };
@@ -402,6 +415,7 @@ export async function verifyAnalyzeAccess(
       isPrimaryOwner: false,
       isFullOwner: evaluation.isFullOwner,
       canAnalyze: evaluation.canAnalyze,
+      canReadLaws: evaluation.canReadLaws,
       expiresAtMs: nowMs + cacheTtlMs,
     });
 
@@ -417,6 +431,7 @@ export async function verifyAnalyzeAccess(
       chamberId: evaluation.chamberId,
       isPrimaryOwner: false,
       isFullOwner: evaluation.isFullOwner,
+      canReadLaws: evaluation.canReadLaws,
     };
   } catch {
     return { ok: false, status: 500, error: 'Не удалось проверить права доступа.' };
