@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPrimaryOwnerEmail } from '../src/utils/permissions';
+import { getAdminFirestore } from './firebaseAdmin';
 
 export interface FirebaseClientConfig {
   projectId: string;
@@ -189,6 +190,19 @@ export async function fetchChamberAllowExternalAi(
     return false;
   }
   try {
+    // Prefer the Admin SDK (bypasses rules); access was already verified by the caller.
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.doc(`chambers/${chamberId}/settings/llm`).get();
+        return snap.exists ? Boolean(snap.data()?.allowExternalAi) : false;
+      } catch (err) {
+        console.error(
+          'Admin read of settings/llm failed, falling back to user token:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
     const res = await fetchFirestoreDocument(
       idToken,
       `chambers/${chamberId}/settings/llm`,
