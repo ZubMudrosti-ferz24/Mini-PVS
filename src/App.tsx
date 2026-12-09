@@ -146,6 +146,10 @@ function AppContent() {
       setAllAccessRequests([]);
       setActs([]);
       setCases([]);
+      actsLoadedForChamberRef.current = null;
+      casesLoadedForChamberRef.current = null;
+      charterLoadedForChamberRef.current = null;
+      settingsLoadedForChamberRef.current = null;
       setCharter(createDefaultCharterConfig());
       setAllowExternalAi(false);
       setSelectedCase(null);
@@ -186,6 +190,10 @@ function AppContent() {
           setChamber(null);
           setActs([]);
           setCases([]);
+          actsLoadedForChamberRef.current = null;
+          casesLoadedForChamberRef.current = null;
+          charterLoadedForChamberRef.current = null;
+          settingsLoadedForChamberRef.current = null;
           setSelectedCase(null);
           setAccessModalOpen(false);
         }
