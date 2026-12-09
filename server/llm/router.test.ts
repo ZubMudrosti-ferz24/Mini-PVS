@@ -409,3 +409,46 @@ test('checker tier prefers different provider when requested and testExternalSlo
   assert.equal(slotTestMissingModel.ok, false);
   assert.equal(slotTestMissingModel.modelFound, false);
 });
+
+
+test('configured Cloudflare priority is applied before Gemini for main tier', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig({
+    modelMain: 'gemini-3.5-flash-lite',
+    priorityMain: ['cloudflare', 'gemini-3.5-flash-lite'],
+    externalSlots: [{
+      slot: 1,
+      name: 'Cloudflare Workers AI',
+      baseUrl: 'https://api.cloudflare.com/client/v4/accounts/test/ai/v1',
+      apiKey: 'cloudflare_secret',
+      model: '@cf/google/gemma-4-26b-a4b-it',
+      role: 'both',
+      maxInputTokens: 100000,
+      configured: true,
+    }],
+  });
+  const calls: string[] = [];
+  const result = await generateWithRouter(
+    { prompt: 'Проверь фабулу дела', tier: 'main', allowExternal: true },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        calls.push(slot.name);
+        return {
+          text: 'Ответ Cloudflare',
+          usage: { promptTokens: 10, candidatesTokens: 5, cachedTokens: 0, totalTokens: 15 },
+        };
+      },
+      callGemini: async ({ model }) => {
+        calls.push(model);
+        return {
+          text: 'Ответ Gemini',
+          usage: { promptTokens: 10, candidatesTokens: 5, cachedTokens: 0, totalTokens: 15 },
+        };
+      },
+    },
+  );
+  assert.deepEqual(calls, ['Cloudflare Workers AI']);
+  assert.equal(result.meta.model, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(result.meta.externalUsed, true);
+});
