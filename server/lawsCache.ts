@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseLegislationText, reconstructTextFromChunks } from '../src/utils/legalParser';
 import type { EditionStatus, HierarchyLevel, LawAct } from '../src/types/legal';
+import { getAdminFirestore } from './firebaseAdmin';
 
 export const CHAMBER_ACTS_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -65,7 +66,62 @@ function parseTimestampToMs(iso: string | undefined): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function toRestValue(value: unknown): FirestoreRestValue | undefined {
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return { integerValue: String(Math.trunc(value)) };
+  }
+  if (value && typeof (value as { toDate?: unknown }).toDate === 'function') {
+    return { timestampValue: (value as { toDate: () => Date }).toDate().toISOString() };
+  }
+  return undefined;
+}
+
+/**
+ * Reads a collection through the Firebase Admin SDK (bypasses Firestore rules).
+ * Access to the chamber is already verified by verifyAnalyzeAccess before this is called.
+ * Returns null when the Admin SDK is not configured or the read failed.
+ */
+async function listFirestoreDocumentsViaAdmin(
+  collectionPath: string,
+): Promise<FirestoreRestDocument[] | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+  try {
+    const snap = await db.collection(collectionPath).get();
+    return snap.docs.map((d) => {
+      const fields: Record<string, FirestoreRestValue> = {};
+      for (const [key, raw] of Object.entries(d.data())) {
+        const converted = toRestValue(raw);
+        if (converted) fields[key] = converted;
+      }
+      return {
+        name: `${collectionPath}/${d.id}`,
+        fields,
+        createTime: d.createTime?.toDate().toISOString(),
+        updateTime: d.updateTime?.toDate().toISOString(),
+      };
+    });
+  } catch (err) {
+    console.error(
+      `Admin read of ${collectionPath} failed, falling back to user token:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return null;
+  }
+}
+
 async function listFirestoreDocumentsPaginated(
+  idToken: string,
+  collectionPath: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<FirestoreRestDocument[]> {
+  const viaAdmin = await listFirestoreDocumentsViaAdmin(collectionPath);
+  if (viaAdmin) return viaAdmin;
+  return listFirestoreDocumentsViaRest(idToken, collectionPath, fetchImpl);
+}
+
+async function listFirestoreDocumentsViaRest(
   idToken: string,
   collectionPath: string,
   fetchImpl: typeof fetch = fetch,
@@ -99,6 +155,12 @@ async function listFirestoreDocumentsPaginated(
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
+      if (res.status === 403) {
+        console.error(`Firestore read ${collectionPath} denied (403): ${text.slice(0, 200)}`);
+        throw new Error(
+          'Нет доступа к базе законов этой палаты (403). Обратитесь к владельцу: проверьте права заявки и правила Firestore.',
+        );
+      }
       throw new Error(`Firestore read ${collectionPath} failed (${res.status}): ${text.slice(0, 200)}`);
     }
 
