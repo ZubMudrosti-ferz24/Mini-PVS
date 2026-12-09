@@ -403,6 +403,7 @@ export async function verifyAnalyzeAccess(
         isPrimaryOwner: false,
         isFullOwner: false,
         canAnalyze: false,
+        canReadLaws: false,
         expiresAtMs: nowMs + cacheTtlMs,
       });
       return { ok: false, status: 403, error: 'Доступ ожидает подтверждения.' };
