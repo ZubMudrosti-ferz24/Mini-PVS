@@ -903,7 +903,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setMode(opt.id)}
+                onClick={() => { setMode(opt.id); setHeavyMode(false); }}
                 className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-white dark:bg-[#272730] text-slate-900 dark:text-white shadow-xs'
@@ -918,7 +918,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             type="button"
             role="tab"
             aria-selected={heavyMode}
-            onClick={() => setHeavyMode((value) => !value)}
+            onClick={() => setHeavyMode(true)}
             className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${heavyMode
               ? 'bg-[#D9165E] text-white shadow-xs'
               : 'text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-white'}`}
