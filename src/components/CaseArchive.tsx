@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Copy, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Copy, Pin, Trash2 } from 'lucide-react';
 import type { AnalysisMode, LegalCaseRecord } from '../types/legal';
 
 interface CaseArchiveProps {
   cases: LegalCaseRecord[];
+  currentUserId: string;
   canAnalyze: boolean;
   canEditArchive: boolean;
   onOpenCase: (record: LegalCaseRecord) => void;
@@ -18,6 +19,7 @@ const MODE_LABELS: Record<AnalysisMode, string> = {
 
 export const CaseArchive: React.FC<CaseArchiveProps> = ({
   cases,
+  currentUserId,
   canAnalyze,
   canEditArchive,
   onOpenCase,
@@ -26,6 +28,30 @@ export const CaseArchive: React.FC<CaseArchiveProps> = ({
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<string>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const pinStorageKey = 'pvs_pinned_cases_' + currentUserId;
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem(pinStorageKey);
+      const parsed = stored ? JSON.parse(stored) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(pinStorageKey, JSON.stringify(pinnedIds));
+    } catch {
+      // Pinning remains available for the current session if storage is unavailable.
+    }
+  }, [pinStorageKey, pinnedIds]);
+
+  const handleTogglePin = (caseId: string) => {
+    setPinnedIds((prev) =>
+      prev.includes(caseId) ? prev.filter((id) => id !== caseId) : [...prev, caseId],
+    );
+  };
 
   const filtered = cases.filter((c) => {
     const matchesMode = modeFilter === 'all' || c.mode === modeFilter;
@@ -36,6 +62,9 @@ export const CaseArchive: React.FC<CaseArchiveProps> = ({
       c.inputFacts.toLowerCase().includes(q) ||
       c.outputMarkdown.toLowerCase().includes(q);
     return matchesMode && matchesSearch;
+  }).sort((left, right) => {
+    const pinOrder = Number(pinnedIds.includes(right.id)) - Number(pinnedIds.includes(left.id));
+    return pinOrder || right.updatedAtMs - left.updatedAtMs;
   });
 
   const handleCopy = async (item: LegalCaseRecord) => {
@@ -136,6 +165,19 @@ export const CaseArchive: React.FC<CaseArchiveProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePin(item.id)}
+                    aria-pressed={pinnedIds.includes(item.id)}
+                    aria-label={pinnedIds.includes(item.id) ? "Открепить диалог «" + item.title + "»" : "Закрепить диалог «" + item.title + "»"}
+                    title={pinnedIds.includes(item.id) ? "Открепить диалог" : "Закрепить диалог"}
+                    className={pinnedIds.includes(item.id)
+                      ? "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors text-[#D9165E] dark:text-[#F43F85] bg-pink-50 dark:bg-[#321724] border-pink-200 dark:border-[#5A263C]"
+                      : "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border-slate-300 dark:border-[#343440] hover:bg-slate-50 dark:hover:bg-[#2D2D36]"}
+                  >
+                    <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                    {pinnedIds.includes(item.id) ? 'Закреплено' : 'Закрепить'}
+                  </button>
                   {canAnalyze && (
                     <button
                       type="button"
