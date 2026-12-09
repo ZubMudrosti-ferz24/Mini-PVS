@@ -174,6 +174,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
   React.useEffect(() => {
     if (selectedCase) {
+      setHeavyMode(false);
+      setExternalDraft('');
       setMode(selectedCase.mode);
       setDocumentType(selectedCase.documentType || DOCUMENT_TYPES[0]);
       setTitle(selectedCase.title);
@@ -896,7 +898,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           className="inline-flex max-w-full overflow-x-auto items-center p-1 bg-slate-100 dark:bg-[#141418] border border-slate-200 dark:border-[#2A2A33] rounded-lg self-start lg:self-auto"
         >
           {MODE_OPTIONS.map((opt) => {
-            const active = mode === opt.id;
+            const active = !heavyMode && mode === opt.id;
             return (
               <button
                 key={opt.id}
@@ -1215,7 +1217,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 type="submit"
                 className="w-full sm:w-auto px-5 py-2.5 text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md transition-colors whitespace-nowrap shrink-0"
               >
-                {mode === 'document'
+                {heavyMode
+                  ? 'Запустить тяжёлый анализ'
+                  : mode === 'document'
                   ? 'Подготовить проект акта'
                   : mode === 'consultation'
                   ? 'Проверить документ'
@@ -1231,7 +1235,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-[#2A2A33]">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  {mode === 'document'
+                  {heavyMode
+                    ? 'Тяжёлый правовой анализ'
+                    : mode === 'document'
                     ? 'Проект судебного документа'
                     : mode === 'consultation'
                     ? 'Заключение по результатам проверки'
