@@ -24,6 +24,9 @@ export interface LlmConfig {
   modelFallback: string;
   modelCheck: string;
   externalSlots: ExternalSlotConfig[];
+  priorityMain?: string[];
+  priorityFallback?: string[];
+  priorityCheck?: string[];
 }
 
 export interface LlmUsage {
