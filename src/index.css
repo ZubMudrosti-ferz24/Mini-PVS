@@ -12,6 +12,22 @@
   color-scheme: dark;
 }
 
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 0;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+#root {
+  min-height: 100vh;
+}
+
 body {
   font-family: var(--font-sans);
   background-color: #f8fafc;
