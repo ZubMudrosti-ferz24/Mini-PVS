@@ -240,6 +240,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       onDone?: (data: Record<string, unknown>) => void;
       onError?: (data: { error?: string }) => void;
     },
+    signal?: AbortSignal,
   ) => {
     if (!response.body) {
       throw new Error('Сервер не вернул поток данных.');
@@ -247,38 +248,53 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
+    const cancelReader = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    signal?.addEventListener('abort', cancelReader, { once: true });
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    try {
+      while (true) {
+        if (signal?.aborted) {
+          throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
 
-      const frames = buffer.split('\n\n');
-      buffer = frames.pop() || '';
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() || '';
 
-      for (const frame of frames) {
-        if (!frame.trim()) continue;
-        let eventName = 'message';
-        const dataLines: string[] = [];
-        for (const line of frame.split('\n')) {
-          if (line.startsWith('event:')) {
-            eventName = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            dataLines.push(line.slice(5).trim());
+        for (const frame of frames) {
+          if (!frame.trim()) continue;
+          let eventName = 'message';
+          const dataLines: string[] = [];
+          for (const line of frame.split('\n')) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim());
+            }
           }
+          if (dataLines.length === 0) continue;
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+          if (eventName === 'start') handlers.onStart?.(parsed as { provider?: string; model?: string });
+          else if (eventName === 'delta') handlers.onDelta?.(parsed as { text?: string });
+          else if (eventName === 'done') handlers.onDone?.(parsed);
+          else if (eventName === 'error') handlers.onError?.(parsed as { error?: string });
         }
-        if (dataLines.length === 0) continue;
-        let parsed: Record<string, unknown>;
-        try {
-          parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
-        } catch {
-          continue;
-        }
-        if (eventName === 'start') handlers.onStart?.(parsed as { provider?: string; model?: string });
-        else if (eventName === 'delta') handlers.onDelta?.(parsed as { text?: string });
-        else if (eventName === 'done') handlers.onDone?.(parsed);
-        else if (eventName === 'error') handlers.onError?.(parsed as { error?: string });
       }
+      if (signal?.aborted) {
+        throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+      }
+    } finally {
+      signal?.removeEventListener('abort', cancelReader);
+      reader.releaseLock();
     }
   };
 
@@ -427,7 +443,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         onError: (errData) => {
           setApiError(errData.error || 'Ошибка при генерации ответа.');
         },
-      });
+      }, controller.signal);
 
       if (!receivedDone && streamedLatestText) {
         setOutput(streamedLatestText);
@@ -633,7 +649,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         onError: (errData) => {
           setApiError(errData.error || 'Ошибка уточняющего запроса.');
         },
-      });
+      }, controller.signal);
 
       if (!doneHandled && latestFollowupText.trim()) {
         setFollowups((prev) => [
@@ -956,7 +972,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="lg:col-span-5 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 flex flex-col justify-between gap-4"
+          className="lg:col-span-4 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -1230,8 +1246,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         </form>
 
         {/* Right: Output Document Sheet */}
-        <div className="lg:col-span-7 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 sm:p-6 flex flex-col justify-between min-h-[540px]">
-          <div className="flex flex-col flex-1">
+        <div className="lg:col-span-8 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 sm:p-6 flex flex-col justify-between h-[540px] min-h-[540px] max-h-[540px]">
+          <div className="flex flex-col flex-1 min-h-0">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-[#2A2A33]">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -1418,7 +1434,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 <div className="h-4 w-10/12 bg-slate-100 dark:bg-[#272730] rounded" />
               </div>
             ) : output ? (
-              <div className="flex-1 overflow-y-auto pr-1 space-y-5">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 space-y-5">
                 <LegalOutputRenderer content={output} />
 
                 {/* Follow-up conversation thread (in-page state, compact context) */}

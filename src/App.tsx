@@ -545,7 +545,9 @@ function AppContent() {
 
             {activeTab === 'archive' && canViewArchive && (
               <CaseArchive
+                key={user.uid}
                 cases={cases}
+                currentUserId={user.uid}
                 canAnalyze={canAnalyze}
                 canEditArchive={canEditArchive}
                 onOpenCase={(record) => {
