@@ -99,12 +99,15 @@ async function ensureOwnerChamber(user: User, email: string, displayName: string
   try {
     const profileSnap = await getDoc(profileRef);
     if (profileSnap.exists()) {
-      existingActiveChamberId = profileSnap.data().activeChamberId as string | undefined;
-      await updateDoc(profileRef, {
-        displayName,
-        email,
-        updatedAt: serverTimestamp(),
-      });
+      const profileData = profileSnap.data();
+      existingActiveChamberId = profileData.activeChamberId as string | undefined;
+      if (profileData.displayName !== displayName || profileData.email !== email) {
+        await updateDoc(profileRef, {
+          displayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
       await setDoc(profileRef, {
         uid,
@@ -207,15 +210,29 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
     try {
       const existingSnap = await getDoc(accessRef);
       if (existingSnap.exists()) {
-        await updateDoc(accessRef, {
-          status: 'approved',
-          chamberId: chamber.id,
-          permissions: fullPerms,
-          reviewedBy: uid,
-          displayName,
-          email,
-          updatedAt: serverTimestamp(),
-        });
+        const existingData = existingSnap.data();
+        const permissionsChanged =
+          JSON.stringify(normalizePermissions(existingData.permissions as Partial<UserPermissions>)) !==
+          JSON.stringify(fullPerms);
+        const accessNeedsUpdate =
+          existingData.status !== 'approved' ||
+          existingData.chamberId !== chamber.id ||
+          existingData.reviewedBy !== uid ||
+          existingData.displayName !== displayName ||
+          existingData.email !== email ||
+          permissionsChanged;
+
+        if (accessNeedsUpdate) {
+          await updateDoc(accessRef, {
+            status: 'approved',
+            chamberId: chamber.id,
+            permissions: fullPerms,
+            reviewedBy: uid,
+            displayName,
+            email,
+            updatedAt: serverTimestamp(),
+          });
+        }
       } else {
         await setDoc(accessRef, {
           uid,
@@ -255,11 +272,14 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
   try {
     const profileSnap = await getDoc(profileRef);
     if (profileSnap.exists()) {
-      await updateDoc(profileRef, {
-        displayName,
-        email,
-        updatedAt: serverTimestamp(),
-      });
+      const profileData = profileSnap.data();
+      if (profileData.displayName !== displayName || profileData.email !== email) {
+        await updateDoc(profileRef, {
+          displayName,
+          email,
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
       await setDoc(profileRef, {
         uid,
