@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleProvider, testConnection } from './firebase';
+import { auth, googleProvider } from './firebase';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
@@ -71,6 +71,8 @@ function AppContent() {
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessRecord, setAccessRecord] = useState<AccessRequestRecord | null>(null);
   const [chamber, setChamber] = useState<ChamberSummary | null>(null);
+  const chamberRef = useRef<ChamberSummary | null>(null);
+  chamberRef.current = chamber;
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [accessModalOpen, setAccessModalOpen] = useState(false);
@@ -100,10 +102,6 @@ function AppContent() {
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
-
-  useEffect(() => {
-    void testConnection();
   }, []);
 
   useEffect(() => {
@@ -165,9 +163,21 @@ function AppContent() {
       (updated) => {
         setAccessRecord(updated);
         if (updated.status === 'approved' && updated.chamberId) {
-          void fetchChamberById(updated.chamberId, updated.permissions).then((loaded) => {
-            if (loaded) setChamber(loaded);
-          });
+          const currentChamber = chamberRef.current;
+          if (currentChamber?.id === updated.chamberId) {
+            const myRole = updated.permissions.fullOwner
+              ? 'owner'
+              : updated.permissions.editLaws
+              ? 'editor'
+              : 'analyst';
+            if (currentChamber.myRole !== myRole) {
+              setChamber({ ...currentChamber, myRole });
+            }
+          } else {
+            void fetchChamberById(updated.chamberId, updated.permissions).then((loaded) => {
+              if (loaded) setChamber(loaded);
+            });
+          }
         } else {
           setChamber(null);
           setActs([]);
