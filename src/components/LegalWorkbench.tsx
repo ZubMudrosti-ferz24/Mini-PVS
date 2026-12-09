@@ -176,15 +176,15 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
   const tocItems = useMemo(() => {
     return output
-      .replace(/\\r\\n/g, '\\n')
-      .split('\\n')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
       .map((line, lineIndex) => {
-        const match = line.trim().match(/^(#{1,3})\\s+(.+)$/);
+        const match = line.trim().match(/^(#{1,3})\s+(.+)$/);
         if (!match) return null;
         return {
           id: `main-output-heading-${lineIndex}`,
           level: match[1].length,
-          title: match[2].replace(/\\*\\*/g, '').replace(/`/g, '').trim(),
+          title: match[2].replace(/\*\*/g, '').replace(/`/g, '').trim(),
         };
       })
       .filter((item): item is { id: string; level: number; title: string } => Boolean(item));
