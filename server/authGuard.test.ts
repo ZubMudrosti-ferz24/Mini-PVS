@@ -119,6 +119,36 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
   );
 });
 
+
+test('evaluateFirestoreAccessDocument allows law-view-only users to read the corpus without analyze access', () => {
+  assert.deepEqual(
+    evaluateFirestoreAccessDocument({
+      fields: {
+        status: { stringValue: 'approved' },
+        chamberId: { stringValue: 'orlando_1' },
+        permissions: {
+          mapValue: {
+            fields: {
+              fullOwner: { booleanValue: false },
+              analyze: { booleanValue: false },
+              viewLaws: { booleanValue: true },
+              editLaws: { booleanValue: false },
+            },
+          },
+        },
+      },
+    }),
+    {
+      approved: true,
+      canAnalyze: false,
+      canReadLaws: true,
+      isFullOwner: false,
+      chamberId: 'orlando_1',
+      status: 'approved',
+    },
+  );
+});
+
 test('evaluateChamberLlmSettingsDocument defaults to false unless explicitly true', () => {
   assert.equal(evaluateChamberLlmSettingsDocument(null), false);
   assert.equal(evaluateChamberLlmSettingsDocument({ fields: {} }), false);
