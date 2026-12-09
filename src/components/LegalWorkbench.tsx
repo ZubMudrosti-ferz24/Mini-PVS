@@ -390,6 +390,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   };
 
   const handleFillSample = () => {
+    setIsDocumentImport(false);
     setFormError('');
     setMode('analysis');
     setTitle('Жалоба на задержание без предъявления удостоверения');
