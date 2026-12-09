@@ -292,6 +292,10 @@ export async function generateWithRouter(
         };
       } catch (err) {
         const classified = classifyProviderError(err);
+        // Diagnostic: shows in Render Logs why a model was skipped (no keys or prompts are logged).
+        console.warn(
+          `[LLM] ${step.providerLabel}:${step.model} попытка ${attemptIdx + 1}/${totalAttemptsForStep} не удалась: ${classified.kind}${classified.status ? ` (${classified.status})` : ''} - ${String(classified.message).slice(0, 300)}`,
+        );
 
         if (classified.kind === 'client_fatal') {
           throw new LlmClientFatalError(
@@ -525,6 +529,10 @@ export async function generateStreamWithRouter(
         }
 
         const classified = classifyProviderError(err);
+        // Diagnostic: shows in Render Logs why a model was skipped (no keys or prompts are logged).
+        console.warn(
+          `[LLM] ${step.providerLabel}:${step.model} попытка ${attemptIdx + 1}/${totalAttemptsForStep} не удалась: ${classified.kind}${classified.status ? ` (${classified.status})` : ''} - ${String(classified.message).slice(0, 300)}`,
+        );
 
         if (classified.kind === 'client_fatal') {
           throw new LlmClientFatalError(
