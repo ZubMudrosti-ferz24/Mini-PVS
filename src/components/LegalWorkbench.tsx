@@ -137,6 +137,27 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const [saving, setSaving] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
+
+  // Auto-save to archive: result is stored automatically after generation, follow-ups and style edits.
+  const [autoSave, setAutoSave] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pvs_autosave_archive') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [autoSaveError, setAutoSaveError] = useState<string>('');
+  const needsAutoSaveRef = useRef<boolean>(false);
+
+  const handleToggleAutoSave = (next: boolean) => {
+    setAutoSave(next);
+    try {
+      window.localStorage.setItem('pvs_autosave_archive', next ? '1' : '0');
+    } catch {
+      // Storage may be unavailable; the toggle still works for this session
+    }
+  };
   const [styleNotice, setStyleNotice] = useState<string>('');
   const [formError, setFormError] = useState<string>('');
   const [apiError, setApiError] = useState<string>('');
@@ -157,6 +178,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       setQuery(selectedCase.inputFacts);
       setOutput(selectedCase.outputMarkdown);
       setActiveCaseId(selectedCase.id);
+      needsAutoSaveRef.current = false;
+      setAutoSaveStatus('idle');
+      setAutoSaveError('');
       setFollowups([]);
       setFollowupInput('');
       setStreamingFollowupAnswer('');
@@ -325,6 +349,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     analyzeAbortRef.current = controller;
     setLoading(true);
     setStreamingStatus('Подключение к модели...');
+    needsAutoSaveRef.current = false;
+    setAutoSaveStatus('idle');
+    setAutoSaveError('');
     setOutput('');
     setVerifiedCitations([]);
     setFollowups([]);
@@ -385,6 +412,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           setLlmMeta(result.meta || null);
           setLlmUsage(result.usage || null);
           setActiveCaseId(undefined);
+          if (!result.aborted && result.text) {
+            needsAutoSaveRef.current = true;
+          }
 
           if (strictMode && !result.aborted && result.text) {
             void runAiCitationCheck(result.text, result.meta?.provider, true);
@@ -532,6 +562,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               },
             ]);
             setFollowupInput('');
+            needsAutoSaveRef.current = true;
           }
           if (payload.meta) setLlmMeta(payload.meta);
           if (payload.usage && payload.usage.totalTokens > 0) setLlmUsage(payload.usage);
@@ -551,6 +582,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           },
         ]);
         setFollowupInput('');
+        needsAutoSaveRef.current = true;
       }
     } catch (err) {
       if ((err instanceof DOMException && err.name === 'AbortError') || controller.signal.aborted) {
@@ -630,6 +662,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         setStyleNotice(data.message || 'Текст чистый');
         return;
       }
+      needsAutoSaveRef.current = true;
       if (data.meta) {
         setLlmMeta(data.meta as LlmResponseMeta);
       }
@@ -706,11 +739,16 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     }
   };
 
-  const handleSave = async () => {
+  const saveToArchive = async (silent: boolean) => {
     const fullText = getFullExportContent();
     if (!fullText || saving) return;
     setSaving(true);
-    setApiError('');
+    if (silent) {
+      setAutoSaveStatus('saving');
+      setAutoSaveError('');
+    } else {
+      setApiError('');
+    }
     try {
       const derivedTitle =
         title.trim() ||
@@ -728,14 +766,41 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       });
       setActiveCaseId(saved.id);
       setTitle(saved.title);
+      if (silent) {
+        setAutoSaveStatus('saved');
+      }
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2500);
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Ошибка сохранения в архив.');
+      const message = err instanceof Error ? err.message : 'Ошибка сохранения в архив.';
+      if (silent) {
+        setAutoSaveStatus('error');
+        setAutoSaveError(message);
+      } else {
+        setApiError(message);
+      }
     } finally {
       setSaving(false);
     }
   };
+
+  const handleSave = () => {
+    void saveToArchive(false);
+  };
+
+  // Runs after generation / follow-up / style edit finish and the latest text is in state.
+  React.useEffect(() => {
+    if (!needsAutoSaveRef.current) return;
+    if (!autoSave || !canEditArchive) {
+      needsAutoSaveRef.current = false;
+      return;
+    }
+    if (loading || followupLoading || humanizing || saving) return;
+    if (!output.trim()) return;
+    needsAutoSaveRef.current = false;
+    void saveToArchive(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, followupLoading, humanizing, saving, output, followups, autoSave, canEditArchive]);
 
   return (
     <section aria-label="Рабочее место аналитика" className="space-y-6">
@@ -961,6 +1026,20 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                   Строгий режим (автоперепроверка норм отдельной моделью)
                 </label>
               </div>
+              {canEditArchive && (
+                <div className="flex items-center gap-2">
+                  <input
+                    id="auto-save-archive"
+                    type="checkbox"
+                    checked={autoSave}
+                    onChange={(e) => handleToggleAutoSave(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 dark:border-[#3A3A46] accent-[#D9165E]"
+                  />
+                  <label htmlFor="auto-save-archive" className="text-xs text-slate-700 dark:text-[#A1A1AA]">
+                    Автоматически сохранять результат в архив
+                  </label>
+                </div>
+              )}
             </div>
 
             {/* Context window meter for current query */}
@@ -1178,6 +1257,22 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 </div>
               ) : null}
             </div>
+
+            {canEditArchive && autoSaveStatus !== 'idle' && (
+              <div
+                role="status"
+                className={`mb-3 text-xs ${
+                  autoSaveStatus === 'error'
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-slate-500 dark:text-[#A1A1AA]'
+                }`}
+              >
+                {autoSaveStatus === 'saving' && 'Сохраняю в архив...'}
+                {autoSaveStatus === 'saved' && 'Сохранено в архив автоматически'}
+                {autoSaveStatus === 'error' &&
+                  `Не удалось сохранить автоматически${autoSaveError ? `: ${autoSaveError}` : ''}. Нажмите «В архив», чтобы повторить.`}
+              </div>
+            )}
 
             {apiError && (
               <div role="alert" className="mb-4 p-3.5 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md text-sm text-red-800 dark:text-red-300">
