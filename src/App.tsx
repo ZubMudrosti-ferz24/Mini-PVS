@@ -9,10 +9,12 @@ import {
   fetchChamberById,
   fetchChamberCases,
   fetchChamberCharter,
+  fetchChamberLlmSettings,
   resolveUserAccessSession,
   saveChamberAct,
   saveChamberCase,
   saveChamberCharter,
+  saveChamberLlmSettings,
   subscribeAllAccessRequests,
   subscribeMyAccessRequest,
   updateAccessRequestPermissions,
@@ -76,6 +78,7 @@ function AppContent() {
   const [acts, setActs] = useState<LawAct[]>([]);
   const [cases, setCases] = useState<LegalCaseRecord[]>([]);
   const [charter, setCharter] = useState<CharterConfig>(() => createDefaultCharterConfig());
+  const [allowExternalAi, setAllowExternalAi] = useState<boolean>(false);
   const [selectedCase, setSelectedCase] = useState<LegalCaseRecord | null>(null);
 
   useEffect(() => {
@@ -139,6 +142,7 @@ function AppContent() {
       setActs([]);
       setCases([]);
       setCharter(createDefaultCharterConfig());
+      setAllowExternalAi(false);
       setSelectedCase(null);
       setAccessModalOpen(false);
       setAccessLoading(false);
@@ -226,18 +230,20 @@ function AppContent() {
 
     (async () => {
       try {
-        const [loadedActs, loadedCases, loadedCharter] = await Promise.all([
+        const [loadedActs, loadedCases, loadedCharter, loadedLlmSettings] = await Promise.all([
           canReadLawsCorpus(permissions) ? fetchChamberActs(chamber.id) : Promise.resolve([]),
           canViewArchive ? fetchChamberCases(chamber.id) : Promise.resolve([]),
           canReadCharterConfig(permissions)
             ? fetchChamberCharter(chamber.id)
             : Promise.resolve(createDefaultCharterConfig()),
+          fetchChamberLlmSettings(chamber.id).catch(() => ({ allowExternalAi: false, updatedAtMs: 0 })),
         ]);
 
         if (cancelled) return;
         setActs(loadedActs);
         setCases(loadedCases);
         setCharter(loadedCharter);
+        setAllowExternalAi(loadedLlmSettings.allowExternalAi);
       } catch (err) {
         if (!cancelled) {
           setAuthError(
@@ -382,6 +388,17 @@ function AppContent() {
     await deleteAccessRequestRecord(targetUid);
   }, []);
 
+  const handleToggleExternalAi = useCallback(
+    async (enabled: boolean) => {
+      if (!user || !chamber) {
+        throw new Error('Нет активного доступа.');
+      }
+      const saved = await saveChamberLlmSettings(chamber.id, enabled, user.uid);
+      setAllowExternalAi(saved.allowExternalAi);
+    },
+    [user, chamber],
+  );
+
   if (!authReady || !user || accessLoading || !isApprovedPortal || !chamber) {
     return (
       <AuthGate
@@ -443,6 +460,7 @@ function AppContent() {
           <>
             {activeTab === 'workbench' && canAnalyze && (
               <LegalWorkbench
+                chamberId={chamber.id}
                 acts={acts}
                 actsReady={authReady && !syncLoading}
                 charter={charter}
@@ -500,6 +518,8 @@ function AppContent() {
         user={user}
         myPermissions={permissions}
         requests={allAccessRequests}
+        allowExternalAi={allowExternalAi}
+        onToggleExternalAi={handleToggleExternalAi}
         onUpdateUserAccess={handleUpdateUserAccess}
         onDeleteRequest={handleDeleteAccessRequest}
         onSignOut={handleSignOut}

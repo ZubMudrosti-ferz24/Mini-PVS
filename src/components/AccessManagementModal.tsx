@@ -1,7 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { Check, LogOut, ShieldCheck, Trash2, UserCheck, UserX, X } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  UserX,
+  X,
+} from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { AccessRequestRecord, AccessStatus, UserPermissions } from '../types/legal';
+import type {
+  AccessRequestRecord,
+  AccessStatus,
+  LlmOverviewResponse,
+  LlmSlotTestResult,
+  UserPermissions,
+} from '../types/legal';
+import { auth } from '../firebase';
 import {
   canAccessAnyFeature,
   createEmptyPermissions,
@@ -17,6 +35,8 @@ interface AccessManagementModalProps {
   user: User;
   myPermissions: UserPermissions;
   requests: AccessRequestRecord[];
+  allowExternalAi: boolean;
+  onToggleExternalAi: (enabled: boolean) => Promise<void>;
   onUpdateUserAccess: (
     targetUid: string,
     status: AccessStatus,
@@ -31,6 +51,8 @@ interface PermissionCheckboxItem {
   label: string;
 }
 
+type ModalSection = 'access' | 'llm';
+
 const GRANULAR_PERMISSIONS: PermissionCheckboxItem[] = [
   { key: 'analyze', label: 'Анализ дел и подготовка актов (ИИ)' },
   { key: 'viewLaws', label: 'База НПА: просмотр' },
@@ -42,20 +64,36 @@ const GRANULAR_PERMISSIONS: PermissionCheckboxItem[] = [
   { key: 'manageAccess', label: 'Управление заявками и доступом' },
 ];
 
+const ROLE_LABELS: Record<'writer' | 'checker' | 'both', string> = {
+  writer: 'Написание (writer)',
+  checker: 'Проверка (checker)',
+  both: 'Написание и проверка (both)',
+};
+
 export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
   isOpen,
   onClose,
   user,
   myPermissions,
   requests,
+  allowExternalAi,
+  onToggleExternalAi,
   onUpdateUserAccess,
   onDeleteRequest,
   onSignOut,
 }) => {
+  const [section, setSection] = useState<ModalSection>('access');
   const [drafts, setDrafts] = useState<Record<string, UserPermissions>>({});
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string>('');
   const [savedUid, setSavedUid] = useState<string | null>(null);
+
+  const [llmOverview, setLlmOverview] = useState<LlmOverviewResponse | null>(null);
+  const [llmLoading, setLlmLoading] = useState<boolean>(false);
+  const [llmError, setLlmError] = useState<string>('');
+  const [savingExternalToggle, setSavingExternalToggle] = useState<boolean>(false);
+  const [testingSlot, setTestingSlot] = useState<number | null>(null);
+  const [slotTests, setSlotTests] = useState<Record<number, LlmSlotTestResult>>({});
 
   useEffect(() => {
     const next: Record<string, UserPermissions> = {};
@@ -65,10 +103,47 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
     setDrafts(next);
   }, [requests]);
 
-  if (!isOpen) return null;
-
   const canManage = myPermissions.fullOwner || myPermissions.manageAccess;
   const canGrantFullOwner = isPrimaryOwnerEmail(user.email) || myPermissions.fullOwner;
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSection('access');
+      return;
+    }
+    if (section !== 'llm' || !canGrantFullOwner) return;
+
+    let cancelled = false;
+    setLlmLoading(true);
+    setLlmError('');
+    (async () => {
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        const res = await fetch('/api/llm/slots', {
+          headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Не удалось загрузить конфигурацию моделей.');
+        }
+        if (!cancelled) {
+          setLlmOverview(data as LlmOverviewResponse);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLlmError(err instanceof Error ? err.message : 'Ошибка загрузки настроек ИИ.');
+        }
+      } finally {
+        if (!cancelled) setLlmLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, section, canGrantFullOwner]);
+
+  if (!isOpen) return null;
 
   const pendingList = requests.filter((r) => r.status === 'pending');
   const approvedList = requests.filter((r) => r.status === 'approved');
@@ -147,6 +222,46 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
       setActionError(err instanceof Error ? err.message : 'Не удалось удалить запись.');
     } finally {
       setBusyUid(null);
+    }
+  };
+
+  const handleExternalToggle = async (checked: boolean) => {
+    setLlmError('');
+    setSavingExternalToggle(true);
+    try {
+      await onToggleExternalAi(checked);
+    } catch (err) {
+      setLlmError(err instanceof Error ? err.message : 'Не удалось сохранить настройку.');
+    } finally {
+      setSavingExternalToggle(false);
+    }
+  };
+
+  const handleTestSlot = async (slot: 1 | 2 | 3) => {
+    setLlmError('');
+    setTestingSlot(slot);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/llm/test-slot', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({ slot }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Не удалось проверить подключение.');
+      }
+      setSlotTests((prev) => ({
+        ...prev,
+        [slot]: data as LlmSlotTestResult,
+      }));
+    } catch (err) {
+      setLlmError(err instanceof Error ? err.message : 'Ошибка проверки подключения.');
+    } finally {
+      setTestingSlot(null);
     }
   };
 
@@ -304,7 +419,11 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
         <div className="px-5 py-4 border-b border-slate-200 dark:border-[#2A2A33] flex items-center justify-between gap-4">
           <div>
             <h2 id="access-modal-title" className="font-display text-xl font-bold text-slate-900 dark:text-white">
-              {canManage ? 'Заявки и управление доступом' : 'Аккаунт и права доступа'}
+              {canGrantFullOwner
+                ? 'Управление палатой и доступом'
+                : canManage
+                ? 'Заявки и управление доступом'
+                : 'Аккаунт и права доступа'}
             </h2>
             <p className="text-xs text-slate-600 dark:text-[#9CA3AF] mt-0.5">
               {user.email} · {formatPermissionSummary(myPermissions)}
@@ -320,67 +439,235 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-[#2A2A33]">
-            <div className="text-sm">
-              <div className="font-semibold text-slate-900 dark:text-white">
-                {user.displayName || user.email}
-              </div>
-              <div className="text-xs text-slate-600 dark:text-[#9CA3AF] mt-0.5">
-                {isPrimaryOwnerEmail(user.email)
-                  ? 'Постоянный владелец системы'
-                  : formatPermissionSummary(myPermissions)}
-              </div>
-            </div>
+        {canGrantFullOwner && (
+          <div
+            role="tablist"
+            aria-label="Разделы настроек владельца"
+            className="px-5 pt-3 border-b border-slate-200 dark:border-[#2A2A33] flex items-center gap-2 bg-slate-50/50 dark:bg-[#16161B]"
+          >
             <button
               type="button"
-              onClick={onSignOut}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36]"
+              role="tab"
+              aria-selected={section === 'access'}
+              onClick={() => setSection('access')}
+              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+                section === 'access'
+                  ? 'border-[#D9165E] text-slate-900 dark:text-white'
+                  : 'border-transparent text-slate-600 dark:text-[#9CA3AF] hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
-              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              Выйти
+              Доступ и заявки ({requests.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={section === 'llm'}
+              onClick={() => setSection('llm')}
+              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+                section === 'llm'
+                  ? 'border-[#D9165E] text-slate-900 dark:text-white'
+                  : 'border-transparent text-slate-600 dark:text-[#9CA3AF] hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Нейросети и резерв
             </button>
           </div>
+        )}
 
-          {actionError && (
-            <div
-              role="alert"
-              className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md text-xs text-red-800 dark:text-red-300"
-            >
-              {actionError}
-            </div>
-          )}
-
-          {canManage && (
-            <div className="space-y-6">
-              <div className="space-y-2.5">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Ожидают подтверждения ({pendingList.length})
-                </h3>
-                {pendingList.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">
-                    Новых заявок на доступ сейчас нет. Когда кто-то войдёт через Google, он сразу появится здесь.
-                  </p>
-                ) : (
-                  <div className="space-y-3">{pendingList.map(renderUserCard)}</div>
-                )}
+        <div className="p-5 overflow-y-auto space-y-5">
+          {section === 'access' ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-[#2A2A33]">
+                <div className="text-sm">
+                  <div className="font-semibold text-slate-900 dark:text-white">
+                    {user.displayName || user.email}
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-[#9CA3AF] mt-0.5">
+                    {isPrimaryOwnerEmail(user.email)
+                      ? 'Постоянный владелец системы'
+                      : formatPermissionSummary(myPermissions)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36]"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  Выйти
+                </button>
               </div>
 
-              <div className="space-y-2.5 pt-4 border-t border-slate-200 dark:border-[#2A2A33]">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Одобренные пользователи ({approvedList.length})
-                </h3>
-                <div className="space-y-3">{approvedList.map(renderUserCard)}</div>
-              </div>
-
-              {rejectedList.length > 0 && (
-                <div className="space-y-2.5 pt-4 border-t border-slate-200 dark:border-[#2A2A33]">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Отклонённые / отозванные ({rejectedList.length})
-                  </h3>
-                  <div className="space-y-3">{rejectedList.map(renderUserCard)}</div>
+              {actionError && (
+                <div
+                  role="alert"
+                  className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md text-xs text-red-800 dark:text-red-300"
+                >
+                  {actionError}
                 </div>
               )}
+
+              {canManage && (
+                <div className="space-y-6">
+                  <div className="space-y-2.5">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Ожидают подтверждения ({pendingList.length})
+                    </h3>
+                    {pendingList.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">
+                        Новых заявок на доступ сейчас нет. Когда кто-то войдёт через Google, он сразу появится здесь.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">{pendingList.map(renderUserCard)}</div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 pt-4 border-t border-slate-200 dark:border-[#2A2A33]">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Одобренные пользователи ({approvedList.length})
+                    </h3>
+                    <div className="space-y-3">{approvedList.map(renderUserCard)}</div>
+                  </div>
+
+                  {rejectedList.length > 0 && (
+                    <div className="space-y-2.5 pt-4 border-t border-slate-200 dark:border-[#2A2A33]">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Отклонённые / отозванные ({rejectedList.length})
+                      </h3>
+                      <div className="space-y-3">{rejectedList.map(renderUserCard)}</div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-5">
+              {llmError && (
+                <div
+                  role="alert"
+                  className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md text-xs text-red-800 dark:text-red-300"
+                >
+                  {llmError}
+                </div>
+              )}
+
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-[#2E2E38] bg-slate-50/70 dark:bg-[#141418] space-y-2.5">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowExternalAi}
+                    disabled={savingExternalToggle}
+                    onChange={(e) => handleExternalToggle(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-[#3A3A46] accent-[#D9165E]"
+                  />
+                  <div>
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white block">
+                      Разрешить резервную внешнюю нейросеть
+                    </span>
+                    <span className="text-xs text-slate-600 dark:text-[#9CA3AF] block mt-1 leading-relaxed">
+                      По умолчанию выключено. Когда выключено, данные дел наружу к сторонним сервисам не уходят. При включении и исчерпании бесплатных лимитов Gemini на внешние слоты (EXT1–EXT3) передаётся только текст дела и выдержки законов без e-mail, UID и имён пользователей.
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              {llmLoading ? (
+                <div className="py-6 text-center text-xs text-slate-500 dark:text-[#9CA3AF]">
+                  Загрузка конфигурации моделей...
+                </div>
+              ) : llmOverview ? (
+                <>
+                  <div className="p-4 rounded-lg border border-slate-200 dark:border-[#2E2E38] space-y-2 text-xs">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Бесплатные модели Google Gemini (серверные Secrets)
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-slate-700 dark:text-[#D4D4D8]">
+                      <div>Основная (MODEL_MAIN): <span className="font-mono">{llmOverview.modelMain}</span></div>
+                      <div>Резервная (MODEL_FALLBACK): <span className="font-mono">{llmOverview.modelFallback}</span></div>
+                      <div>Проверка (MODEL_CHECK): <span className="font-mono">{llmOverview.modelCheck}</span></div>
+                      <div>
+                        Ключи:{' '}
+                        <span className={llmOverview.hasPrimaryKey ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
+                          основной {llmOverview.hasPrimaryKey ? 'задан' : 'не задан'}
+                        </span>
+                        {' · '}
+                        <span>резервный {llmOverview.hasBackupKey ? 'задан' : 'не задан'}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Внешние бесплатные слоты (OpenAI-совместимые)
+                    </h3>
+                    {llmOverview.slots.map((slot) => {
+                      const testResult = slotTests[slot.slot];
+                      const isTesting = testingSlot === slot.slot;
+                      return (
+                        <div
+                          key={slot.slot}
+                          className="p-4 rounded-lg border border-slate-200 dark:border-[#2E2E38] bg-slate-50/70 dark:bg-[#141418] space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                                  Слот {slot.slot}: {slot.name}
+                                </span>
+                                <span
+                                  className={`text-[11px] font-medium px-2 py-0.5 rounded ${
+                                    slot.configured
+                                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                      : 'bg-slate-200/70 dark:bg-[#272730] text-slate-600 dark:text-[#9CA3AF]'
+                                  }`}
+                                >
+                                  {slot.configured ? 'Настроен' : 'Пустой слот'}
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-600 dark:text-[#9CA3AF] mt-1">
+                                Роль: {ROLE_LABELS[slot.role]} · Лимит входа: {slot.maxInputTokens.toLocaleString('ru-RU')} токенов
+                                {slot.model ? ` · Модель: ${slot.model}` : ''}
+                                {slot.baseHost ? ` · ${slot.baseHost}` : ''}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={isTesting}
+                              onClick={() => handleTestSlot(slot.slot)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36] disabled:opacity-50"
+                            >
+                              {isTesting ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              {isTesting ? 'Проверка...' : 'Проверить подключение'}
+                            </button>
+                          </div>
+
+                          {testResult && (
+                            <div
+                              className={`text-xs px-3 py-2 rounded-md border flex items-start gap-2 ${
+                                testResult.ok
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+                              }`}
+                            >
+                              {testResult.ok ? (
+                                <Check className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{testResult.message}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : null}
             </div>
           )}
         </div>

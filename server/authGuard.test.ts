@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  evaluateChamberLlmSettingsDocument,
   evaluateFirestoreAccessDocument,
   extractBearerToken,
   verifyAnalyzeAccess,
+  verifyOwnerAccess,
 } from './authGuard';
 
 test('extractBearerToken extracts token case-insensitively and rejects invalid headers', () => {
@@ -18,6 +20,7 @@ test('evaluateFirestoreAccessDocument denies pending, rejected, and non-analyze 
     evaluateFirestoreAccessDocument({
       fields: {
         status: { stringValue: 'pending' },
+        chamberId: { stringValue: 'orlando_1' },
         permissions: {
           mapValue: {
             fields: {
@@ -28,13 +31,20 @@ test('evaluateFirestoreAccessDocument denies pending, rejected, and non-analyze 
         },
       },
     }),
-    { approved: false, canAnalyze: false, status: 'pending' },
+    {
+      approved: false,
+      canAnalyze: false,
+      isFullOwner: false,
+      chamberId: 'orlando_1',
+      status: 'pending',
+    },
   );
 
   assert.deepEqual(
     evaluateFirestoreAccessDocument({
       fields: {
         status: { stringValue: 'approved' },
+        chamberId: { stringValue: 'orlando_1' },
         permissions: {
           mapValue: {
             fields: {
@@ -45,7 +55,13 @@ test('evaluateFirestoreAccessDocument denies pending, rejected, and non-analyze 
         },
       },
     }),
-    { approved: true, canAnalyze: false, status: 'approved' },
+    {
+      approved: true,
+      canAnalyze: false,
+      isFullOwner: false,
+      chamberId: 'orlando_1',
+      status: 'approved',
+    },
   );
 });
 
@@ -54,6 +70,7 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
     evaluateFirestoreAccessDocument({
       fields: {
         status: { stringValue: 'approved' },
+        chamberId: { stringValue: 'orlando_1' },
         permissions: {
           mapValue: {
             fields: {
@@ -64,13 +81,20 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
         },
       },
     }),
-    { approved: true, canAnalyze: true, status: 'approved' },
+    {
+      approved: true,
+      canAnalyze: true,
+      isFullOwner: false,
+      chamberId: 'orlando_1',
+      status: 'approved',
+    },
   );
 
   assert.deepEqual(
     evaluateFirestoreAccessDocument({
       fields: {
         status: { stringValue: 'approved' },
+        chamberId: { stringValue: 'orlando_1' },
         permissions: {
           mapValue: {
             fields: {
@@ -81,14 +105,43 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
         },
       },
     }),
-    { approved: true, canAnalyze: true, status: 'approved' },
+    {
+      approved: true,
+      canAnalyze: true,
+      isFullOwner: true,
+      chamberId: 'orlando_1',
+      status: 'approved',
+    },
   );
 });
 
-test('verifyAnalyzeAccess returns 401 when Authorization header is missing', async () => {
+test('evaluateChamberLlmSettingsDocument defaults to false unless explicitly true', () => {
+  assert.equal(evaluateChamberLlmSettingsDocument(null), false);
+  assert.equal(evaluateChamberLlmSettingsDocument({ fields: {} }), false);
+  assert.equal(
+    evaluateChamberLlmSettingsDocument({
+      fields: { allowExternalAi: { booleanValue: false } },
+    }),
+    false,
+  );
+  assert.equal(
+    evaluateChamberLlmSettingsDocument({
+      fields: { allowExternalAi: { booleanValue: true } },
+    }),
+    true,
+  );
+});
+
+test('verifyAnalyzeAccess and verifyOwnerAccess return 401 when Authorization header is missing', async () => {
   const res = await verifyAnalyzeAccess(undefined);
   assert.equal(res.ok, false);
   if (!res.ok) {
     assert.equal(res.status, 401);
+  }
+
+  const ownerRes = await verifyOwnerAccess(undefined);
+  assert.equal(ownerRes.ok, false);
+  if (!ownerRes.ok) {
+    assert.equal(ownerRes.status, 401);
   }
 });

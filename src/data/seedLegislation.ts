@@ -49,7 +49,7 @@ export function createDemoSeedActs(): LawAct[] {
       chamberId: 'local-sandbox',
       title: 'Процессуальный кодекс штата San Andreas (демо-шаблон)',
       shortCode: 'ПК SA',
-      hierarchyLevel: 2,
+      hierarchyLevel: 3,
       editionDate: 'Демо-образец',
       editionStatus: 'unverified',
       articleCount: pArticles.length,

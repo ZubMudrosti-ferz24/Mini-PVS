@@ -91,7 +91,7 @@ export function buildLegalContext(
 
   // Always build the complete registry header so the analyst knows every loaded act & edition
   const registryLines = sortedActs.map((act) => {
-    const hierarchy = HIERARCHY_LABELS[act.hierarchyLevel];
+    const hierarchy = HIERARCHY_LABELS[act.hierarchyLevel] || `Ступень ${act.hierarchyLevel}`;
     const status = EDITION_STATUS_LABELS[act.editionStatus];
     const articlePreview = act.articles
       .slice(0, 40)
@@ -105,7 +105,7 @@ export function buildLegalContext(
   if (totalCorpusChars <= maxContextChars) {
     const fullTexts = activePool.map((act) => {
       const status = EDITION_STATUS_LABELS[act.editionStatus];
-      const hierarchy = HIERARCHY_LABELS[act.hierarchyLevel];
+      const hierarchy = HIERARCHY_LABELS[act.hierarchyLevel] || `Ступень ${act.hierarchyLevel}`;
       return [
         `\n=== АКТ: ${act.title} (${act.shortCode}) ===`,
         `Юридическая сила: ${hierarchy} | Редакция: ${act.editionDate} | Статус: ${status}`,
@@ -150,7 +150,7 @@ export function buildLegalContext(
     const actMatchesName =
       queryText.toLowerCase().includes(act.shortCode.toLowerCase()) ||
       queryText.toLowerCase().includes(act.title.toLowerCase());
-    const hierarchyBonus = (6 - act.hierarchyLevel) * 1.5;
+    const hierarchyBonus = (9 - act.hierarchyLevel) * 1.5;
 
     for (let i = 0; i < act.articles.length; i++) {
       const art = act.articles[i];
@@ -173,8 +173,8 @@ export function buildLegalContext(
         if (hayContent.includes(stem)) score += 3;
       }
 
-      // Always keep Article 1 / general provisions of Constitution & Codes lightly weighted
-      if (i < 2 && act.hierarchyLevel <= 2) {
+      // Always keep Article 1 / general provisions of Constitution, Constitutional Laws & Codes lightly weighted
+      if (i < 2 && act.hierarchyLevel <= 3) {
         score += 4;
       }
 
@@ -222,7 +222,7 @@ export function buildLegalContext(
     includedActTitles.push(act.title);
     const ordered = Array.from(indices).sort((a, b) => a - b);
     const status = EDITION_STATUS_LABELS[act.editionStatus];
-    const hierarchy = HIERARCHY_LABELS[act.hierarchyLevel];
+    const hierarchy = HIERARCHY_LABELS[act.hierarchyLevel] || `Ступень ${act.hierarchyLevel}`;
     const body = ordered.map((idx) => act.articles[idx].content).join('\n\n---\n\n');
     excerpts.push(
       `\n=== ВЫДЕРЖКИ ИЗ АКТА: ${act.title} (${act.shortCode}) ===\nЮридическая сила: ${hierarchy} | Редакция: ${act.editionDate} | Статус: ${status}\n${body}`,

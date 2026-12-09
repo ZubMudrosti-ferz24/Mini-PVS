@@ -1,0 +1,411 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  clearQuarantine,
+  getPublicLlmOverview,
+  isForbiddenPaidModel,
+  isQuarantined,
+  loadLlmConfig,
+} from './index';
+import {
+  callOpenAiCompatibleProvider,
+  HttpStatusError,
+  sanitizeTextForExternalProvider,
+  stripThinkBlocks,
+  testExternalSlotConnection,
+} from './providers';
+import {
+  generateWithRouter,
+  LlmClientFatalError,
+  LlmExhaustedError,
+} from './router';
+import type { LlmConfig } from './types';
+
+function makeTestConfig(overrides: Partial<LlmConfig> = {}): LlmConfig {
+  return {
+    geminiApiKey: 'key_primary',
+    geminiApiKeyBackup: 'key_backup',
+    modelMain: 'gemini-4-hydrogen',
+    modelFallback: 'gemini-3.1-flash-lite',
+    modelCheck: 'gemini-3.1-flash-lite',
+    externalSlots: [
+      {
+        slot: 1,
+        name: 'Mistral',
+        baseUrl: 'https://api.mistral.ai/v1',
+        apiKey: 'ext1_secret',
+        model: 'mistral-small-latest',
+        role: 'both',
+        maxInputTokens: 30000,
+        configured: true,
+      },
+      {
+        slot: 2,
+        name: 'Cerebras',
+        baseUrl: 'https://api.cerebras.ai/v1',
+        apiKey: 'ext2_secret',
+        model: 'llama3.3-70b',
+        role: 'writer',
+        maxInputTokens: 30000,
+        configured: true,
+      },
+      {
+        slot: 3,
+        name: 'Groq',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        apiKey: 'ext3_secret',
+        model: 'llama-3.1-8b-instant',
+        role: 'checker',
+        maxInputTokens: 8000,
+        configured: true,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys', () => {
+  const cfg = loadLlmConfig({
+    GEMINI_API_KEY: 'secret_g1',
+    GEMINI_API_KEY_BACKUP: 'secret_g2',
+    EXT1_NAME: 'Mistral',
+    EXT1_BASE_URL: 'https://api.mistral.ai/v1/',
+    EXT1_API_KEY: 'secret_mistral',
+    EXT1_MODEL: 'mistral-small-latest',
+    EXT1_ROLE: 'both',
+  });
+
+  assert.equal(cfg.modelMain, 'gemini-4-hydrogen');
+  assert.equal(cfg.externalSlots[0].baseUrl, 'https://api.mistral.ai/v1');
+  assert.equal(cfg.externalSlots[0].configured, true);
+
+  const overview = getPublicLlmOverview(cfg);
+  const serialized = JSON.stringify(overview);
+  assert.equal(serialized.includes('secret_g1'), false);
+  assert.equal(serialized.includes('secret_g2'), false);
+  assert.equal(serialized.includes('secret_mistral'), false);
+  assert.equal(overview.hasPrimaryKey, true);
+  assert.equal(overview.hasBackupKey, true);
+  assert.equal(overview.slots[0].baseHost, 'api.mistral.ai');
+});
+
+test('isForbiddenPaidModel blocks paid Gemini models and allows free ones', () => {
+  assert.equal(isForbiddenPaidModel('gemini-4-carbon'), true);
+  assert.equal(isForbiddenPaidModel('gemini-4-argon'), true);
+  assert.equal(isForbiddenPaidModel('gemini-4-neon'), true);
+  assert.equal(isForbiddenPaidModel('gemini-3-pro-image'), true);
+  assert.equal(isForbiddenPaidModel('gemini-4-hydrogen'), false);
+  assert.equal(isForbiddenPaidModel('gemini-3.1-flash-lite'), false);
+});
+
+test('stripThinkBlocks removes leading reasoning blocks and sanitizeTextForExternalProvider strips emails', () => {
+  const raw = '<think>internal reasoning\nstep 2</think>\n\nОкончательный правовой ответ.';
+  assert.equal(stripThinkBlocks(raw), 'Окончательный правовой ответ.');
+
+  const sanitized = sanitizeTextForExternalProvider(
+    'Истец user.test@example.com обратился с жалобой к admin@court.rp',
+  );
+  assert.equal(sanitized.includes('user.test@example.com'), false);
+  assert.equal(sanitized.includes('admin@court.rp'), false);
+});
+
+test('callOpenAiCompatibleProvider omits thinking parameter and strips <think> from output', async () => {
+  const config = makeTestConfig();
+  let capturedBody: Record<string, unknown> | null = null;
+
+  const mockFetch = (async (_url: string, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: '<think>hidden</think>Сухой итог по делу.' } }],
+        usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const res = await callOpenAiCompatibleProvider(
+    {
+      slot: config.externalSlots[0],
+      system: 'Система',
+      prompt: 'Фабула',
+      maxOutputTokens: 1000,
+    },
+    mockFetch,
+  );
+
+  assert.equal(res.text, 'Сухой итог по делу.');
+  assert.equal(res.usage.totalTokens, 150);
+  assert.ok(capturedBody);
+  assert.equal('thinking' in capturedBody, false);
+  assert.equal('thinkingConfig' in capturedBody, false);
+});
+
+test('router retries twice on 503 transient failure before failing over to backup key', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig();
+  const calls: string[] = [];
+  const delays: number[] = [];
+
+  const res = await generateWithRouter(
+    { system: 'S', prompt: 'Вопрос', tier: 'main', thinking: 'MEDIUM', allowExternal: false },
+    {
+      config: cfg,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+      callGemini: async ({ apiKey, model }) => {
+        calls.push(`${apiKey}:${model}`);
+        if (apiKey === 'key_primary' && model === 'gemini-4-hydrogen') {
+          throw new HttpStatusError(503, 'Service Unavailable');
+        }
+        return {
+          text: 'Ответ от резервного ключа',
+          usage: { promptTokens: 10, candidatesTokens: 5, cachedTokens: 0, totalTokens: 15 },
+        };
+      },
+    },
+  );
+
+  assert.deepEqual(delays, [1000, 3000]);
+  assert.deepEqual(calls, [
+    'key_primary:gemini-4-hydrogen',
+    'key_primary:gemini-4-hydrogen',
+    'key_primary:gemini-4-hydrogen',
+    'key_backup:gemini-4-hydrogen',
+  ]);
+  assert.equal(res.meta.fallbackUsed, true);
+  assert.equal(res.meta.providerType, 'gemini-backup');
+  assert.equal(res.meta.externalUsed, false);
+});
+
+test('router switches immediately on 429, applies 60s and 15m quarantines, and fails over to external slot when enabled', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig();
+  let currentTime = 1_000_000;
+  const geminiCalls: string[] = [];
+  const extCalls: string[] = [];
+
+  const res = await generateWithRouter(
+    {
+      system: 'Система',
+      prompt: 'Фабула для проверки user@example.com',
+      tier: 'main',
+      allowExternal: true,
+    },
+    {
+      config: cfg,
+      now: () => currentTime,
+      callGemini: async ({ apiKey, model }) => {
+        geminiCalls.push(`${apiKey}:${model}`);
+        if (model === 'gemini-4-hydrogen' && apiKey === 'key_primary') {
+          throw new HttpStatusError(429, 'Too Many Requests RPM');
+        }
+        throw new HttpStatusError(429, 'Exceeded your current quota per day RPD');
+      },
+      callOpenAi: async ({ slot, prompt }) => {
+        extCalls.push(`${slot.name}:${prompt}`);
+        return {
+          text: 'Ответ Mistral',
+          usage: { promptTokens: 50, candidatesTokens: 20, cachedTokens: 0, totalTokens: 70 },
+        };
+      },
+    },
+  );
+
+  assert.equal(geminiCalls.length, 4); // No retries on 429!
+  assert.equal(res.meta.provider, 'Mistral');
+  assert.equal(res.meta.externalUsed, true);
+  assert.equal(res.meta.fallbackUsed, true);
+  assert.equal(extCalls[0].includes('user@example.com'), false);
+
+  // Primary RPM quarantine expires after 60s, daily quota stays quarantined for 15m
+  assert.equal(isQuarantined('gemini:primary:gemini-4-hydrogen', currentTime + 30_000), true);
+  assert.equal(isQuarantined('gemini:primary:gemini-4-hydrogen', currentTime + 61_000), false);
+  assert.equal(isQuarantined('gemini:backup:gemini-4-hydrogen', currentTime + 61_000), true);
+  assert.equal(isQuarantined('gemini:backup:gemini-4-hydrogen', currentTime + 15 * 60_000 + 1), false);
+});
+
+test('router strictly refuses external slots when allowExternal is false', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig();
+  let extCalled = false;
+
+  await assert.rejects(
+    () =>
+      generateWithRouter(
+        { prompt: 'Фабула', tier: 'main', allowExternal: false },
+        {
+          config: cfg,
+          callGemini: async () => {
+            throw new HttpStatusError(429, 'Rate limit');
+          },
+          callOpenAi: async () => {
+            extCalled = true;
+            return {
+              text: 'Should not happen',
+              usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 },
+            };
+          },
+        },
+      ),
+    (err: unknown) => {
+      assert.ok(err instanceof LlmExhaustedError);
+      assert.equal(err.status, 429);
+      return true;
+    },
+  );
+  assert.equal(extCalled, false);
+});
+
+test('router skips paid and billing-required models, warns owner on 404, and does not failover on 401/400', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig({
+    modelMain: 'gemini-4-carbon', // forbidden paid model in env!
+    modelFallback: 'gemini-missing-model',
+    geminiApiKeyBackup: '',
+  });
+
+  const res = await generateWithRouter(
+    { prompt: 'Проверка', tier: 'main', allowExternal: true },
+    {
+      config: cfg,
+      callGemini: async ({ model }) => {
+        if (model === 'gemini-4-carbon') {
+          throw new Error('Should never invoke paid model');
+        }
+        throw new HttpStatusError(404, 'Model is not found for API version');
+      },
+      callOpenAi: async ({ slot }) => ({
+        text: `Ответил ${slot.name}`,
+        usage: { promptTokens: 10, candidatesTokens: 10, cachedTokens: 0, totalTokens: 20 },
+      }),
+    },
+  );
+
+  assert.equal(res.meta.provider, 'Mistral');
+  assert.match(res.meta.warning || '', /запрещена в бесплатном режиме/i);
+  assert.match(res.meta.warning || '', /404/);
+
+  clearQuarantine();
+  await assert.rejects(
+    () =>
+      generateWithRouter(
+        { prompt: 'Проверка', tier: 'main', allowExternal: true },
+        {
+          config: makeTestConfig(),
+          callGemini: async () => {
+            throw new HttpStatusError(401, 'Invalid API key');
+          },
+          callOpenAi: async () => {
+            throw new Error('Must not failover on 401');
+          },
+        },
+      ),
+    (err: unknown) => {
+      assert.ok(err instanceof LlmClientFatalError);
+      assert.equal(err.status, 401);
+      return true;
+    },
+  );
+});
+
+test('router rebuilds shorter context or skips external slot exceeding maxInputTokens', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig({
+    geminiApiKey: '',
+    geminiApiKeyBackup: '',
+    externalSlots: [
+      {
+        slot: 1,
+        name: 'SmallCapSlot',
+        baseUrl: 'https://small.test/v1',
+        apiKey: 'k1',
+        model: 'small-m',
+        role: 'both',
+        maxInputTokens: 100,
+        configured: true,
+      },
+      {
+        slot: 2,
+        name: 'LargeSlot',
+        baseUrl: 'https://large.test/v1',
+        apiKey: 'k2',
+        model: 'large-m',
+        role: 'writer',
+        maxInputTokens: 30000,
+        configured: true,
+      },
+    ],
+  });
+
+  const usedSlots: string[] = [];
+  const res = await generateWithRouter(
+    {
+      system: 'S',
+      prompt: 'А'.repeat(2000),
+      tier: 'main',
+      allowExternal: true,
+      compactPromptBuilder: (cap) => {
+        if (cap <= 100) {
+          // Still too big for SmallCapSlot
+          return { system: 'S', prompt: 'Б'.repeat(500) };
+        }
+        return { system: 'S', prompt: 'Коротко' };
+      },
+    },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        usedSlots.push(slot.name);
+        return {
+          text: 'Успех',
+          usage: { promptTokens: 20, candidatesTokens: 5, cachedTokens: 0, totalTokens: 25 },
+        };
+      },
+    },
+  );
+
+  assert.deepEqual(usedSlots, ['LargeSlot']);
+  assert.equal(res.meta.provider, 'LargeSlot');
+});
+
+test('checker tier prefers different provider when requested and testExternalSlotConnection checks /models', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig();
+  const res = await generateWithRouter(
+    {
+      prompt: 'Проверь ссылки',
+      tier: 'check',
+      allowExternal: true,
+      preferDifferentFromProvider: 'Gemini',
+    },
+    {
+      config: cfg,
+      callGemini: async () => {
+        throw new Error('Should prefer external checker first when writer was Gemini');
+      },
+      callOpenAi: async ({ slot }) => ({
+        text: `Проверено: ${slot.name}`,
+        usage: { promptTokens: 15, candidatesTokens: 5, cachedTokens: 0, totalTokens: 20 },
+      }),
+    },
+  );
+  assert.equal(res.meta.provider, 'Mistral');
+
+  const slotTestOk = await testExternalSlotConnection(cfg.externalSlots[0], (async () =>
+    new Response(JSON.stringify({ data: [{ id: 'mistral-small-latest' }, { id: 'open-mistral-nemo' }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch);
+  assert.equal(slotTestOk.ok, true);
+  assert.match(slotTestOk.message, /работает/);
+
+  const slotTestMissingModel = await testExternalSlotConnection(cfg.externalSlots[0], (async () =>
+    new Response(JSON.stringify({ data: [{ id: 'other-model' }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch);
+  assert.equal(slotTestMissingModel.ok, false);
+  assert.equal(slotTestMissingModel.modelFound, false);
+});

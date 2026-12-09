@@ -27,6 +27,7 @@ import {
 import type {
   AccessRequestRecord,
   AccessStatus,
+  ChamberLlmSettings,
   ChamberRole,
   CharterConfig,
   CharterMode,
@@ -485,7 +486,7 @@ export async function fetchChamberActs(chamberId: string): Promise<LawAct[]> {
         chamberId,
         title: String(d.title),
         shortCode: String(d.shortCode),
-        hierarchyLevel: Number(d.hierarchyLevel) as HierarchyLevel,
+        hierarchyLevel: Math.min(8, Math.max(1, Number(d.hierarchyLevel) || 3)) as HierarchyLevel,
         editionDate: String(d.editionDate),
         editionStatus: d.editionStatus as EditionStatus,
         articleCount: articles.length,
@@ -786,5 +787,59 @@ export async function saveChamberCharter(
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, charterPath);
+  }
+}
+
+export async function fetchChamberLlmSettings(
+  chamberId: string,
+): Promise<ChamberLlmSettings> {
+  const llmPath = `chambers/${chamberId}/settings/llm`;
+  try {
+    const snap = await getDoc(doc(db, 'chambers', chamberId, 'settings', 'llm'));
+    if (!snap.exists()) {
+      return { allowExternalAi: false, updatedAtMs: 0 };
+    }
+    const data = snap.data();
+    return {
+      allowExternalAi: Boolean(data.allowExternalAi),
+      updatedAtMs: toMillis(data.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, llmPath);
+  }
+}
+
+export async function saveChamberLlmSettings(
+  chamberId: string,
+  allowExternalAi: boolean,
+  uid: string,
+): Promise<ChamberLlmSettings> {
+  const llmPath = `chambers/${chamberId}/settings/llm`;
+  try {
+    const ref = doc(db, 'chambers', chamberId, 'settings', 'llm');
+    const existingSnap = await getDoc(ref);
+
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        allowExternalAi,
+        authorId: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        chamberId,
+        allowExternalAi,
+        authorId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      allowExternalAi,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, llmPath);
   }
 }

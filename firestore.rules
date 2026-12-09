@@ -279,7 +279,7 @@ service cloud.firestore {
         && isValidId(data.chamberId)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
         && data.shortCode is string && data.shortCode.size() >= 1 && data.shortCode.size() <= 40
-        && data.hierarchyLevel is int && data.hierarchyLevel >= 1 && data.hierarchyLevel <= 5
+        && data.hierarchyLevel is int && data.hierarchyLevel >= 1 && data.hierarchyLevel <= 8
         && data.editionDate is string && data.editionDate.size() >= 1 && data.editionDate.size() <= 60
         && data.editionStatus in ['active', 'archived', 'unverified']
         && data.articleCount is int && data.articleCount >= 0 && data.articleCount <= 5000
@@ -337,6 +337,17 @@ service cloud.firestore {
         && data.mode in ['default', 'custom_replace', 'custom_append']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.content is string && data.content.size() <= 80000
+        && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChamberLlmSettings(data, chamberId) {
+      return data.keys().hasAll(['chamberId', 'allowExternalAi', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['chamberId', 'allowExternalAi', 'authorId', 'createdAt', 'updatedAt'])
+        && data.chamberId == chamberId
+        && isValidId(data.chamberId)
+        && data.allowExternalAi is bool
         && isValidId(data.authorId)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -542,25 +553,57 @@ service cloud.firestore {
       }
 
       match /settings/{settingId} {
-        allow get: if isValidId(chamberId) && settingId == 'charter' && canReadCharter(chamberId);
+        allow get: if isValidId(chamberId) && (
+          (settingId == 'charter' && canReadCharter(chamberId)) ||
+          (settingId == 'llm' && canReadChamber(chamberId))
+        );
         allow list: if false;
-        allow create: if isValidId(chamberId) && settingId == 'charter'
-          && canEditCharter(chamberId)
-          && isValidChamberCharter(incoming(), chamberId)
-          && incoming().authorId == request.auth.uid
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(chamberId) && settingId == 'charter'
-          && canEditCharter(chamberId)
-          && isValidChamberCharter(incoming(), chamberId)
-          && incoming().chamberId == existing().chamberId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().authorId == request.auth.uid
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'mode', 'title', 'content', 'authorId', 'updatedAt'
-          ]);
-        allow delete: if isValidId(chamberId) && settingId == 'charter' && canEditCharter(chamberId);
+        allow create: if isValidId(chamberId) && (
+          (
+            settingId == 'charter'
+            && canEditCharter(chamberId)
+            && isValidChamberCharter(incoming(), chamberId)
+            && incoming().authorId == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          ) || (
+            settingId == 'llm'
+            && (isAdmin() || isApprovedFullOwner(chamberId))
+            && isValidChamberLlmSettings(incoming(), chamberId)
+            && incoming().authorId == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
+        allow update: if isValidId(chamberId) && (
+          (
+            settingId == 'charter'
+            && canEditCharter(chamberId)
+            && isValidChamberCharter(incoming(), chamberId)
+            && incoming().chamberId == existing().chamberId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().authorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'mode', 'title', 'content', 'authorId', 'updatedAt'
+            ])
+          ) || (
+            settingId == 'llm'
+            && (isAdmin() || isApprovedFullOwner(chamberId))
+            && isValidChamberLlmSettings(incoming(), chamberId)
+            && incoming().chamberId == existing().chamberId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().authorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'allowExternalAi', 'authorId', 'updatedAt'
+            ])
+          )
+        );
+        allow delete: if isValidId(chamberId) && (
+          (settingId == 'charter' && canEditCharter(chamberId)) ||
+          (settingId == 'llm' && (isAdmin() || isApprovedFullOwner(chamberId)))
+        );
       }
     }
   }

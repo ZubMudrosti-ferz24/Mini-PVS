@@ -1,6 +1,8 @@
 export type EditionStatus = 'active' | 'archived' | 'unverified';
 
-export type HierarchyLevel = 1 | 2 | 3 | 4 | 5;
+export type HierarchyLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+
+export const HIERARCHY_LEVELS: HierarchyLevel[] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 export type AnalysisMode = 'analysis' | 'document' | 'consultation';
 
@@ -44,11 +46,14 @@ export interface CharterConfig {
 }
 
 export const HIERARCHY_LABELS: Record<HierarchyLevel, string> = {
-  1: '1. Конституция штата',
-  2: '2. Кодексы и конституционные законы',
-  3: '3. Законы штата',
-  4: '4. Постановления и прецеденты ВС',
-  5: '5. Подзаконные акты и регламенты',
+  1: 'а) Конституция штата Сан-Андреас',
+  2: 'б) Конституционные законы',
+  3: 'в) Кодексы и законы',
+  4: 'г) Постановления Сената',
+  5: 'д) Нормативные акты Губернатора и Вице-Губернатора штата Сан-Андреас',
+  6: 'е) Нормативные акты Глав департаментов и их заместителей',
+  7: 'ё) Нормативные акты государственных органов',
+  8: 'ж) Локальные нормативные акты государственных органов (уставы)',
 };
 
 export const EDITION_STATUS_LABELS: Record<EditionStatus, string> = {
@@ -132,4 +137,49 @@ export interface ChamberInvite {
   role: 'editor' | 'analyst';
   active: boolean;
   createdAtMs: number;
+}
+
+export interface LlmResponseMeta {
+  provider: string;
+  providerType: 'gemini' | 'gemini-backup' | 'openai-compatible';
+  model: string;
+  fallbackUsed: boolean;
+  externalUsed: boolean;
+  warning?: string;
+}
+
+export interface ChamberLlmSettings {
+  allowExternalAi: boolean;
+  updatedAtMs: number;
+}
+
+export interface LlmSlotPublicInfo {
+  slot: 1 | 2 | 3;
+  name: string;
+  model: string;
+  role: 'writer' | 'checker' | 'both';
+  maxInputTokens: number;
+  configured: boolean;
+  baseHost?: string;
+}
+
+export interface LlmOverviewResponse {
+  modelMain: string;
+  modelFallback: string;
+  modelCheck: string;
+  hasPrimaryKey: boolean;
+  hasBackupKey: boolean;
+  slots: LlmSlotPublicInfo[];
+}
+
+export interface LlmSlotTestResult {
+  slot: 1 | 2 | 3;
+  name: string;
+  model: string;
+  configured: boolean;
+  ok: boolean;
+  message: string;
+  modelFound?: boolean;
+  availableModelsCount?: number;
+  suggestedModels?: string[];
 }

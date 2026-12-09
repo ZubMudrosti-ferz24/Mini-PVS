@@ -3,6 +3,7 @@ import { Eye, FileUp, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   EDITION_STATUS_LABELS,
   HIERARCHY_LABELS,
+  HIERARCHY_LEVELS,
   type EditionStatus,
   type HierarchyLevel,
   type LawAct,
@@ -37,7 +38,7 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
 
   const [title, setTitle] = useState('');
   const [shortCode, setShortCode] = useState('');
-  const [hierarchyLevel, setHierarchyLevel] = useState<HierarchyLevel>(2);
+  const [hierarchyLevel, setHierarchyLevel] = useState<HierarchyLevel>(3);
   const [editionDate, setEditionDate] = useState('');
   const [editionStatus, setEditionStatus] = useState<EditionStatus>('active');
   const [fullText, setFullText] = useState('');
@@ -60,7 +61,7 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
     setEditingId(undefined);
     setTitle('');
     setShortCode('');
-    setHierarchyLevel(2);
+    setHierarchyLevel(3);
     setEditionDate(new Date().toISOString().slice(0, 10));
     setEditionStatus('active');
     setFullText('');
@@ -240,7 +241,7 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                 onChange={(e) => setHierarchyLevel(Number(e.target.value) as HierarchyLevel)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-[#2E2E38] rounded-md bg-white dark:bg-[#131317] text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
               >
-                {([1, 2, 3, 4, 5] as HierarchyLevel[]).map((lvl) => (
+                {HIERARCHY_LEVELS.map((lvl) => (
                   <option key={lvl} value={lvl}>
                     {HIERARCHY_LABELS[lvl]}
                   </option>
@@ -345,7 +346,7 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
             className="w-full sm:w-auto px-3 py-2 text-sm bg-white dark:bg-[#1B1B20] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
           >
             <option value="all">Вся иерархия НПА</option>
-            {([1, 2, 3, 4, 5] as HierarchyLevel[]).map((lvl) => (
+            {HIERARCHY_LEVELS.map((lvl) => (
               <option key={lvl} value={String(lvl)}>
                 {HIERARCHY_LABELS[lvl]}
               </option>

@@ -148,6 +148,19 @@
       },
       "required": ["chamberId", "mode", "title", "content", "authorId", "createdAt", "updatedAt"]
     },
+    "ChamberLlmSettings": {
+      "title": "ChamberLlmSettings",
+      "description": "Owner-controlled chamber setting enabling or disabling external free fallback LLM providers.",
+      "type": "object",
+      "properties": {
+        "chamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowExternalAi": { "type": "boolean" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chamberId", "allowExternalAi", "authorId", "createdAt", "updatedAt"]
+    },
     "AccessPermissions": {
       "title": "AccessPermissions",
       "description": "Granular feature and owner-level permission flags assigned to an approved user.",
@@ -238,6 +251,10 @@
     "/chambers/{chamberId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/ChamberCharter" },
       "description": "Shared chamber settings including custom system TZ charter."
+    },
+    "/chambers/{chamberId}/settings/llm": {
+      "schema": { "$ref": "#/entities/ChamberLlmSettings" },
+      "description": "Owner-only external LLM fallback toggle for the chamber."
     }
   }
 }

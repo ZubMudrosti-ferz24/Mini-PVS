@@ -1,0 +1,346 @@
+import { isForbiddenPaidModel, loadLlmConfig, normalizeModelName } from './config';
+import {
+  callGeminiProvider,
+  callOpenAiCompatibleProvider,
+  classifyProviderError,
+  estimateInputTokens,
+  sanitizeTextForExternalProvider,
+} from './providers';
+import { isQuarantined, markQuarantined } from './quarantine';
+import type {
+  ExternalSlotConfig,
+  LlmConfig,
+  LlmGenerateParams,
+  LlmGenerateResult,
+  ProviderType,
+} from './types';
+
+export class LlmClientFatalError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class LlmExhaustedError extends Error {
+  status: number;
+  warnings: string[];
+  constructor(message: string, status: number = 503, warnings: string[] = []) {
+    super(message);
+    this.status = status;
+    this.warnings = warnings;
+  }
+}
+
+interface CandidateStep {
+  providerType: ProviderType;
+  providerLabel: string;
+  model: string;
+  quarantineKey: string;
+  apiKey?: string;
+  slot?: ExternalSlotConfig;
+  retries: number;
+}
+
+export interface RouterDeps {
+  config?: LlmConfig;
+  callGemini?: typeof callGeminiProvider;
+  callOpenAi?: typeof callOpenAiCompatibleProvider;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function slotMatchesTier(slot: ExternalSlotConfig, tier: LlmGenerateParams['tier']): boolean {
+  if (!slot.configured) return false;
+  if (tier === 'check') {
+    return slot.role === 'checker' || slot.role === 'both';
+  }
+  return slot.role === 'writer' || slot.role === 'both';
+}
+
+function buildCandidates(
+  config: LlmConfig,
+  params: LlmGenerateParams,
+): CandidateStep[] {
+  const steps: CandidateStep[] = [];
+  const seen = new Set<string>();
+
+  const pushStep = (step: CandidateStep) => {
+    const dedupeKey = `${step.providerType}:${step.quarantineKey}:${normalizeModelName(step.model)}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    steps.push(step);
+  };
+
+  const addGeminiSteps = (models: Array<{ model: string; primaryRetries: number }>) => {
+    for (const item of models) {
+      if (config.geminiApiKey) {
+        pushStep({
+          providerType: 'gemini',
+          providerLabel: 'Gemini',
+          model: item.model,
+          quarantineKey: `gemini:primary:${normalizeModelName(item.model)}`,
+          apiKey: config.geminiApiKey,
+          retries: item.primaryRetries,
+        });
+      }
+      if (config.geminiApiKeyBackup) {
+        pushStep({
+          providerType: 'gemini-backup',
+          providerLabel: 'Gemini (резервный ключ)',
+          model: item.model,
+          quarantineKey: `gemini:backup:${normalizeModelName(item.model)}`,
+          apiKey: config.geminiApiKeyBackup,
+          retries: 0,
+        });
+      }
+    }
+  };
+
+  const addExternalSteps = (excludeProviderLabel?: string) => {
+    if (!params.allowExternal) return;
+    for (const slot of config.externalSlots) {
+      if (!slotMatchesTier(slot, params.tier)) continue;
+      if (excludeProviderLabel && slot.name === excludeProviderLabel) continue;
+      pushStep({
+        providerType: 'openai-compatible',
+        providerLabel: slot.name,
+        model: slot.model,
+        quarantineKey: `ext:${slot.slot}:${normalizeModelName(slot.model)}`,
+        slot,
+        retries: 0,
+      });
+    }
+  };
+
+  if (params.tier === 'check') {
+    const preferDifferent = Boolean(params.preferDifferentFromProvider && params.allowExternal);
+    const writerWasGemini =
+      params.preferDifferentFromProvider === 'Gemini' ||
+      params.preferDifferentFromProvider === 'Gemini (резервный ключ)' ||
+      params.preferDifferentFromProvider === 'gemini' ||
+      params.preferDifferentFromProvider === 'gemini-backup';
+
+    if (preferDifferent && writerWasGemini) {
+      // Prefer external checker/both slot first so errors don't match primary writer
+      addExternalSteps();
+      addGeminiSteps([
+        { model: config.modelCheck, primaryRetries: 1 },
+        { model: config.modelFallback, primaryRetries: 0 },
+      ]);
+    } else {
+      addGeminiSteps([
+        { model: config.modelCheck, primaryRetries: 1 },
+        { model: config.modelFallback, primaryRetries: 0 },
+      ]);
+      addExternalSteps(params.preferDifferentFromProvider);
+      if (params.preferDifferentFromProvider) {
+        // Allow previously excluded slot only as final fallback if needed
+        addExternalSteps();
+      }
+    }
+    return steps;
+  }
+
+  if (params.tier === 'fallback') {
+    addGeminiSteps([
+      { model: config.modelFallback, primaryRetries: 1 },
+      { model: config.modelMain, primaryRetries: 0 },
+    ]);
+    addExternalSteps();
+    return steps;
+  }
+
+  // Default: tier === 'main'
+  addGeminiSteps([
+    { model: config.modelMain, primaryRetries: 2 },
+    { model: config.modelFallback, primaryRetries: 0 },
+  ]);
+  addExternalSteps();
+
+  return steps;
+}
+
+function formatFatalClientError(status: number | undefined, rawMessage: string): string {
+  if (status === 401 || status === 403) {
+    return 'Ошибка авторизации API-ключа (401/403). Проверьте корректность ключа в настройках сервера.';
+  }
+  return `Некорректный запрос к модели (400): ${rawMessage}`;
+}
+
+export async function generateWithRouter(
+  params: LlmGenerateParams,
+  deps: RouterDeps = {},
+): Promise<LlmGenerateResult> {
+  const config = deps.config || loadLlmConfig();
+  const callGemini = deps.callGemini || callGeminiProvider;
+  const callOpenAi = deps.callOpenAi || callOpenAiCompatibleProvider;
+  const sleep = deps.sleep || defaultSleep;
+  const now = deps.now || Date.now;
+
+  const candidates = buildCandidates(config, params);
+  if (candidates.length === 0) {
+    throw new LlmExhaustedError(
+      'Ключ GEMINI_API_KEY не задан на сервере. Укажите его в переменных окружения.',
+      500,
+    );
+  }
+
+  const ownerWarnings: string[] = [];
+  const attempted: string[] = [];
+  const primaryCandidate = candidates[0];
+  let hadAnyRateLimitOrQuota = false;
+
+  for (const step of candidates) {
+    if (isForbiddenPaidModel(step.model)) {
+      ownerWarnings.push(
+        `Модель ${step.model} запрещена в бесплатном режиме и была пропущена.`,
+      );
+      continue;
+    }
+
+    if (isQuarantined(step.quarantineKey, now())) {
+      continue;
+    }
+
+    let systemToSend = params.system;
+    let promptToSend = params.prompt;
+
+    if (step.providerType === 'openai-compatible' && step.slot) {
+      systemToSend = systemToSend
+        ? sanitizeTextForExternalProvider(systemToSend)
+        : undefined;
+      promptToSend = sanitizeTextForExternalProvider(promptToSend);
+
+      let estTokens = estimateInputTokens(systemToSend, promptToSend);
+      if (estTokens > step.slot.maxInputTokens && params.compactPromptBuilder) {
+        const compacted = params.compactPromptBuilder(step.slot.maxInputTokens);
+        if (compacted) {
+          systemToSend = compacted.system
+            ? sanitizeTextForExternalProvider(compacted.system)
+            : undefined;
+          promptToSend = sanitizeTextForExternalProvider(compacted.prompt);
+          estTokens = estimateInputTokens(systemToSend, promptToSend);
+        }
+      }
+
+      if (estTokens > step.slot.maxInputTokens) {
+        ownerWarnings.push(
+          `Слот ${step.providerLabel} пропущен: объём запроса (~${estTokens} токенов) превышает лимит слота (${step.slot.maxInputTokens}).`,
+        );
+        continue;
+      }
+    }
+
+    const totalAttemptsForStep = 1 + Math.max(0, step.retries);
+    for (let attemptIdx = 0; attemptIdx < totalAttemptsForStep; attemptIdx++) {
+      attempted.push(`${step.providerLabel}:${step.model}`);
+      try {
+        const result =
+          step.providerType === 'openai-compatible' && step.slot
+            ? await callOpenAi({
+                slot: step.slot,
+                system: systemToSend,
+                prompt: promptToSend,
+                maxOutputTokens: params.maxOutputTokens,
+              })
+            : await callGemini({
+                apiKey: step.apiKey || '',
+                model: step.model,
+                system: systemToSend,
+                prompt: promptToSend,
+                thinking: params.thinking,
+                maxOutputTokens: params.maxOutputTokens,
+              });
+
+        const isPrimaryCandidate =
+          step.providerType === primaryCandidate.providerType &&
+          normalizeModelName(step.model) === normalizeModelName(primaryCandidate.model);
+
+        return {
+          text: result.text,
+          usage: result.usage,
+          meta: {
+            provider: step.providerLabel,
+            providerType: step.providerType,
+            slot: step.slot?.slot,
+            model: step.model,
+            fallbackUsed: !isPrimaryCandidate,
+            externalUsed: step.providerType === 'openai-compatible',
+            warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+            attempted,
+          },
+        };
+      } catch (err) {
+        const classified = classifyProviderError(err);
+
+        if (classified.kind === 'client_fatal') {
+          throw new LlmClientFatalError(
+            classified.status || 400,
+            formatFatalClientError(classified.status, classified.message),
+          );
+        }
+
+        if (classified.kind === 'billing_required') {
+          ownerWarnings.push(
+            `Модель ${step.model} требует платный тариф и пропущена.`,
+          );
+          markQuarantined(step.quarantineKey, {
+            isDaily: true,
+            reason: classified.message,
+            nowMs: now(),
+          });
+          break;
+        }
+
+        if (classified.kind === 'not_found') {
+          ownerWarnings.push(
+            `Модель ${step.model} не найдена (404). Проверьте имя модели в Secrets.`,
+          );
+          break;
+        }
+
+        if (classified.kind === 'rate_limit' || classified.kind === 'daily_quota') {
+          hadAnyRateLimitOrQuota = true;
+          markQuarantined(step.quarantineKey, {
+            isDaily: classified.kind === 'daily_quota',
+            reason: classified.message,
+            nowMs: now(),
+          });
+          // Immediately move to backup key / fallback model without hammering 429
+          break;
+        }
+
+        // Transient error (500, 502, 503, timeout, empty output)
+        if (attemptIdx < step.retries) {
+          const delay =
+            DEFAULT_RETRY_DELAYS_MS[attemptIdx] ??
+            DEFAULT_RETRY_DELAYS_MS[DEFAULT_RETRY_DELAYS_MS.length - 1];
+          await sleep(delay);
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  const finalStatus = hadAnyRateLimitOrQuota ? 429 : 503;
+  const fallbackHint = !params.allowExternal
+    ? ' Внешние резервные нейросети отключены в настройках палаты.'
+    : '';
+
+  throw new LlmExhaustedError(
+    hadAnyRateLimitOrQuota
+      ? `Все доступные бесплатные модели временно исчерпали лимит (429). Подождите 1–15 минут.${fallbackHint}`
+      : `Не удалось получить ответ ни от основной, ни от резервных моделей.${fallbackHint}`,
+    finalStatus,
+    ownerWarnings,
+  );
+}

@@ -14,6 +14,7 @@ import {
   type CharterConfig,
   type LawAct,
   type LegalCaseRecord,
+  type LlmResponseMeta,
   type MatchedArticleRef,
 } from '../types/legal';
 import type { StyleAuditResult } from '../utils/antiAiStyle';
@@ -21,6 +22,7 @@ import { auth } from '../firebase';
 import { LegalOutputRenderer } from './LegalOutputRenderer';
 
 interface LegalWorkbenchProps {
+  chamberId: string;
   acts: LawAct[];
   actsReady: boolean;
   charter: CharterConfig;
@@ -43,6 +45,7 @@ interface LegalWorkbenchProps {
 interface AnalyzeResponse {
   text: string;
   styleAudit: StyleAuditResult;
+  meta?: LlmResponseMeta;
   contextMeta: {
     usedFullCorpus: boolean;
     includedActTitles: string[];
@@ -59,6 +62,7 @@ const MODE_OPTIONS: Array<{ id: AnalysisMode; label: string }> = [
 ];
 
 export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
+  chamberId,
   acts,
   actsReady,
   charter,
@@ -80,6 +84,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const [output, setOutput] = useState<string>(selectedCase?.outputMarkdown || '');
   const [styleAudit, setStyleAudit] = useState<StyleAuditResult | null>(null);
   const [contextMeta, setContextMeta] = useState<AnalyzeResponse['contextMeta'] | null>(null);
+  const [llmMeta, setLlmMeta] = useState<LlmResponseMeta | null>(null);
   const [activeCaseId, setActiveCaseId] = useState<string | undefined>(selectedCase?.id);
 
   const [loading, setLoading] = useState<boolean>(false);
@@ -98,6 +103,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       setQuery(selectedCase.inputFacts);
       setOutput(selectedCase.outputMarkdown);
       setActiveCaseId(selectedCase.id);
+      setLlmMeta(null);
       setFormError('');
       setApiError('');
     }
@@ -138,6 +144,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
         body: JSON.stringify({
+          chamberId,
           mode,
           documentType: mode === 'document' ? documentType : '',
           query,
@@ -167,6 +174,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       setOutput(result.text);
       setStyleAudit(result.styleAudit);
       setContextMeta(result.contextMeta);
+      setLlmMeta(result.meta || null);
       setActiveCaseId(undefined);
     } catch (err) {
       setApiError(
@@ -191,7 +199,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           'Content-Type': 'application/json',
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
-        body: JSON.stringify({ text: output }),
+        body: JSON.stringify({ text: output, chamberId }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -200,6 +208,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       }
       setOutput(data.text);
       setStyleAudit(data.styleAudit);
+      if (data.meta) {
+        setLlmMeta(data.meta as LlmResponseMeta);
+      }
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Ошибка сети при редактуре стиля.');
     } finally {
@@ -476,13 +487,30 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     ? 'Заключение по результатам проверки'
                     : 'Правовое заключение'}
                 </h2>
-                {contextMeta && (
-                  <p className="text-xs text-slate-500 dark:text-[#9CA3AF] mt-0.5">
-                    {contextMeta.usedFullCorpus
-                      ? `Актуальный корпус (${contextMeta.includedActTitles.length} НПА)`
-                      : `Статьи из ${contextMeta.includedActTitles.length} НПА`}
-                  </p>
-                )}
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-[#9CA3AF] mt-0.5">
+                  {contextMeta && (
+                    <span>
+                      {contextMeta.usedFullCorpus
+                        ? `Актуальный корпус (${contextMeta.includedActTitles.length} НПА)`
+                        : `Статьи из ${contextMeta.includedActTitles.length} НПА`}
+                    </span>
+                  )}
+                  {llmMeta && (
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded font-medium ${
+                        llmMeta.externalUsed
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          : llmMeta.fallbackUsed
+                          ? 'bg-sky-500/15 text-sky-800 dark:text-sky-300'
+                          : 'bg-slate-100 dark:bg-[#23232A] text-slate-700 dark:text-[#D4D4D8]'
+                      }`}
+                    >
+                      {llmMeta.fallbackUsed
+                        ? `Основная модель недоступна, ответила резервная: ${llmMeta.provider} (${llmMeta.model})`
+                        : `Ответил: ${llmMeta.model}`}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {output && (
@@ -530,6 +558,27 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             {apiError && (
               <div role="alert" className="mb-4 p-3.5 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md text-sm text-red-800 dark:text-red-300">
                 {apiError}
+              </div>
+            )}
+
+            {llmMeta?.externalUsed && (
+              <div
+                role="status"
+                className="mb-4 p-3.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700/60 rounded-md flex items-start gap-2.5 text-xs sm:text-sm font-medium text-amber-900 dark:text-amber-200"
+              >
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                <span>
+                  Ответ получен от внешней нейросети ({llmMeta.provider} · {llmMeta.model}), проверьте ссылки на нормы.
+                </span>
+              </div>
+            )}
+
+            {llmMeta?.warning && (
+              <div
+                role="alert"
+                className="mb-4 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 rounded-md text-xs text-amber-900 dark:text-amber-200"
+              >
+                Предупреждение для владельца: {llmMeta.warning}
               </div>
             )}
 

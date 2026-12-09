@@ -7,7 +7,7 @@ import {
 } from './legalParser';
 import { buildLegalContext } from './legalRetriever';
 import { auditAiCliches } from './antiAiStyle';
-import type { LawAct } from '../types/legal';
+import { HIERARCHY_LABELS, HIERARCHY_LEVELS, type LawAct } from '../types/legal';
 
 test('parseLegislationText extracts numbered articles and chapters accurately', () => {
   const sample = `Глава I. Общие положения
@@ -112,4 +112,54 @@ test('auditAiCliches flags Russian AI clichés and approves clean judicial prose
   const goodAudit = auditAiCliches(humanLegalText);
   assert.equal(goodAudit.clean, true);
   assert.equal(goodAudit.foundCliches.length, 0);
+});
+
+test('8-tier San Andreas NPA hierarchy defines all levels а-ж and prioritizes higher levels cleanly', () => {
+  assert.deepEqual(HIERARCHY_LEVELS, [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.match(HIERARCHY_LABELS[1], /а\) Конституция штата Сан-Андреас/);
+  assert.match(HIERARCHY_LABELS[8], /ж\) Локальные нормативные акты государственных органов \(уставы\)/);
+
+  const charterText = 'Статья 1. Внутренний устав департамента\nОпределяет порядок несения службы.';
+  const constText = 'Статья 1. Конституционные основы\nОпределяет порядок несения службы в штате.';
+
+  const acts: LawAct[] = [
+    {
+      id: 'local_charter',
+      chamberId: 'orlando',
+      title: 'Устав LSPD',
+      shortCode: 'Устав LSPD',
+      hierarchyLevel: 8,
+      editionDate: '2026-01-01',
+      editionStatus: 'active',
+      articleCount: 1,
+      charCount: charterText.length,
+      chunkCount: 1,
+      fullText: charterText,
+      articles: parseLegislationText(charterText),
+      authorId: 'u1',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    {
+      id: 'const_sa',
+      chamberId: 'orlando',
+      title: 'Конституция штата San Andreas',
+      shortCode: 'Конституция SA',
+      hierarchyLevel: 1,
+      editionDate: '2026-01-01',
+      editionStatus: 'active',
+      articleCount: 1,
+      charCount: constText.length,
+      chunkCount: 1,
+      fullText: constText,
+      articles: parseLegislationText(constText),
+      authorId: 'u1',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+  ];
+
+  const result = buildLegalContext(acts, 'Порядок несения службы', { maxContextChars: 5000 });
+  assert.equal(result.includedActTitles[0], 'Конституция штата San Andreas');
+  assert.match(result.contextText, /ж\) Локальные нормативные акты/);
 });
