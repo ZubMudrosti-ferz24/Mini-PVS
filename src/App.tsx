@@ -72,6 +72,10 @@ function AppContent() {
   const [accessRecord, setAccessRecord] = useState<AccessRequestRecord | null>(null);
   const [chamber, setChamber] = useState<ChamberSummary | null>(null);
   const chamberRef = useRef<ChamberSummary | null>(null);
+  const actsLoadedForChamberRef = useRef<string | null>(null);
+  const casesLoadedForChamberRef = useRef<string | null>(null);
+  const charterLoadedForChamberRef = useRef<string | null>(null);
+  const settingsLoadedForChamberRef = useRef<string | null>(null);
   chamberRef.current = chamber;
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -268,51 +272,106 @@ function AppContent() {
     }
   }, [availableTabs, activeTab]);
 
-  // Fetch permitted chamber resources once approved
+  // Load the law corpus for the active chamber once per chamber session.
+  // The corpus is needed by the workbench, so it remains the only large startup read.
   useEffect(() => {
     if (!isApprovedPortal || !chamber) return;
+    if (!canReadLawsCorpus(permissions)) {
+      setActs([]);
+      return;
+    }
+    if (actsLoadedForChamberRef.current === chamber.id) return;
 
     let cancelled = false;
+    actsLoadedForChamberRef.current = chamber.id;
     setSyncLoading(true);
 
-    (async () => {
-      try {
-        const [loadedActs, loadedCases, loadedCharter, loadedLlmSettings] = await Promise.all([
-          canReadLawsCorpus(permissions) ? fetchChamberActs(chamber.id) : Promise.resolve([]),
-          canViewArchive ? fetchChamberCases(chamber.id) : Promise.resolve([]),
-          canReadCharterConfig(permissions)
-            ? fetchChamberCharter(chamber.id)
-            : Promise.resolve(createDefaultCharterConfig()),
-          fetchChamberLlmSettings(chamber.id).catch(() => ({ allowExternalAi: false, updatedAtMs: 0 })),
-        ]);
-
-        if (cancelled) return;
-        setActs(loadedActs);
-        setCases(loadedCases);
-        setCharter(loadedCharter);
-        setAllowExternalAi(loadedLlmSettings.allowExternalAi);
-      } catch (err) {
+    void fetchChamberActs(chamber.id)
+      .then((loadedActs) => {
+        if (!cancelled) setActs(loadedActs);
+      })
+      .catch((err) => {
+        actsLoadedForChamberRef.current = null;
         if (!cancelled) {
-          setAuthError(
-            err instanceof Error
-              ? err.message
-              : 'Не удалось загрузить данные рабочей базы.',
-          );
+          setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить законодательную базу.');
         }
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) setSyncLoading(false);
-      }
-    })();
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber, permissions, canViewArchive]);
+  }, [isApprovedPortal, chamber?.id, permissions]);
 
-  // Subscribe to all access requests for owner / access managers
+  // Load case archive only when the user opens it.
   useEffect(() => {
-    if (!isApprovedPortal || !canManageAccess) {
-      setAllAccessRequests([]);
+    if (!isApprovedPortal || !chamber || activeTab !== 'archive' || !canViewArchive) return;
+    if (casesLoadedForChamberRef.current === chamber.id) return;
+
+    let cancelled = false;
+    casesLoadedForChamberRef.current = chamber.id;
+    void fetchChamberCases(chamber.id)
+      .then((loadedCases) => {
+        if (!cancelled) setCases(loadedCases);
+      })
+      .catch((err) => {
+        casesLoadedForChamberRef.current = null;
+        if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить архив дел.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isApprovedPortal, chamber?.id, activeTab, canViewArchive]);
+
+  // Load charter only when its tab is opened.
+  useEffect(() => {
+    if (!isApprovedPortal || !chamber || activeTab !== 'rules' || !canReadCharterConfig(permissions)) return;
+    if (charterLoadedForChamberRef.current === chamber.id) return;
+
+    let cancelled = false;
+    charterLoadedForChamberRef.current = chamber.id;
+    void fetchChamberCharter(chamber.id)
+      .then((loadedCharter) => {
+        if (!cancelled) setCharter(loadedCharter);
+      })
+      .catch((err) => {
+        charterLoadedForChamberRef.current = null;
+        if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить устав.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isApprovedPortal, chamber?.id, activeTab, permissions]);
+
+  // Load external AI settings only when the access/settings modal is opened.
+  useEffect(() => {
+    if (!isApprovedPortal || !chamber || !accessModalOpen) return;
+    if (settingsLoadedForChamberRef.current === chamber.id) return;
+
+    let cancelled = false;
+    settingsLoadedForChamberRef.current = chamber.id;
+    void fetchChamberLlmSettings(chamber.id)
+      .then((settings) => {
+        if (!cancelled) setAllowExternalAi(settings.allowExternalAi);
+      })
+      .catch(() => {
+        settingsLoadedForChamberRef.current = null;
+        if (!cancelled) setAllowExternalAi(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isApprovedPortal, chamber?.id, accessModalOpen]);
+
+  // Subscribe to access requests only while the owner / access manager has the modal open.
+  useEffect(() => {
+    if (!isApprovedPortal || !canManageAccess || !accessModalOpen) {
+      if (!accessModalOpen) setAllAccessRequests([]);
       return;
     }
 
@@ -321,7 +380,7 @@ function AppContent() {
       (err) => setAuthError(err.message),
     );
     return unsub;
-  }, [isApprovedPortal, canManageAccess]);
+  }, [isApprovedPortal, canManageAccess, accessModalOpen]);
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');
