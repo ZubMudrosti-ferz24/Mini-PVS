@@ -1016,7 +1016,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       )}
 
       {/* Main 2-column Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-4 xl:gap-6 items-stretch min-h-0 min-w-0 lg:h-[calc(100dvh-200px)] lg:min-h-[520px]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-4 xl:gap-6 items-stretch min-h-0 min-w-0 lg:h-[calc(100dvh-200px)] lg:min-h-0">
         {/* Left: Input Form */}
         <form
           onSubmit={handleSubmit}
