@@ -504,10 +504,14 @@ export async function callOpenAiStreamProvider(
     prompt,
     maxOutputTokens,
     temperature = 0.2,
-    timeoutMs = 55_000,
+    timeoutMs,
     signal,
     onText,
   } = params;
+  // Cloudflare Workers AI can take longer to produce its first token on large legal prompts.
+  // Keep a bounded provider timeout while preserving the caller's AbortSignal for user Stop.
+  const effectiveTimeoutMs =
+    timeoutMs ?? (slot.baseUrl.toLowerCase().includes('cloudflare') ? 150_000 : 55_000);
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
     messages.push({ role: 'system', content: system });
@@ -524,7 +528,7 @@ export async function callOpenAiStreamProvider(
     body.max_tokens = maxOutputTokens;
   }
 
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
   const combinedSignal = signal
     ? AbortSignal.any([signal, timeoutSignal])
     : timeoutSignal;
