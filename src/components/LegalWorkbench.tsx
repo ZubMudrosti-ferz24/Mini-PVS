@@ -11,6 +11,7 @@ import {
   Send,
   ShieldCheck,
   Square,
+  Upload,
   XCircle,
 } from 'lucide-react';
 import {
@@ -172,6 +173,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const followupAbortRef = useRef<AbortController | null>(null);
   const outputScrollRef = useRef<HTMLDivElement>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
 
   const tocItems = useMemo(() => {
@@ -344,6 +346,41 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     } finally {
       signal?.removeEventListener('abort', cancelReader);
       reader.releaseLock();
+    }
+  };
+
+  const handleImportTextFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const allowedExtensions = /\.(txt|md|markdown|csv|json|log|xml)$/i;
+    if (!allowedExtensions.test(file.name)) {
+      setFormError('Поддерживаются текстовые файлы: TXT, MD, CSV, JSON, LOG и XML.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setFormError('Файл слишком большой. Максимальный размер — 2 МБ.');
+      return;
+    }
+
+    try {
+      const importedText = (await file.text()).replace(/^\uFEFF/, '').trim();
+      if (!importedText) {
+        setFormError('Выбранный файл пустой.');
+        return;
+      }
+      const combinedText = query.trim()
+        ? `${query.trim()}\n\n--- Импортировано из файла: ${file.name} ---\n\n${importedText}`
+        : importedText;
+      if (combinedText.length > MAX_QUERY_CHARS) {
+        setFormError(`После импорта текст превышает лимит ${MAX_QUERY_CHARS.toLocaleString('ru-RU')} символов. Сократите текст или импортируйте файл без дополнительного содержимого.`);
+        return;
+      }
+      setQuery(combinedText);
+      setFormError('');
+    } catch {
+      setFormError('Не удалось прочитать файл. Убедитесь, что это текстовый документ в кодировке UTF-8.');
     }
   };
 
@@ -1078,6 +1115,23 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     ? 'Текст проекта документа или позиции *'
                     : 'Обстоятельства дела, доводы и доказательства *'}
                 </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={importFileRef}
+                    type="file"
+                    accept=".txt,.md,.markdown,.csv,.json,.log,.xml,text/plain,text/markdown,text/csv,application/json,application/xml"
+                    className="hidden"
+                    onChange={handleImportTextFile}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => importFileRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-[#3A3A45] px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-[#D4D4D8] hover:bg-slate-100 dark:hover:bg-[#25252C] transition-colors"
+                  >
+                    <Upload size={13} />
+                    Импортировать файл
+                  </button>
+                </div>
                 {query.length > 0 && (
                   <span
                     className={`font-mono-tabular text-[11px] ${
