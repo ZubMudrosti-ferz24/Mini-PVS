@@ -687,7 +687,7 @@ export async function testExternalSlotConnection(
   try {
     // Cloudflare Workers AI's OpenAI-compatible endpoint does not support GET /models.
     // Send a minimal chat completion instead to verify both authentication and model access.
-    const isCloudflare = /(^|\\.)api\\.cloudflare\\.com$/i.test(new URL(slot.baseUrl).hostname);
+    const isCloudflare = new URL(slot.baseUrl).hostname.toLowerCase() === "api.cloudflare.com";
     const res = isCloudflare
       ? await fetchImpl(`${slot.baseUrl}/chat/completions`, {
           method: 'POST',
