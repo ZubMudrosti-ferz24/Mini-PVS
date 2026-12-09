@@ -210,6 +210,7 @@ function AppContent() {
     () => accessRecord?.permissions || createEmptyPermissions(),
     [accessRecord],
   );
+  const canLoadLawsCorpus = canReadLawsCorpus(permissions);
 
   const isApprovedPortal = Boolean(user && accessRecord?.status === 'approved' && chamber);
 
@@ -280,18 +281,21 @@ function AppContent() {
     }
   }, [availableTabs, activeTab]);
 
-  // Load the law corpus for the active chamber once per chamber session.
-  // The corpus is needed by the workbench, so it remains the only large startup read.
+  // Load the law corpus once per chamber. Mark it loaded only after a successful response:
+  // an interrupted request must never leave the UI believing an empty corpus is ready.
   useEffect(() => {
     if (!isApprovedPortal || !chamber) return;
-    if (!canReadLawsCorpus(permissions)) {
+
+    if (!canLoadLawsCorpus) {
+      actsLoadedForChamberRef.current = null;
       setActs([]);
+      setSyncLoading(false);
       return;
     }
     if (actsLoadedForChamberRef.current === chamber.id) return;
 
     let cancelled = false;
-    actsLoadedForChamberRef.current = chamber.id;
+    setActs([]);
     setSyncLoading(true);
 
     void (async () => {
@@ -300,13 +304,14 @@ function AppContent() {
       return fetchChamberActs(chamber.id, idToken);
     })()
       .then((loadedActs) => {
-        if (!cancelled) setActs(loadedActs);
+        if (cancelled) return;
+        setActs(loadedActs);
+        actsLoadedForChamberRef.current = chamber.id;
       })
       .catch((err) => {
+        if (cancelled) return;
         actsLoadedForChamberRef.current = null;
-        if (!cancelled) {
-          setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить законодательную базу.');
-        }
+        setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить законодательную базу.');
       })
       .finally(() => {
         if (!cancelled) setSyncLoading(false);
@@ -315,7 +320,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber?.id, permissions]);
+  }, [isApprovedPortal, chamber?.id, canLoadLawsCorpus]);
 
   // Load case archive only when the user opens it.
   useEffect(() => {
