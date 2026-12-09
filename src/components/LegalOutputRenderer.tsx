@@ -2,6 +2,7 @@ import React from 'react';
 
 interface LegalOutputRendererProps {
   content: string;
+  headingPrefix?: string;
 }
 
 const CHECK_MARKER = '[ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ]';
@@ -49,7 +50,7 @@ function renderMarkersOnly(text: string, keyPrefix: string): React.ReactNode[] {
   return nodes;
 }
 
-export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ content }) => {
+export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ content, headingPrefix }) => {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const elements: React.ReactNode[] = [];
   let ulItems: string[] = [];
@@ -101,6 +102,8 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <h3
           key={`h3_${index}`}
+          id={headingPrefix ? `${headingPrefix}-heading-${index}` : undefined}
+          data-toc-id={headingPrefix ? `${headingPrefix}-heading-${index}` : undefined}
           className="font-display text-lg font-bold text-slate-900 dark:text-white mt-5 mb-2 first:mt-0"
         >
           {renderTextWithBoldAndCode(line.slice(4), `h3_${index}`)}
@@ -114,6 +117,8 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <h2
           key={`h2_${index}`}
+          id={headingPrefix ? `${headingPrefix}-heading-${index}` : undefined}
+          data-toc-id={headingPrefix ? `${headingPrefix}-heading-${index}` : undefined}
           className="font-display text-xl font-bold text-slate-900 dark:text-white mt-6 mb-2.5 pb-1.5 border-b border-slate-200 dark:border-[#2A2A33] first:mt-0"
         >
           {renderTextWithBoldAndCode(line.slice(3), `h2_${index}`)}
@@ -127,6 +132,8 @@ export const LegalOutputRenderer: React.FC<LegalOutputRendererProps> = ({ conten
       elements.push(
         <h1
           key={`h1_${index}`}
+          id={headingPrefix ? `${headingPrefix}-heading-${index}` : undefined}
+          data-toc-id={headingPrefix ? `${headingPrefix}-heading-${index}` : undefined}
           className="font-display text-2xl font-bold text-slate-900 dark:text-white mb-3"
         >
           {renderTextWithBoldAndCode(line.slice(2), `h1_${index}`)}
