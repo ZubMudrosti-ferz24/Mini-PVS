@@ -34,6 +34,7 @@ test('evaluateFirestoreAccessDocument denies pending, rejected, and non-analyze 
     {
       approved: false,
       canAnalyze: false,
+      canReadLaws: false,
       isFullOwner: false,
       chamberId: 'orlando_1',
       status: 'pending',
@@ -84,6 +85,7 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
     {
       approved: true,
       canAnalyze: true,
+      canReadLaws: true,
       isFullOwner: false,
       chamberId: 'orlando_1',
       status: 'approved',
@@ -108,6 +110,7 @@ test('evaluateFirestoreAccessDocument allows approved users with analyze or full
     {
       approved: true,
       canAnalyze: true,
+      canReadLaws: true,
       isFullOwner: true,
       chamberId: 'orlando_1',
       status: 'approved',
