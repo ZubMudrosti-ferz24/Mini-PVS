@@ -490,7 +490,7 @@ function AppContent() {
         onRefreshUsage={() => void refreshUsage()}
       />
 
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main className={`flex-1 w-full mx-auto ${activeTab === 'workbench' ? 'max-w-none px-0 py-4 sm:py-6' : 'max-w-[1360px] px-4 sm:px-6 py-6 sm:py-8'}`}>
         {syncLoading && acts.length === 0 && availableTabs.length > 0 ? (
           <div className="py-12 text-center text-sm text-slate-500 dark:text-[#9CA3AF]">
             Загрузка базы...
