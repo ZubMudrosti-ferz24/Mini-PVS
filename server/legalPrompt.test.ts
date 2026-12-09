@@ -6,17 +6,17 @@ test('buildSystemInstruction enforces San Andreas Orlando scope and bans RF lega
   const prompt = buildSystemInstruction('analysis');
   assert.match(prompt, /Majestic Role Play, сервер Orlando/);
   assert.match(prompt, /\[ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ\]/);
-  assert.match(prompt, /Запрещено использовать Конституцию РФ/);
-  assert.match(prompt, /стоит отметить, что/);
+  assert.match(prompt, /Не применяй законы РФ/);
+  assert.match(prompt, /стоит отметить/);
 });
 
 test('buildSystemInstruction switches instructions for judicial document drafting and consultation', () => {
   const docPrompt = buildSystemInstruction('document', 'Постановление Верховного суда');
-  assert.match(docPrompt, /Заявленный вид документа: Постановление Верховного суда/);
-  assert.match(docPrompt, /ЗАПРЕЩЕНЫ OOC-комментарии/);
+  assert.match(docPrompt, /Вид: Постановление Верховного суда/);
+  assert.match(docPrompt, /без OOC-комментариев/);
 
   const consultPrompt = buildSystemInstruction('consultation');
-  assert.match(consultPrompt, /КОНСУЛЬТАЦИЯ ПО ТЕКСТУ/);
+  assert.match(consultPrompt, /КОНСУЛЬТАЦИЯ И АУДИТ ДОКУМЕНТА/);
 });
 
 test('buildSystemInstruction injects custom TZ in replace and append modes', () => {
@@ -27,15 +27,15 @@ test('buildSystemInstruction injects custom TZ in replace and append modes', () 
   });
   assert.match(replacePrompt, /ПОЛЬЗОВАТЕЛЬСКИЙ РЕГЛАМЕНТ \(ТЗ: Регламент Апелляции v2\)/);
   assert.match(replacePrompt, /Всегда начинать ответ со сводки процессуальных сроков\./);
-  assert.doesNotMatch(replacePrompt, /I\. ИСТОЧНИКИ ПРАВА:/);
+  assert.doesNotMatch(replacePrompt, /I\. ИСТОЧНИКИ ПРАВА И ЗАПРЕТ НА ВЫМЫСЕЛ:/);
 
   const appendPrompt = buildSystemInstruction('analysis', '', {
     mode: 'custom_append',
     title: 'Доп. правила',
     content: 'Проверять полномочия прокурора отдельно.',
   });
-  assert.match(appendPrompt, /I\. ИСТОЧНИКИ ПРАВА:/);
-  assert.match(appendPrompt, /ДОПОЛНИТЕЛЬНЫЕ ТРЕБОВАНИЯ ПОЛЬЗОВАТЕЛЬСКОГО ТЗ \(Доп\. правила\)/);
+  assert.match(appendPrompt, /I\. ИСТОЧНИКИ ПРАВА И ЗАПРЕТ НА ВЫМЫСЕЛ:/);
+  assert.match(appendPrompt, /ДОПОЛНИТЕЛЬНЫЕ ТРЕБОВАНИЯ ТЗ \(Доп\. правила\)/);
   assert.match(appendPrompt, /Проверять полномочия прокурора отдельно\./);
 });
 

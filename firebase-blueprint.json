@@ -161,6 +161,71 @@
       },
       "required": ["chamberId", "allowExternalAi", "authorId", "createdAt", "updatedAt"]
     },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Server-written audit record for owner visibility of model calls and token usage.",
+      "type": "object",
+      "properties": {
+        "chamberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userEmail": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "userName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "mode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "providerType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fallbackUsed": { "type": "boolean" },
+        "externalUsed": { "type": "boolean" },
+        "promptTokens": { "type": "integer" },
+        "cachedTokens": { "type": "integer" },
+        "candidatesTokens": { "type": "integer" },
+        "totalTokens": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "chamberId",
+        "uid",
+        "userEmail",
+        "mode",
+        "provider",
+        "model",
+        "fallbackUsed",
+        "totalTokens",
+        "createdAtMs",
+        "createdAt"
+      ]
+    },
+    "DailyUsageSummary": {
+      "title": "DailyUsageSummary",
+      "description": "Server-maintained Pacific daily token and request counter stored via Firebase Admin SDK.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "spentTokens": { "type": "integer" },
+        "inputTokens": { "type": "integer" },
+        "outputTokens": { "type": "integer" },
+        "cachedTokens": { "type": "integer" },
+        "spentRequests": { "type": "integer" },
+        "lastRequestTokens": { "type": "integer" },
+        "quotaHitAtMs": { "type": "integer" },
+        "byModel": { "type": "object" },
+        "topExpensiveRequests": { "type": "array" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dateKey",
+        "spentTokens",
+        "inputTokens",
+        "outputTokens",
+        "cachedTokens",
+        "spentRequests",
+        "lastRequestTokens",
+        "updatedAtMs",
+        "updatedAt"
+      ]
+    },
     "AccessPermissions": {
       "title": "AccessPermissions",
       "description": "Granular feature and owner-level permission flags assigned to an approved user.",
@@ -224,6 +289,10 @@
       "schema": { "$ref": "#/entities/UserPrivateProfile" },
       "description": "Private profile and email isolation for a user."
     },
+    "/usage/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyUsageSummary" },
+      "description": "Server-only daily token & request counters keyed by Pacific date YYYY-MM-DD."
+    },
     "/chambers/{chamberId}": {
       "schema": { "$ref": "#/entities/Chamber" },
       "description": "Shared judicial chamber metadata."
@@ -255,6 +324,10 @@
     "/chambers/{chamberId}/settings/llm": {
       "schema": { "$ref": "#/entities/ChamberLlmSettings" },
       "description": "Owner-only external LLM fallback toggle for the chamber."
+    },
+    "/chambers/{chamberId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Server-written audit log readable only by chamber owner."
     }
   }
 }

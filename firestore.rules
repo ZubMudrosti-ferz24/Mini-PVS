@@ -605,6 +605,15 @@ service cloud.firestore {
           (settingId == 'llm' && (isAdmin() || isApprovedFullOwner(chamberId)))
         );
       }
+
+      match /auditLogs/{logId} {
+        allow get, list: if isValidId(chamberId) && (isAdmin() || isApprovedFullOwner(chamberId));
+        allow create, update, delete: if false;
+      }
+    }
+
+    match /usage/{dateKey} {
+      allow read, write: if false;
     }
   }
 }

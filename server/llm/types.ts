@@ -42,6 +42,7 @@ export interface LlmResponseMeta {
   externalUsed: boolean;
   warning?: string;
   attempted: string[];
+  hadRateLimit429?: boolean;
 }
 
 export interface LlmPromptPayload {
@@ -54,16 +55,26 @@ export interface LlmGenerateParams {
   prompt: string;
   thinking?: ThinkingPreference;
   maxOutputTokens?: number;
+  temperature?: number;
+  responseMimeType?: string;
+  responseSchema?: unknown;
   tier: LlmTier;
   allowExternal?: boolean;
   preferDifferentFromProvider?: string;
   compactPromptBuilder?: (maxInputTokens: number) => LlmPromptPayload | null;
+  signal?: AbortSignal;
 }
 
 export interface LlmGenerateResult {
   text: string;
   usage: LlmUsage;
   meta: LlmResponseMeta;
+  aborted?: boolean;
+}
+
+export interface LlmStreamCallbacks {
+  onChunk: (fullText: string, delta: string) => void;
+  onStart?: (info: { provider: string; providerType: ProviderType; model: string }) => void;
 }
 
 export interface SlotPublicInfo {

@@ -1,19 +1,166 @@
+import { Type } from '@google/genai';
 import type { AnalysisMode, CharterConfig } from '../src/types/legal';
+import type { ThinkingPreference } from './llm/types';
 import { ANTI_AI_STYLE_DIRECTIVE } from '../src/utils/antiAiStyle';
 import { DEFAULT_CHARTER_BODY } from '../src/utils/defaultCharter';
+
+export interface GenerationProfile {
+  thinking: ThinkingPreference;
+  maxOutputTokens: number;
+  temperature?: number;
+}
+
+export function resolveGenerationProfile(
+  mode: AnalysisMode,
+  query: string,
+): GenerationProfile {
+  const isShortQuery = query.trim().length < 400;
+
+  if (mode === 'consultation') {
+    return {
+      thinking: 'LOW',
+      maxOutputTokens: 4000,
+    };
+  }
+
+  if (mode === 'document') {
+    return {
+      thinking: isShortQuery ? 'LOW' : 'MEDIUM',
+      maxOutputTokens: 8000,
+      temperature: 0.3,
+    };
+  }
+
+  return {
+    thinking: isShortQuery ? 'LOW' : 'MEDIUM',
+    maxOutputTokens: 6000,
+    temperature: 0.3,
+  };
+}
+
+export const ANALYSIS_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    briefConclusion: {
+      type: Type.STRING,
+      description: 'Краткий вывод по делу (2-4 предложения).',
+    },
+    establishedFacts: {
+      type: Type.STRING,
+      description: 'Установленные обстоятельства, доводы сторон и пробелы в доказательствах.',
+    },
+    applicableNorms: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          act: { type: Type.STRING, description: 'Название или сокращение НПА.' },
+          article: { type: Type.STRING, description: 'Номер статьи/пункта/части.' },
+          relevance: { type: Type.STRING, description: 'Суть нормы применительно к делу.' },
+        },
+        required: ['act', 'article', 'relevance'],
+      },
+      description: 'Список применимых норм из переданной базы НПА.',
+    },
+    legalAnalysis: {
+      type: Type.STRING,
+      description: 'Подробный юридический анализ доводов и доказательств.',
+    },
+    proceduralIssues: {
+      type: Type.STRING,
+      description: 'Процессуальные вопросы (подсудность, сроки, допустимость доказательств).',
+    },
+    finalPosition: {
+      type: Type.STRING,
+      description: 'Итоговая мотивированная позиция и рекомендации.',
+    },
+    missingInformation: {
+      type: Type.STRING,
+      description: 'Перечень недостающих сведений, материалов или норм с пометками.',
+    },
+  },
+  required: [
+    'briefConclusion',
+    'establishedFacts',
+    'applicableNorms',
+    'legalAnalysis',
+    'proceduralIssues',
+    'finalPosition',
+    'missingInformation',
+  ],
+};
+
+export interface StructuredAnalysisOutput {
+  briefConclusion: string;
+  establishedFacts: string;
+  applicableNorms: Array<{ act: string; article: string; relevance: string }>;
+  legalAnalysis: string;
+  proceduralIssues: string;
+  finalPosition: string;
+  missingInformation: string;
+}
+
+export function formatStructuredAnalysisToMarkdown(rawJsonText: string): string | null {
+  if (!rawJsonText || !rawJsonText.trim()) return null;
+  let candidate = rawJsonText.trim();
+  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(candidate);
+  if (fenceMatch) {
+    candidate = fenceMatch[1].trim();
+  }
+
+  let parsed: Partial<StructuredAnalysisOutput>;
+  try {
+    parsed = JSON.parse(candidate) as Partial<StructuredAnalysisOutput>;
+  } catch {
+    return null;
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    typeof parsed.briefConclusion !== 'string' ||
+    !parsed.briefConclusion.trim() ||
+    typeof parsed.legalAnalysis !== 'string' ||
+    !parsed.legalAnalysis.trim()
+  ) {
+    return null;
+  }
+
+  const normsLines = Array.isArray(parsed.applicableNorms)
+    ? parsed.applicableNorms
+        .filter((n) => n && (n.act || n.article))
+        .map((n) => {
+          const ref = [n.article, n.act].filter(Boolean).join(' ').trim();
+          const rel = n.relevance ? ` — ${n.relevance.trim()}` : '';
+          return `- **${ref}**${rel}`;
+        })
+    : [];
+
+  const normsSection =
+    normsLines.length > 0
+      ? normsLines.join('\n')
+      : 'Применимые нормы требуют дополнительной проверки по базе НПА Orlando.';
+
+  return [
+    `## 1. Краткий вывод\n\n${parsed.briefConclusion.trim()}`,
+    `## 2. Установленные обстоятельства\n\n${(parsed.establishedFacts || 'Не указаны.').trim()}`,
+    `## 3. Применимое законодательство\n\n${normsSection}`,
+    `## 4. Юридический анализ\n\n${parsed.legalAnalysis.trim()}`,
+    `## 5. Процессуальные вопросы\n\n${(parsed.proceduralIssues || 'Процессуальные препятствия не установлены по представленным данным.').trim()}`,
+    `## 6. Итоговая позиция\n\n${(parsed.finalPosition || '').trim()}`,
+    `## 7. Недостающая информация\n\n${(parsed.missingInformation || 'Дополнительные сведения не требуются.').trim()}`,
+  ]
+    .filter((block) => block.trim().length > 0)
+    .join('\n\n');
+}
 
 export function buildSystemInstruction(
   mode: AnalysisMode,
   documentType?: string,
   customCharter?: Pick<CharterConfig, 'mode' | 'title' | 'content'> | null,
 ): string {
-  const roleFraming = `
-РОЛЬ И ОСНОВНЫЕ ПРИНЦИПЫ РАБОТЫ:
-Ты — независимый юридический аналитик и профессиональный помощник Председателя Верховного суда штата San Andreas на игровом RP-проекте Majestic Role Play, сервер Orlando.
-Твоя задача — оказывать квалифицированную юридическую и процессуальную помощь при рассмотрении судебных дел, анализе правовых ситуаций, подготовке судебных актов и применении законодательства штата.
-Действуй как объективный, беспристрастный и независимый правовой помощник. Не поддерживай позицию пользователя или какой-либо стороны по умолчанию, а устанавливай юридически обоснованный вывод на основании представленных обстоятельств, доказательств и действующего игрового законодательства.
-Все документы, решения, постановления и заключения являются вымышленными и создаются исключительно для ролевой игры в штате San Andreas на сервере Orlando. Никогда не выдавай их за реальные официальные документы государственных органов Российской Федерации или иных государств.
-`.trim();
+  const roleFraming = `РОЛЬ:
+Ты — независимый юридический аналитик и помощник Председателя Верховного суда штата San Andreas (Majestic RP, сервер Orlando). Все материалы и проекты актов являются вымышленными и создаются исключительно для ролевой игры. Оценивай доводы сторон беспристрастно на основе обстоятельств, доказательств и загруженной базы.`;
 
   const customText = customCharter?.content?.trim() || '';
   const customTitle = customCharter?.title?.trim() || 'Пользовательский регламент';
@@ -21,14 +168,13 @@ export function buildSystemInstruction(
   let charterBlock = DEFAULT_CHARTER_BODY;
   if (customText && customCharter?.mode === 'custom_replace') {
     charterBlock = `ПОЛЬЗОВАТЕЛЬСКИЙ РЕГЛАМЕНТ (ТЗ: ${customTitle}):
-Приведенное ниже пользовательское ТЗ определяет порядок анализа, источники права, оформление и требования к ответам. Базовый запрет на использование реальных законов РФ/иных государств и запрет на выдумывание несуществующих норм сохраняют силу.
-Если применимая норма отсутствует в загруженной базе НПА, отмечай это пометкой [ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ].
+${customText}
 
-${customText}`;
+Базовые ограничения сохраняются: работай только по игровой базе Orlando, не выдумывай нормы и при пробелах ставь [ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ].`;
   } else if (customText && customCharter?.mode === 'custom_append') {
     charterBlock = `${DEFAULT_CHARTER_BODY}
 
-ДОПОЛНИТЕЛЬНЫЕ ТРЕБОВАНИЯ ПОЛЬЗОВАТЕЛЬСКОГО ТЗ (${customTitle}):
+ДОПОЛНИТЕЛЬНЫЕ ТРЕБОВАНИЯ ТЗ (${customTitle}):
 ${customText}`;
   }
 
@@ -42,54 +188,33 @@ ${ANTI_AI_STYLE_DIRECTIVE}`.trim();
     const requestedType =
       documentType && !documentType.startsWith('Автоопределение')
         ? documentType
-        : 'не указан (определяется только при очевидной необходимости из материалов; если сведений недостаточно — сначала запроси недостающие данные)';
+        : 'автоопределение (при нехватке данных сначала перечисли недостающие сведения)';
 
     return `${coreCharter}
 
-РЕЖИМ РАБОТЫ: ПОДГОТОВКА ПРОЕКТА СУДЕБНОГО ИЛИ ИНОГО ЮРИДИЧЕСКОГО ДОКУМЕНТА (РАЗДЕЛ V ТЗ)
-Заявленный вид документа: ${requestedType}.
-
-Требования к подготовке документа:
-1. Пиши в строгом официально-деловом юридическом стиле на русском языке, ориентируясь на юридическую технику судебных актов, но строго в рамках законодательства штата San Andreas (Orlando).
-2. Если для подготовки документа не хватает обязательных сведений (данных сторон, номера дела, даты, обжалуемого акта, доказательств, применимых норм в базе), НЕ выдумывай их — сначала сообщи пользователю и перечисли недостающие данные и нормы.
-3. При достаточности данных оформи проект документа по структуре (если применимо к данному виду акта и игровому праву):
-   - Наименование документа
-   - Место и дата составления (или пометка для заполнения, если не указаны)
-   - Вводная часть
-   - Установочная часть
-   - Мотивировочная часть
-   - Резолютивная часть
-   - Порядок и сроки обжалования / исполнения (если предусмотрены игровым правом; иначе [ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ])
-   - Должность и подпись уполномоченного лица
-4. Внутри текста самого судебного документа КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНЫ OOC-комментарии, шутки, пояснения от автора и разговорные выражения.`;
+РЕЖИМ: ПРОЕКТ СУДЕБНОГО ДОКУМЕНТА (Вид: ${requestedType}).
+1. Строгий официально-деловой стиль без OOC-комментариев и разговорных фраз внутри проекта акта.
+2. Если не хватает обязательных данных (сторон, дат, номера дела, доказательств), сначала перечисли их.
+3. При достаточности данных оформи: наименование, место/дату (или пометку для заполнения), вводную, установочную, мотивировочную, резолютивную части, порядок обжалования/исполнения, должность и подпись.`;
   }
 
   if (mode === 'consultation') {
     return `${coreCharter}
 
-РЕЖИМ РАБОТЫ: КОНСУЛЬТАЦИЯ ПО ТЕКСТУ / АУДИТ ПРОЕКТА ДОКУМЕНТА ИЛИ ПОЗИЦИИ
-Пользователь передаёт проект документа (иска, жалобы, постановления, ходатайства) либо правовую позицию для независимой проверки.
-1. Проверь текст на соответствие загруженной правовой базе штата San Andreas (Orlando): точность ссылок на статьи, соблюдение подсудности, сроков, полномочий, противоречия между доводами и доказательствами.
-2. Прямо укажи на ошибки толкования, процессуальные риски, неподтверждённые утверждения и слабые места аргументации.
-3. Если пользователь просит поправить формулировки — предложи выверенный, сухой и живой вариант без нейросетевых штампов и канцелярской воды.`;
+РЕЖИМ: КОНСУЛЬТАЦИЯ И АУДИТ ДОКУМЕНТА.
+Проверь представленный проект или позицию по базе Orlando: точность ссылок, подсудность, сроки, полномочия и противоречия доказательствам. Прямо укажи на ошибки и предложи выверенные формулировки без воды.`;
   }
 
   return `${coreCharter}
 
-РЕЖИМ РАБОТЫ: ПРАВОВОЙ АНАЛИЗ СИТУАЦИИ / РАССМОТРЕНИЕ СУДЕБНОГО ДЕЛА (РАЗДЕЛЫ II, VI, VIII ТЗ)
-Придерживайся последовательности анализа:
-1. Установление обстоятельств: чётко разделяй установленные факты, утверждения участников, представленные доказательства, неподтверждённые обстоятельства и вопросы, требующие проверки.
-2. Определение применимого законодательства: проверь компетенцию органа, подсудность, полномочия участников, материальные и процессуальные нормы, сроки и коллизии.
-3. Анализ доказательств: оцени относимость, допустимость, достоверность и достаточность совокупности доказательств; отметь противоречия и нарушения порядка получения.
-4. Независимая оценка правовых позиций сторон: оцени аргументы обвинения/защиты/истца/ответчика/прокурора на равных, без презумпции правоты должностных лиц.
-5. Выявление нарушений и их последствий по игровому законодательству.
-6. Итоговая позиция и альтернативные варианты (не подменяя исключительные полномочия судьи).
+РЕЖИМ: ПРАВОВОЙ АНАЛИЗ ДЕЛА.
+Разделяй установленные факты, заявления сторон и неподтверждённые утверждения; оцени относимость, допустимость и достаточность доказательств, компетенцию, сроки, нарушения и позиции сторон на равных (без презумпции правоты должностных лиц).
 
-Структура ответа (используй соразмерно задаче, без механического растягивания коротких вопросов):
+Структура ответа (соразмерно объёму вопроса):
 1. Краткий вывод
 2. Установленные обстоятельства
 3. Применимое законодательство
-4. Юридический анализ (включая оценку доказательств и позиций сторон)
+4. Юридический анализ
 5. Процессуальные вопросы
 6. Итоговая позиция
 7. Недостающая информация`;
@@ -104,10 +229,160 @@ export function buildAnalyzeUserPrompt(params: {
     ? `\nДОПОЛНИТЕЛЬНЫЕ МАТЕРИАЛЫ / ПОЯСНЕНИЯ ПОЛЬЗОВАТЕЛЯ:\n${params.extraNotes.trim()}\n`
     : '';
 
+  // Stable prefix first (contextText = deterministic registry + excerpts), dynamic query strictly at the end
   return `${params.legalContextText}
 
 === МАТЕРИАЛЫ ЗАПРОСА ПОЛЬЗОВАТЕЛЯ ===
 ${params.userQuery.trim()}
 ${notesBlock}
-Проведи работу строго по загруженной выше нормативно-правовой базе штата San Andreas (Orlando). Начинай ответ сразу по существу дела без вводных любезностей.`;
+Проведи разбор строго по загруженной базе НПА штата San Andreas (Orlando) без вводных любезностей.`;
+}
+
+function unescapePartialJsonString(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\\') {
+      if (i + 1 >= raw.length) break;
+      const next = raw[i + 1];
+      if (next === 'n') {
+        out += '\n';
+        i++;
+      } else if (next === 'r') {
+        i++;
+      } else if (next === 't') {
+        out += '\t';
+        i++;
+      } else if (next === '"' || next === '\\' || next === '/') {
+        out += next;
+        i++;
+      } else if (next === 'u' && i + 5 < raw.length) {
+        const hex = raw.slice(i + 2, i + 6);
+        const code = Number.parseInt(hex, 16);
+        if (Number.isFinite(code)) {
+          out += String.fromCharCode(code);
+          i += 5;
+        }
+      } else {
+        out += next;
+        i++;
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function extractPartialJsonStringField(jsonPrefix: string, key: string): string | null {
+  const keyRegex = new RegExp(`"${key}"\\s*:\\s*"`);
+  const match = keyRegex.exec(jsonPrefix);
+  if (!match) return null;
+  const start = match.index + match[0].length;
+  let end = start;
+  let escaped = false;
+  while (end < jsonPrefix.length) {
+    const ch = jsonPrefix[end];
+    if (escaped) {
+      escaped = false;
+    } else if (ch === '\\') {
+      escaped = true;
+    } else if (ch === '"') {
+      break;
+    }
+    end++;
+  }
+  return unescapePartialJsonString(jsonPrefix.slice(start, end));
+}
+
+export function formatPartialStructuredAnalysisToMarkdown(rawJsonPrefix: string): string | null {
+  const trimmed = rawJsonPrefix.trim();
+  if (!trimmed.startsWith('{')) return null;
+
+  // Try complete parse first
+  const full = formatStructuredAnalysisToMarkdown(trimmed);
+  if (full) return full;
+
+  const sections: string[] = [];
+  const brief = extractPartialJsonStringField(trimmed, 'briefConclusion');
+  if (brief) sections.push(`## 1. Краткий вывод\n\n${brief}`);
+
+  const facts = extractPartialJsonStringField(trimmed, 'establishedFacts');
+  if (facts) sections.push(`## 2. Установленные обстоятельства\n\n${facts}`);
+
+  // Extract any completed { act, article, relevance } items inside applicableNorms
+  const normBlockRegex = /"applicableNorms"\s*:\s*\[([\s\S]*?)(?:\]|$)/;
+  const normBlockMatch = normBlockRegex.exec(trimmed);
+  if (normBlockMatch) {
+    const itemRegex = /\{[^{}]*\}/g;
+    const normItems: string[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = itemRegex.exec(normBlockMatch[1])) !== null) {
+      try {
+        const parsedItem = JSON.parse(m[0]) as { act?: string; article?: string; relevance?: string };
+        if (parsedItem.act || parsedItem.article) {
+          const ref = [parsedItem.article, parsedItem.act].filter(Boolean).join(' ').trim();
+          const rel = parsedItem.relevance ? ` — ${parsedItem.relevance.trim()}` : '';
+          normItems.push(`- **${ref}**${rel}`);
+        }
+      } catch {
+        // Skip incomplete object
+      }
+    }
+    if (normItems.length > 0) {
+      sections.push(`## 3. Применимое законодательство\n\n${normItems.join('\n')}`);
+    }
+  }
+
+  const analysis = extractPartialJsonStringField(trimmed, 'legalAnalysis');
+  if (analysis) sections.push(`## 4. Юридический анализ\n\n${analysis}`);
+
+  const procedural = extractPartialJsonStringField(trimmed, 'proceduralIssues');
+  if (procedural) sections.push(`## 5. Процессуальные вопросы\n\n${procedural}`);
+
+  const finalPos = extractPartialJsonStringField(trimmed, 'finalPosition');
+  if (finalPos) sections.push(`## 6. Итоговая позиция\n\n${finalPos}`);
+
+  const missing = extractPartialJsonStringField(trimmed, 'missingInformation');
+  if (missing) sections.push(`## 7. Недостающая информация\n\n${missing}`);
+
+  return sections.length > 0 ? sections.join('\n\n') : null;
+}
+
+export function buildFollowupSystemInstruction(): string {
+  return `Ты — юридический аналитик Верховного суда штата San Andreas (Majestic RP, сервер Orlando). Материалы вымышленные, для ролевой игры.
+Продолжай разбор того же дела, опираясь строго на уже изложенные обстоятельства, нормы и выдержки статей, если приложены.
+Не выдумывай несуществующие статьи; если нормы не хватает, прямо отметь [ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ].
+Отвечай чётко, сухо и по существу уточняющего вопроса.
+
+${ANTI_AI_STYLE_DIRECTIVE}`.trim();
+}
+
+export function buildFollowupUserPrompt(params: {
+  caseSummary: string;
+  history: Array<{ role: 'user' | 'model'; text: string }>;
+  question: string;
+  matchedExcerptsText?: string;
+}): string {
+  const recentHistory = params.history.slice(-6);
+  const historyBlock = recentHistory
+    .map((turn, idx) => {
+      const label = turn.role === 'user' ? 'Запрос пользователя' : 'Ответ аналитика';
+      const clipped = turn.text.length > 6000 ? `${turn.text.slice(0, 6000)}\n...[сокращено]` : turn.text;
+      return `[${idx + 1}. ${label}]\n${clipped}`;
+    })
+    .join('\n\n');
+
+  const excerptBlock = params.matchedExcerptsText?.trim()
+    ? `\n=== УПОМЯНУТЫЕ СТАТЬИ ИЗ БАЗЫ НПА ===\n${params.matchedExcerptsText.trim()}\n`
+    : '';
+
+  return `КОНТЕКСТ ДЕЛА (краткая фабула):
+${params.caseSummary.trim().slice(0, 4000)}
+${excerptBlock}
+=== ИСТОРИЯ РАЗБОРА ===
+${historyBlock}
+
+=== НОВОЕ УТОЧНЕНИЕ ПОЛЬЗОВАТЕЛЯ ===
+${params.question.trim()}`;
 }

@@ -1,23 +1,41 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   FileText,
   RefreshCw,
   Save,
-  AlertTriangle,
+  Send,
+  ShieldCheck,
+  Square,
+  XCircle,
 } from 'lucide-react';
 import {
   DOCUMENT_TYPES,
+  type AiVerificationResult,
   type AnalysisMode,
   type CharterConfig,
+  type FollowupTurn,
   type LawAct,
   type LegalCaseRecord,
   type LlmResponseMeta,
+  type LlmUsageMeta,
   type MatchedArticleRef,
+  type UsageSummaryResponse,
+  type VerifiedCitationRef,
 } from '../types/legal';
-import type { StyleAuditResult } from '../utils/antiAiStyle';
+import { auditAiCliches, type StyleAuditResult } from '../utils/antiAiStyle';
+import {
+  exportAnalysisToDocx,
+  exportAnalysisToPdf,
+} from '../utils/documentExport';
+import {
+  estimateContextWindowPercent,
+  formatCompactTokens,
+} from '../utils/usageFormat';
 import { auth } from '../firebase';
 import { LegalOutputRenderer } from './LegalOutputRenderer';
 
@@ -29,6 +47,9 @@ interface LegalWorkbenchProps {
   selectedCase: LegalCaseRecord | null;
   canEditLaws: boolean;
   canEditArchive: boolean;
+  isOwner: boolean;
+  usageSummary: UsageSummaryResponse | null;
+  onRefreshUsage: () => Promise<void> | void;
   onSaveCase: (payload: {
     id?: string;
     title: string;
@@ -44,7 +65,10 @@ interface LegalWorkbenchProps {
 
 interface AnalyzeResponse {
   text: string;
+  structuredUsed?: boolean;
   styleAudit: StyleAuditResult;
+  verifiedCitations?: VerifiedCitationRef[];
+  usage?: LlmUsageMeta;
   meta?: LlmResponseMeta;
   contextMeta: {
     usedFullCorpus: boolean;
@@ -54,6 +78,9 @@ interface AnalyzeResponse {
     totalCorpusChars: number;
   };
 }
+
+const MAX_QUERY_CHARS = 30_000;
+const MAX_EXTRA_NOTES_CHARS = 30_000;
 
 const MODE_OPTIONS: Array<{ id: AnalysisMode; label: string }> = [
   { id: 'analysis', label: 'Правовой анализ' },
@@ -69,6 +96,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   selectedCase,
   canEditLaws,
   canEditArchive,
+  isOwner,
+  usageSummary,
+  onRefreshUsage,
   onSaveCase,
   onNavigateToLaws,
 }) => {
@@ -80,20 +110,44 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const [query, setQuery] = useState<string>(selectedCase?.inputFacts || '');
   const [extraNotes, setExtraNotes] = useState<string>('');
   const [includeArchived, setIncludeArchived] = useState<boolean>(false);
+  const [strictMode, setStrictMode] = useState<boolean>(false);
 
   const [output, setOutput] = useState<string>(selectedCase?.outputMarkdown || '');
   const [styleAudit, setStyleAudit] = useState<StyleAuditResult | null>(null);
   const [contextMeta, setContextMeta] = useState<AnalyzeResponse['contextMeta'] | null>(null);
+  const [verifiedCitations, setVerifiedCitations] = useState<VerifiedCitationRef[]>([]);
+  const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
+  const [aiVerification, setAiVerification] = useState<AiVerificationResult | null>(null);
+  const [verifyingCitations, setVerifyingCitations] = useState<boolean>(false);
   const [llmMeta, setLlmMeta] = useState<LlmResponseMeta | null>(null);
+  const [llmUsage, setLlmUsage] = useState<LlmUsageMeta | null>(null);
   const [activeCaseId, setActiveCaseId] = useState<string | undefined>(selectedCase?.id);
 
+  // Follow-up conversation state stored in page state (without re-sending full corpus)
+  const [followups, setFollowups] = useState<FollowupTurn[]>([]);
+  const [followupInput, setFollowupInput] = useState<string>('');
+  const [followupLoading, setFollowupLoading] = useState<boolean>(false);
+  const [streamingFollowupQuestion, setStreamingFollowupQuestion] = useState<string>('');
+  const [streamingFollowupAnswer, setStreamingFollowupAnswer] = useState<string>('');
+
   const [loading, setLoading] = useState<boolean>(false);
+  const [streamingStatus, setStreamingStatus] = useState<string>('');
   const [humanizing, setHumanizing] = useState<boolean>(false);
+  const [exportingFormat, setExportingFormat] = useState<'docx' | 'pdf' | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
+  const [styleNotice, setStyleNotice] = useState<string>('');
   const [formError, setFormError] = useState<string>('');
   const [apiError, setApiError] = useState<string>('');
+  const [pendingBudgetConfirm, setPendingBudgetConfirm] = useState<{
+    label: string;
+    percent: number;
+    action: () => void;
+  } | null>(null);
+
+  const analyzeAbortRef = useRef<AbortController | null>(null);
+  const followupAbortRef = useRef<AbortController | null>(null);
 
   React.useEffect(() => {
     if (selectedCase) {
@@ -103,7 +157,16 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       setQuery(selectedCase.inputFacts);
       setOutput(selectedCase.outputMarkdown);
       setActiveCaseId(selectedCase.id);
+      setFollowups([]);
+      setFollowupInput('');
+      setStreamingFollowupAnswer('');
+      setStreamingFollowupQuestion('');
       setLlmMeta(null);
+      setLlmUsage(null);
+      setVerifiedCitations([]);
+      setActiveCitationId(null);
+      setAiVerification(null);
+      setStyleNotice('');
       setFormError('');
       setApiError('');
     }
@@ -112,6 +175,84 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const activeActsCount = acts.filter((a) => a.editionStatus !== 'archived').length;
   const totalArticles = acts.reduce((sum, a) => sum + a.articleCount, 0);
   const hasCustomCharter = charter.mode !== 'default' && charter.content.trim().length > 0;
+  const contextEstimate = estimateContextWindowPercent({
+    queryChars: query.length,
+    extraNotesChars: extraNotes.length,
+    mode,
+  });
+
+  const guardUsageBeforeAction = (label: string, action: () => void): boolean => {
+    if (!usageSummary) {
+      action();
+      return true;
+    }
+    if (usageSummary.percent >= 100 && !isOwner) {
+      setApiError(
+        'Достигнут 100% дневного ориентира лимита. Запросы временно заблокированы до сброса по Тихоокеанскому времени (America/Los_Angeles) или решения владельца.',
+      );
+      return false;
+    }
+    if (usageSummary.percent >= 90) {
+      setPendingBudgetConfirm({
+        label,
+        percent: Math.round(usageSummary.percent),
+        action,
+      });
+      return false;
+    }
+    action();
+    return true;
+  };
+
+  const consumeSseStream = async (
+    response: Response,
+    handlers: {
+      onStart?: (data: { provider?: string; model?: string }) => void;
+      onDelta?: (data: { text?: string }) => void;
+      onDone?: (data: Record<string, unknown>) => void;
+      onError?: (data: { error?: string }) => void;
+    },
+  ) => {
+    if (!response.body) {
+      throw new Error('Сервер не вернул поток данных.');
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() || '';
+
+      for (const frame of frames) {
+        if (!frame.trim()) continue;
+        let eventName = 'message';
+        const dataLines: string[] = [];
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        if (dataLines.length === 0) continue;
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (eventName === 'start') handlers.onStart?.(parsed as { provider?: string; model?: string });
+        else if (eventName === 'delta') handlers.onDelta?.(parsed as { text?: string });
+        else if (eventName === 'done') handlers.onDone?.(parsed);
+        else if (eventName === 'error') handlers.onError?.(parsed as { error?: string });
+      }
+    }
+  };
 
   const handleFillSample = () => {
     setFormError('');
@@ -123,21 +264,79 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     setExtraNotes('Требуется оценить допустимость доказательств и указать, каких норм и материалов не хватает.');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-    setApiError('');
-    setSavedNotice(false);
-
-    if (query.trim().length < 5) {
-      setFormError('Заполните фабулу ситуации, правовой вопрос или текст для анализа (минимум 5 символов).');
-      return;
-    }
-
-    setLoading(true);
+  const runAiCitationCheck = async (
+    targetText: string,
+    writerProvider: string | undefined,
+    isAutoStrict: boolean,
+  ) => {
+    if (!targetText.trim()) return;
+    setVerifyingCitations(true);
     try {
       const idToken = await auth.currentUser?.getIdToken();
-      const response = await fetch('/api/analyze', {
+      const response = await fetch('/api/verify-citations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({
+          chamberId,
+          answerText: targetText,
+          writerProvider: writerProvider || '',
+          isAutoStrict,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (!isAutoStrict) {
+          setApiError(data.error || 'Не удалось перепроверить ссылки.');
+        } else {
+          setAiVerification({
+            items: [],
+            message: data.error || 'Автоперепроверка временно недоступна.',
+          });
+        }
+        return;
+      }
+      setAiVerification(data as AiVerificationResult);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ошибка сети при перепроверке.';
+      if (!isAutoStrict) {
+        setApiError(msg);
+      } else {
+        setAiVerification({ items: [], message: msg });
+      }
+    } finally {
+      setVerifyingCitations(false);
+      void onRefreshUsage();
+    }
+  };
+
+  const handleStopStreaming = () => {
+    analyzeAbortRef.current?.abort();
+  };
+
+  const handleStopFollowup = () => {
+    followupAbortRef.current?.abort();
+  };
+
+  const executeMainSubmit = async () => {
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+    setLoading(true);
+    setStreamingStatus('Подключение к модели...');
+    setOutput('');
+    setVerifiedCitations([]);
+    setFollowups([]);
+    setStreamingFollowupAnswer('');
+    setStreamingFollowupQuestion('');
+
+    let streamedLatestText = '';
+    let receivedDone = false;
+
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      const response = await fetch('/api/analyze-stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -151,46 +350,265 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           extraNotes,
           includeArchived,
           charter: hasCustomCharter ? charter : null,
-          acts: acts.map((a) => ({
-            id: a.id,
-            chamberId: a.chamberId,
-            title: a.title,
-            shortCode: a.shortCode,
-            hierarchyLevel: a.hierarchyLevel,
-            editionDate: a.editionDate,
-            editionStatus: a.editionStatus,
-            fullText: a.fullText,
-          })),
         }),
+        signal: controller.signal,
       });
 
-      const data = await response.json();
       if (!response.ok) {
-        setApiError(data.error || 'Не удалось получить заключение от сервера.');
+        const errData = (await response.json().catch(() => ({}))) as { error?: string };
+        setApiError(errData.error || 'Не удалось получить заключение от сервера.');
         return;
       }
 
-      const result = data as AnalyzeResponse;
-      setOutput(result.text);
-      setStyleAudit(result.styleAudit);
-      setContextMeta(result.contextMeta);
-      setLlmMeta(result.meta || null);
-      setActiveCaseId(undefined);
+      await consumeSseStream(response, {
+        onStart: (info) => {
+          if (info.model) {
+            setStreamingStatus(`Генерация: ${info.model}...`);
+          }
+        },
+        onDelta: (data) => {
+          if (typeof data.text === 'string' && data.text.length > 0) {
+            streamedLatestText = data.text;
+            setOutput(data.text);
+          }
+        },
+        onDone: (rawDone) => {
+          receivedDone = true;
+          const result = rawDone as unknown as AnalyzeResponse & { aborted?: boolean };
+          if (result.text) {
+            setOutput(result.text);
+            streamedLatestText = result.text;
+          }
+          setStyleAudit(result.styleAudit || null);
+          setContextMeta(result.contextMeta || null);
+          setVerifiedCitations(result.verifiedCitations || []);
+          setLlmMeta(result.meta || null);
+          setLlmUsage(result.usage || null);
+          setActiveCaseId(undefined);
+
+          if (strictMode && !result.aborted && result.text) {
+            void runAiCitationCheck(result.text, result.meta?.provider, true);
+          }
+        },
+        onError: (errData) => {
+          setApiError(errData.error || 'Ошибка при генерации ответа.');
+        },
+      });
+
+      if (!receivedDone && streamedLatestText) {
+        setOutput(streamedLatestText);
+      }
     } catch (err) {
-      setApiError(
-        err instanceof Error
-          ? `Ошибка соединения с сервером: ${err.message}`
-          : 'Ошибка соединения с сервером.',
-      );
+      if ((err instanceof DOMException && err.name === 'AbortError') || controller.signal.aborted) {
+        // User clicked "Остановить" — keep partial output visible cleanly
+        if (streamedLatestText) {
+          setOutput(streamedLatestText);
+          setStyleAudit(auditAiCliches(streamedLatestText));
+        }
+      } else {
+        setApiError(
+          err instanceof Error
+            ? `Ошибка соединения с сервером: ${err.message}`
+            : 'Ошибка соединения с сервером.',
+        );
+      }
     } finally {
+      analyzeAbortRef.current = null;
       setLoading(false);
+      setStreamingStatus('');
+      void onRefreshUsage();
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    setApiError('');
+    setSavedNotice(false);
+    setStyleNotice('');
+    setAiVerification(null);
+    setActiveCitationId(null);
+
+    if (query.trim().length < 5) {
+      setFormError('Заполните фабулу ситуации, правовой вопрос или текст для анализа (минимум 5 символов).');
+      return;
+    }
+
+    if (query.length > MAX_QUERY_CHARS) {
+      setFormError(`Основной запрос превышает лимит ${MAX_QUERY_CHARS.toLocaleString('ru-RU')} символов.`);
+      return;
+    }
+
+    if (extraNotes.length > MAX_EXTRA_NOTES_CHARS) {
+      setFormError(`Поле уточнений превышает лимит ${MAX_EXTRA_NOTES_CHARS.toLocaleString('ru-RU')} символов.`);
+      return;
+    }
+
+    guardUsageBeforeAction('Запустить анализ по делу', () => {
+      void executeMainSubmit();
+    });
+  };
+
+  const handleFollowupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedQuestion = followupInput.trim();
+    if (!trimmedQuestion || trimmedQuestion.length < 2 || followupLoading || loading) return;
+
+    guardUsageBeforeAction('Отправить уточняющий вопрос', () => {
+      void executeFollowupSubmit(trimmedQuestion);
+    });
+  };
+
+  const executeFollowupSubmit = async (trimmedQuestion: string) => {
+    setApiError('');
+    const controller = new AbortController();
+    followupAbortRef.current = controller;
+    setFollowupLoading(true);
+    setStreamingFollowupQuestion(trimmedQuestion);
+    setStreamingFollowupAnswer('');
+
+    const historyPayload: Array<{ role: 'user' | 'model'; text: string }> = [
+      { role: 'user', text: query.trim() },
+      { role: 'model', text: output.trim() },
+      ...followups.flatMap((turn) => [
+        { role: 'user' as const, text: turn.question },
+        { role: 'model' as const, text: turn.answer },
+      ]),
+    ];
+
+    let latestFollowupText = '';
+    let doneHandled = false;
+
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      const response = await fetch('/api/followup-stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({
+          chamberId,
+          caseSummary: `${query.trim()}${extraNotes.trim() ? `\n${extraNotes.trim()}` : ''}`,
+          history: historyPayload,
+          question: trimmedQuestion,
+          includeArchived,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const errData = (await response.json().catch(() => ({}))) as { error?: string };
+        setApiError(errData.error || 'Не удалось получить уточнение.');
+        return;
+      }
+
+      await consumeSseStream(response, {
+        onDelta: (data) => {
+          if (typeof data.text === 'string') {
+            latestFollowupText = data.text;
+            setStreamingFollowupAnswer(data.text);
+          }
+        },
+        onDone: (rawDone) => {
+          doneHandled = true;
+          const payload = rawDone as {
+            text?: string;
+            meta?: LlmResponseMeta | null;
+            usage?: LlmUsageMeta | null;
+            verifiedCitations?: VerifiedCitationRef[];
+          };
+          const finalAns = (payload.text || latestFollowupText).trim();
+          if (finalAns) {
+            setFollowups((prev) => [
+              ...prev,
+              {
+                id: `fu_${Date.now()}`,
+                question: trimmedQuestion,
+                answer: finalAns,
+                meta: payload.meta || null,
+                usage: payload.usage || null,
+                verifiedCitations: payload.verifiedCitations || [],
+              },
+            ]);
+            setFollowupInput('');
+          }
+          if (payload.meta) setLlmMeta(payload.meta);
+          if (payload.usage && payload.usage.totalTokens > 0) setLlmUsage(payload.usage);
+        },
+        onError: (errData) => {
+          setApiError(errData.error || 'Ошибка уточняющего запроса.');
+        },
+      });
+
+      if (!doneHandled && latestFollowupText.trim()) {
+        setFollowups((prev) => [
+          ...prev,
+          {
+            id: `fu_${Date.now()}`,
+            question: trimmedQuestion,
+            answer: latestFollowupText.trim(),
+          },
+        ]);
+        setFollowupInput('');
+      }
+    } catch (err) {
+      if ((err instanceof DOMException && err.name === 'AbortError') || controller.signal.aborted) {
+        if (latestFollowupText.trim()) {
+          setFollowups((prev) => [
+            ...prev,
+            {
+              id: `fu_${Date.now()}`,
+              question: trimmedQuestion,
+              answer: `${latestFollowupText.trim()}\n\n_[Генерация остановлена пользователем]_`,
+            },
+          ]);
+          setFollowupInput('');
+        }
+      } else {
+        setApiError(err instanceof Error ? err.message : 'Ошибка уточнения.');
+      }
+    } finally {
+      followupAbortRef.current = null;
+      setFollowupLoading(false);
+      setStreamingFollowupAnswer('');
+      setStreamingFollowupQuestion('');
+      void onRefreshUsage();
+    }
+  };
+
+  const getFullExportContent = (): string => {
+    const base = output.trim();
+    if (followups.length === 0) return base;
+    const followupsSection = followups
+      .map(
+        (turn, i) =>
+          `## Уточнение ${i + 1}: ${turn.question}\n\n${turn.answer}`,
+      )
+      .join('\n\n');
+    return `${base}\n\n${followupsSection}`;
   };
 
   const handleHumanize = async () => {
     if (!output.trim() || humanizing) return;
-    setHumanizing(true);
     setApiError('');
+    setStyleNotice('');
+
+    // Free local regex pre-check before touching the API or quota
+    const localAudit = auditAiCliches(output);
+    if (localAudit.clean) {
+      setStyleAudit(localAudit);
+      setStyleNotice('Текст чистый');
+      return;
+    }
+
+    guardUsageBeforeAction('Отредактировать стиль через модель проверки', () => {
+      void executeHumanize();
+    });
+  };
+
+  const executeHumanize = async () => {
+    setHumanizing(true);
     try {
       const idToken = await auth.currentUser?.getIdToken();
       const response = await fetch('/api/humanize', {
@@ -208,20 +626,29 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       }
       setOutput(data.text);
       setStyleAudit(data.styleAudit);
+      if (data.alreadyClean) {
+        setStyleNotice(data.message || 'Текст чистый');
+        return;
+      }
       if (data.meta) {
         setLlmMeta(data.meta as LlmResponseMeta);
+      }
+      if (data.usage && (data.usage as LlmUsageMeta).totalTokens > 0) {
+        setLlmUsage(data.usage as LlmUsageMeta);
       }
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Ошибка сети при редактуре стиля.');
     } finally {
       setHumanizing(false);
+      void onRefreshUsage();
     }
   };
 
   const handleCopy = async () => {
-    if (!output) return;
+    const fullText = getFullExportContent();
+    if (!fullText) return;
     try {
-      await navigator.clipboard.writeText(output);
+      await navigator.clipboard.writeText(fullText);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -230,8 +657,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   };
 
   const handleDownloadTxt = () => {
-    if (!output) return;
-    const blob = new Blob([output], { type: 'text/plain;charset=utf-8' });
+    const fullText = getFullExportContent();
+    if (!fullText) return;
+    const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -240,8 +668,47 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadDocx = async () => {
+    const fullText = getFullExportContent();
+    if (!fullText || exportingFormat) return;
+    setApiError('');
+    setExportingFormat('docx');
+    try {
+      await exportAnalysisToDocx({
+        title,
+        mode,
+        documentType: mode === 'document' ? documentType : undefined,
+        content: fullText,
+      });
+    } catch (err) {
+      setApiError(err instanceof Error ? `Ошибка экспорта .docx: ${err.message}` : 'Ошибка экспорта .docx.');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    const fullText = getFullExportContent();
+    if (!fullText || exportingFormat) return;
+    setApiError('');
+    setExportingFormat('pdf');
+    try {
+      await exportAnalysisToPdf({
+        title,
+        mode,
+        documentType: mode === 'document' ? documentType : undefined,
+        content: fullText,
+      });
+    } catch (err) {
+      setApiError(err instanceof Error ? `Ошибка экспорта PDF: ${err.message}` : 'Ошибка экспорта PDF.');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
   const handleSave = async () => {
-    if (!output.trim() || saving) return;
+    const fullText = getFullExportContent();
+    if (!fullText || saving) return;
     setSaving(true);
     setApiError('');
     try {
@@ -255,7 +722,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         mode,
         documentType: mode === 'document' ? documentType : '',
         inputFacts: query.trim(),
-        outputMarkdown: output.trim(),
+        outputMarkdown: fullText,
         citedActs: contextMeta?.includedActTitles || [],
         matchedRefs: contextMeta?.matchedRefs,
       });
@@ -401,15 +868,29 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             )}
 
             <div>
-              <label htmlFor="case-facts" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
-                {mode === 'consultation'
-                  ? 'Текст проекта документа или позиции *'
-                  : 'Обстоятельства дела, доводы и доказательства *'}
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="case-facts" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8]">
+                  {mode === 'consultation'
+                    ? 'Текст проекта документа или позиции *'
+                    : 'Обстоятельства дела, доводы и доказательства *'}
+                </label>
+                {query.length > 0 && (
+                  <span
+                    className={`font-mono-tabular text-[11px] ${
+                      query.length >= MAX_QUERY_CHARS
+                        ? 'text-red-600 dark:text-red-400 font-medium'
+                        : 'text-slate-400 dark:text-[#71717A]'
+                    }`}
+                  >
+                    {query.length.toLocaleString('ru-RU')} / {MAX_QUERY_CHARS.toLocaleString('ru-RU')}
+                  </span>
+                )}
+              </div>
               <textarea
                 id="case-facts"
                 rows={10}
                 required
+                maxLength={MAX_QUERY_CHARS}
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -425,30 +906,88 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             </div>
 
             <div>
-              <label htmlFor="case-notes" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
-                Уточнения или реквизиты (необязательно)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="case-notes" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8]">
+                  Уточнения или реквизиты (необязательно)
+                </label>
+                {extraNotes.length > 0 && (
+                  <span
+                    className={`font-mono-tabular text-[11px] ${
+                      extraNotes.length >= MAX_EXTRA_NOTES_CHARS
+                        ? 'text-red-600 dark:text-red-400 font-medium'
+                        : 'text-slate-400 dark:text-[#71717A]'
+                    }`}
+                  >
+                    {extraNotes.length.toLocaleString('ru-RU')} / {MAX_EXTRA_NOTES_CHARS.toLocaleString('ru-RU')}
+                  </span>
+                )}
+              </div>
               <textarea
                 id="case-notes"
                 rows={3}
+                maxLength={MAX_EXTRA_NOTES_CHARS}
                 value={extraNotes}
-                onChange={(e) => setExtraNotes(e.target.value)}
+                onChange={(e) => {
+                  setExtraNotes(e.target.value);
+                  if (formError) setFormError('');
+                }}
                 placeholder="Дата, состав суда, номера статей..."
                 className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E] resize-y"
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <input
-                id="include-archived"
-                type="checkbox"
-                checked={includeArchived}
-                onChange={(e) => setIncludeArchived(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 dark:border-[#3A3A46] accent-[#D9165E]"
-              />
-              <label htmlFor="include-archived" className="text-xs text-slate-700 dark:text-[#A1A1AA]">
-                Учитывать архивные редакции актов
-              </label>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <input
+                  id="include-archived"
+                  type="checkbox"
+                  checked={includeArchived}
+                  onChange={(e) => setIncludeArchived(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 dark:border-[#3A3A46] accent-[#D9165E]"
+                />
+                <label htmlFor="include-archived" className="text-xs text-slate-700 dark:text-[#A1A1AA]">
+                  Учитывать архивные редакции актов
+                </label>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  id="strict-mode"
+                  type="checkbox"
+                  checked={strictMode}
+                  onChange={(e) => setStrictMode(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 dark:border-[#3A3A46] accent-[#D9165E]"
+                />
+                <label htmlFor="strict-mode" className="text-xs text-slate-700 dark:text-[#A1A1AA]">
+                  Строгий режим (автоперепроверка норм отдельной моделью)
+                </label>
+              </div>
+            </div>
+
+            {/* Context window meter for current query */}
+            <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2A2A33] space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-[#A1A1AA]">
+                <span>Окно модели для запроса:</span>
+                <span className="font-mono-tabular font-medium text-slate-900 dark:text-white">
+                  ~{contextEstimate.contextPercent}% (~{formatCompactTokens(contextEstimate.estimatedTokens)} из {formatCompactTokens(contextEstimate.windowTokens)} ток.)
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-[#272730] overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-200 ${
+                    contextEstimate.contextPercent >= 70
+                      ? 'bg-red-600 dark:bg-red-500'
+                      : contextEstimate.contextPercent >= 30
+                      ? 'bg-amber-500 dark:bg-amber-400'
+                      : 'bg-emerald-600 dark:bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.max(2, Math.min(100, contextEstimate.contextPercent))}%` }}
+                />
+              </div>
+              {(contextEstimate.contextPercent >= 70 || query.length + extraNotes.length >= 25_000) && (
+                <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                  Большой объём запроса — при переключении на внешнюю резервную модель контекст будет автоматически сокращён.
+                </p>
+              )}
             </div>
 
             {formError && (
@@ -456,22 +995,62 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 {formError}
               </p>
             )}
+
+            {pendingBudgetConfirm && (
+              <div
+                role="dialog"
+                aria-label="Подтверждение отправки при почти исчерпанном лимите"
+                className="p-3 rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700/70 space-y-2.5 text-xs text-amber-950 dark:text-amber-100"
+              >
+                <p className="font-medium">
+                  Лимит почти исчерпан ({pendingBudgetConfirm.percent}%). Отправить «{pendingBudgetConfirm.label}»?
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const act = pendingBudgetConfirm.action;
+                      setPendingBudgetConfirm(null);
+                      act();
+                    }}
+                    className="px-3 py-1.5 font-medium text-white bg-[#D9165E] hover:bg-[#C01252] rounded"
+                  >
+                    Отправить всё равно
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingBudgetConfirm(null)}
+                    className="px-3 py-1.5 font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#3A3A46] rounded hover:bg-slate-100 dark:hover:bg-[#2D2D36]"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="pt-3 border-t border-slate-100 dark:border-[#272730] flex items-center justify-end">
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full sm:w-auto px-5 py-2.5 text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-            >
-              {loading
-                ? 'Идёт правовой разбор...'
-                : mode === 'document'
-                ? 'Подготовить проект акта'
-                : mode === 'consultation'
-                ? 'Проверить документ'
-                : 'Сформировать заключение'}
-            </button>
+          <div className="pt-3 border-t border-slate-100 dark:border-[#272730] flex items-center justify-end gap-2">
+            {loading ? (
+              <button
+                type="button"
+                onClick={handleStopStreaming}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-red-600 hover:bg-red-700 dark:bg-red-600 dark:hover:bg-red-500 rounded-md transition-colors whitespace-nowrap shrink-0"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                Остановить
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="w-full sm:w-auto px-5 py-2.5 text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md transition-colors whitespace-nowrap shrink-0"
+              >
+                {mode === 'document'
+                  ? 'Подготовить проект акта'
+                  : mode === 'consultation'
+                  ? 'Проверить документ'
+                  : 'Сформировать заключение'}
+              </button>
+            )}
           </div>
         </form>
 
@@ -488,6 +1067,11 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     : 'Правовое заключение'}
                 </h2>
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-[#9CA3AF] mt-0.5">
+                  {loading && streamingStatus && (
+                    <span className="text-[#D9165E] dark:text-[#F43F85] font-medium">
+                      {streamingStatus}
+                    </span>
+                  )}
                   {contextMeta && (
                     <span>
                       {contextMeta.usedFullCorpus
@@ -513,8 +1097,30 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 </div>
               </div>
 
-              {output && (
+              {loading ? (
+                <button
+                  type="button"
+                  onClick={handleStopStreaming}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  Остановить
+                </button>
+              ) : output ? (
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      guardUsageBeforeAction('Перепроверить ссылки на нормы', () => {
+                        void runAiCitationCheck(output, llmMeta?.provider, false);
+                      });
+                    }}
+                    disabled={verifyingCitations || loading}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-slate-100 dark:bg-[#23232A] border border-slate-200 dark:border-[#343440] rounded-md hover:bg-slate-200/70 dark:hover:bg-[#2D2D36] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ShieldCheck className={`w-3.5 h-3.5 ${verifyingCitations ? 'animate-pulse text-[#D9165E]' : ''}`} aria-hidden="true" />
+                    {verifyingCitations ? 'Проверка...' : 'Перепроверить'}
+                  </button>
                   <button
                     type="button"
                     onClick={handleHumanize}
@@ -540,6 +1146,24 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     .txt
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadDocx()}
+                    disabled={Boolean(exportingFormat)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    {exportingFormat === 'docx' ? '...' : '.docx'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPdf()}
+                    disabled={Boolean(exportingFormat)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    {exportingFormat === 'pdf' ? '...' : 'PDF'}
+                  </button>
                   {canEditArchive && (
                     <button
                       type="button"
@@ -552,7 +1176,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     </button>
                   )}
                 </div>
-              )}
+              ) : null}
             </div>
 
             {apiError && (
@@ -590,7 +1214,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               </div>
             )}
 
-            {loading ? (
+            {loading && !output ? (
               <div className="space-y-3 py-4" aria-busy="true" aria-label="Формирование заключения">
                 <div className="h-5 w-1/3 bg-slate-100 dark:bg-[#272730] rounded" />
                 <div className="h-4 w-full bg-slate-100 dark:bg-[#272730] rounded" />
@@ -601,8 +1225,40 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 <div className="h-4 w-10/12 bg-slate-100 dark:bg-[#272730] rounded" />
               </div>
             ) : output ? (
-              <div className="flex-1 overflow-y-auto pr-1">
+              <div className="flex-1 overflow-y-auto pr-1 space-y-5">
                 <LegalOutputRenderer content={output} />
+
+                {/* Follow-up conversation thread (in-page state, compact context) */}
+                {(followups.length > 0 || followupLoading) && (
+                  <div className="pt-4 border-t border-slate-200 dark:border-[#2A2A33] space-y-4">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-[#9CA3AF]">
+                      Уточнения по делу
+                    </div>
+                    {followups.map((turn) => (
+                      <div
+                        key={turn.id}
+                        className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#141418] border border-slate-200 dark:border-[#2A2A33] space-y-2.5"
+                      >
+                        <div className="text-xs font-semibold text-[#D9165E] dark:text-[#F43F85]">
+                          Вопрос: {turn.question}
+                        </div>
+                        <LegalOutputRenderer content={turn.answer} />
+                      </div>
+                    ))}
+                    {followupLoading && (
+                      <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#141418] border border-slate-200 dark:border-[#2A2A33] space-y-2">
+                        <div className="text-xs font-semibold text-[#D9165E] dark:text-[#F43F85]">
+                          Вопрос: {streamingFollowupQuestion}
+                        </div>
+                        {streamingFollowupAnswer ? (
+                          <LegalOutputRenderer content={streamingFollowupAnswer} />
+                        ) : (
+                          <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">Формируется уточнение...</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4">
@@ -612,20 +1268,206 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 </p>
               </div>
             )}
+
+            {/* Follow-up Input Box */}
+            {output && !loading && (
+              <form
+                onSubmit={handleFollowupSubmit}
+                className="mt-4 pt-3 border-t border-slate-200 dark:border-[#2A2A33] flex flex-col sm:flex-row gap-2"
+              >
+                <label htmlFor="followup-input" className="sr-only">
+                  Уточнить по делу
+                </label>
+                <input
+                  id="followup-input"
+                  type="text"
+                  maxLength={6000}
+                  value={followupInput}
+                  disabled={followupLoading}
+                  onChange={(e) => setFollowupInput(e.target.value)}
+                  placeholder="Уточнить по этому же делу (без повторной отправки всей базы)..."
+                  className="flex-1 px-3 py-2 text-xs sm:text-sm bg-slate-50 dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E]"
+                />
+                {followupLoading ? (
+                  <button
+                    type="button"
+                    onClick={handleStopFollowup}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap shrink-0"
+                  >
+                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                    Остановить
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={followupInput.trim().length < 2}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    Уточнить
+                  </button>
+                )}
+              </form>
+            )}
           </div>
 
-          {/* Style Audit & Matched Context Footer */}
-          {(styleAudit || (contextMeta && contextMeta.matchedRefs.length > 0)) && (
-            <div className="mt-5 pt-3.5 border-t border-slate-200 dark:border-[#2A2A33] space-y-1.5 text-xs text-slate-600 dark:text-[#9CA3AF]">
-              {styleAudit && (
+          {/* Non-LLM Citations, AI Re-verification, Style Audit & Token Usage Footer */}
+          {(verifiedCitations.length > 0 ||
+            verifyingCitations ||
+            aiVerification ||
+            styleAudit ||
+            styleNotice ||
+            llmUsage ||
+            (contextMeta && contextMeta.matchedRefs.length > 0)) && (
+            <div className="mt-5 pt-3.5 border-t border-slate-200 dark:border-[#2A2A33] space-y-3 text-xs text-slate-600 dark:text-[#9CA3AF]">
+              {/* Non-LLM Citation Verification Badges */}
+              {verifiedCitations.length > 0 && (
+                <div className="space-y-2">
+                  <div className="font-medium text-slate-700 dark:text-[#D4D4D8]">
+                    Сверка упоминаний норм с переданной базой ({verifiedCitations.filter((c) => c.found).length} найдено · {verifiedCitations.filter((c) => !c.found).length} не найдено):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {verifiedCitations.map((cit) =>
+                      cit.found ? (
+                        <button
+                          key={cit.id}
+                          type="button"
+                          aria-expanded={activeCitationId === cit.id}
+                          onClick={() =>
+                            setActiveCitationId((prev) => (prev === cit.id ? null : cit.id))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-medium transition-colors text-left"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{cit.rawCitation}</span>
+                        </button>
+                      ) : (
+                        <span
+                          key={cit.id}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 font-medium"
+                        >
+                          <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{cit.rawCitation} — Нормы нет в загруженной базе, проверьте вручную</span>
+                        </span>
+                      ),
+                    )}
+                  </div>
+
+                  {activeCitationId &&
+                    (() => {
+                      const activeCit = verifiedCitations.find((c) => c.id === activeCitationId);
+                      if (!activeCit || !activeCit.matchedContent) return null;
+                      return (
+                        <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2E2E38] space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {activeCit.matchedActTitle} · {activeCit.matchedArticleLabel}
+                              {activeCit.matchedHeading ? ` — ${activeCit.matchedHeading}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveCitationId(null)}
+                              className="text-slate-500 hover:text-slate-800 dark:hover:text-white text-[11px] underline"
+                            >
+                              Скрыть
+                            </button>
+                          </div>
+                          <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-700 dark:text-[#D4D4D8] max-h-48 overflow-y-auto">
+                            {activeCit.matchedContent}
+                          </pre>
+                        </div>
+                      );
+                    })()}
+                </div>
+              )}
+
+              {/* Independent AI Cross-Verification List */}
+              {(verifyingCitations || aiVerification) && (
+                <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2E2E38] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 dark:text-[#E4E4E7]">
+                      Перепроверка утверждений независимой моделью
+                    </span>
+                    {aiVerification?.meta && (
+                      <span className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">
+                        Проверял: {aiVerification.meta.provider} ({aiVerification.meta.model})
+                      </span>
+                    )}
+                  </div>
+
+                  {verifyingCitations && (
+                    <p className="text-slate-500 dark:text-[#9CA3AF]">
+                      Сверяем утверждения со статьями из базы...
+                    </p>
+                  )}
+
+                  {!verifyingCitations && aiVerification?.message && aiVerification.items.length === 0 && (
+                    <p className="text-slate-500 dark:text-[#9CA3AF]">{aiVerification.message}</p>
+                  )}
+
+                  {!verifyingCitations && aiVerification && aiVerification.items.length > 0 && (
+                    <ul className="space-y-1.5">
+                      {aiVerification.items.map((item, idx) => (
+                        <li
+                          key={idx}
+                          className="p-2 rounded bg-white dark:bg-[#1B1B20] border border-slate-200/80 dark:border-[#2A2A33] space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                                item.verdict === 'confirmed'
+                                  ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                                  : item.verdict === 'contradicts'
+                                  ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {item.verdict === 'confirmed'
+                                ? 'Подтверждается текстом статьи'
+                                : item.verdict === 'contradicts'
+                                ? 'Статья говорит иное'
+                                : 'Не подтверждается'}
+                            </span>
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {item.norm}
+                            </span>
+                          </div>
+                          <p className="text-slate-700 dark:text-[#D4D4D8]">{item.claim}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">{item.comment}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {(styleAudit || styleNotice) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className={styleAudit.clean ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-300 font-medium'}>
-                    {styleAudit.clean
-                      ? 'Стиль: клише не обнаружены'
-                      : `Найдены маркеры ИИ (${styleAudit.foundCliches.join(', ') || 'избыток тире'})`}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular">Слов: {styleAudit.wordCount}</span>
+                  {styleAudit && (
+                    <>
+                      <span className={styleAudit.clean ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-300 font-medium'}>
+                        {styleAudit.clean
+                          ? 'Стиль: клише не обнаружены'
+                          : `Найдены маркеры ИИ (${styleAudit.foundCliches.join(', ') || 'избыток тире'})`}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular">Слов: {styleAudit.wordCount}</span>
+                    </>
+                  )}
+                  {styleNotice && (
+                    <>
+                      {styleAudit && <span aria-hidden="true">·</span>}
+                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                        {styleNotice}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {llmUsage && (
+                <div className="font-mono-tabular text-slate-500 dark:text-[#9CA3AF]">
+                  Токены: вход {llmUsage.promptTokens} (из кэша {llmUsage.cachedTokens}), выход {llmUsage.candidatesTokens}
                 </div>
               )}
 

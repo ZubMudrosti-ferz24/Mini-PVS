@@ -8,6 +8,8 @@
    - `cases` read requires `fullOwner || viewArchive || editArchive`; creation/mutation/deletion requires `fullOwner || editArchive`.
    - `settings/charter` read requires `fullOwner || viewCharter || editCharter || analyze`; mutation requires `fullOwner || editCharter`.
    - `settings/llm` read requires approved chamber membership (`canReadChamber`); mutation/deletion is strictly restricted to `isAdmin()` or `fullOwner`.
+   - `auditLogs` read (`get`/`list`) is strictly restricted to `isAdmin()` or `fullOwner`; client writes (`create`/`update`/`delete`) are unconditionally denied (`false`), as entries are written exclusively by server Firebase Admin SDK.
+   - `usage/{dateKey}` client reads and writes are unconditionally denied (`false`); daily token/request counters are maintained exclusively by server Firebase Admin SDK and served to authorized users via `/api/usage`.
    - `/accessRequests` list/review requires `isAdmin()` or an approved user with `fullOwner || manageAccess`.
 4. A delegated `manageAccess` user cannot modify or delete the primary owner's access record (`kartashowyar777@gmail.com`), and cannot grant `fullOwner: true` unless they already hold `fullOwner: true`.
 5. Every string field has strict `.size()` bounds, IDs validate against `^[a-zA-Z0-9_\-]+$`, timestamps (`createdAt`, `requestedAt`, `updatedAt`) enforce `request.time`, and immutable fields cannot change on update.

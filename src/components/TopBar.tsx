@@ -1,6 +1,7 @@
 import React from 'react';
 import { Moon, Sun } from 'lucide-react';
-import type { ThemeMode } from '../types/legal';
+import type { ThemeMode, UsageSummaryResponse } from '../types/legal';
+import { UsageIndicator } from './UsageIndicator';
 
 export type NavTab = 'workbench' | 'laws' | 'archive' | 'rules';
 
@@ -10,9 +11,13 @@ interface TopBarProps {
   onSelectTab: (tab: NavTab) => void;
   onOpenAccessModal: () => void;
   canManageAccess: boolean;
+  isOwner: boolean;
   pendingCount: number;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  usageSummary: UsageSummaryResponse | null;
+  usageLoading: boolean;
+  onRefreshUsage: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -28,9 +33,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectTab,
   onOpenAccessModal,
   canManageAccess,
+  isOwner,
   pendingCount,
   theme,
   onToggleTheme,
+  usageSummary,
+  usageLoading,
+  onRefreshUsage,
 }) => {
   const visibleItems = NAV_ITEMS.filter((item) => availableTabs.includes(item.id));
   const firstTab = visibleItems[0]?.id || 'workbench';
@@ -43,19 +52,20 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 bg-white dark:bg-[#19191D] border-b border-slate-200 dark:border-[#2A2A32]">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
         <button
           type="button"
           onClick={() => onSelectTab(firstTab)}
-          className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 text-left hover:text-[#D9165E] dark:hover:text-[#F43F85] transition-colors"
+          className="font-display text-sm sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 text-left hover:text-[#D9165E] dark:hover:text-[#F43F85] transition-colors"
         >
-          Верховный суд · Orlando
+          <span className="sm:hidden">ВС · Orlando</span>
+          <span className="hidden sm:inline">Верховный суд · Orlando</span>
         </button>
 
         {visibleItems.length > 0 && (
           <nav
             aria-label="Основная навигация"
-            className="hidden md:flex items-center gap-6"
+            className="hidden lg:flex items-center gap-5"
           >
             {visibleItems.map((item) => {
               const active = activeTab === item.id;
@@ -77,7 +87,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           </nav>
         )}
 
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <UsageIndicator
+            usage={usageSummary}
+            loading={usageLoading}
+            isOwner={isOwner}
+            onRefresh={onRefreshUsage}
+          />
+
           <button
             type="button"
             onClick={onToggleTheme}
@@ -95,9 +112,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onOpenAccessModal}
-            className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md transition-colors whitespace-nowrap shrink-0"
+            aria-label={accessButtonLabel}
+            className="px-2.5 sm:px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md transition-colors whitespace-nowrap shrink-0"
           >
-            {accessButtonLabel}
+            <span className="sm:hidden">
+              {canManageAccess && pendingCount > 0 ? `Заявки (${pendingCount})` : 'Доступ'}
+            </span>
+            <span className="hidden sm:inline">{accessButtonLabel}</span>
           </button>
         </div>
       </div>
@@ -105,7 +126,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {visibleItems.length > 0 && (
         <nav
           aria-label="Мобильная навигация"
-          className="md:hidden flex items-center gap-4 px-4 py-2 border-t border-slate-100 dark:border-[#24242C] overflow-x-auto"
+          className="lg:hidden flex items-center gap-4 px-4 py-2 border-t border-slate-100 dark:border-[#24242C] overflow-x-auto"
         >
           {visibleItems.map((item) => {
             const active = activeTab === item.id;

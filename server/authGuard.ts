@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPrimaryOwnerEmail } from '../src/utils/permissions';
 
-interface FirebaseClientConfig {
+export interface FirebaseClientConfig {
   projectId: string;
   apiKey: string;
   firestoreDatabaseId: string;
@@ -26,6 +27,28 @@ export interface AccessVerificationFailure {
 
 export type VerifyAccessOutcome = AccessVerificationResult | AccessVerificationFailure;
 
+export const AUTH_GUARD_CACHE_TTL_MS = 90 * 1000;
+
+interface CachedTokenIdentity {
+  uid: string;
+  email: string;
+  expiresAtMs: number;
+}
+
+interface CachedUidAccess {
+  ok: boolean;
+  status?: number;
+  error?: string;
+  chamberId: string;
+  isPrimaryOwner: boolean;
+  isFullOwner: boolean;
+  canAnalyze: boolean;
+  expiresAtMs: number;
+}
+
+const tokenIdentityCache = new Map<string, CachedTokenIdentity>();
+const uidAccessCache = new Map<string, CachedUidAccess>();
+
 let cachedConfig: FirebaseClientConfig | null = null;
 
 function getFirebaseConfig(): FirebaseClientConfig {
@@ -34,6 +57,40 @@ function getFirebaseConfig(): FirebaseClientConfig {
   const raw = fs.readFileSync(configPath, 'utf8');
   cachedConfig = JSON.parse(raw) as FirebaseClientConfig;
   return cachedConfig;
+}
+
+function hashIdToken(idToken: string): string {
+  return crypto.createHash('sha256').update(idToken).digest('hex');
+}
+
+function readJwtExpMs(idToken: string): number | null {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const payload = JSON.parse(
+      Buffer.from(parts[1], 'base64url').toString('utf8'),
+    ) as { exp?: number };
+    if (typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
+      return payload.exp * 1000;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function clearAuthGuardCache(uid?: string): void {
+  if (uid) {
+    uidAccessCache.delete(uid);
+    for (const [tokenHash, entry] of tokenIdentityCache.entries()) {
+      if (entry.uid === uid) {
+        tokenIdentityCache.delete(tokenHash);
+      }
+    }
+  } else {
+    tokenIdentityCache.clear();
+    uidAccessCache.clear();
+  }
 }
 
 export function extractBearerToken(authHeader: string | undefined): string | null {
@@ -98,8 +155,9 @@ export function evaluateChamberLlmSettingsDocument(docPayload: unknown): boolean
 async function fetchFirestoreDocument(
   idToken: string,
   documentPath: string,
+  config: FirebaseClientConfig,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; status: number; payload?: unknown }> {
-  const config = getFirebaseConfig();
   const dbId = config.firestoreDatabaseId || '(default)';
   const encodedPath = documentPath
     .split('/')
@@ -109,7 +167,7 @@ async function fetchFirestoreDocument(
     config.projectId,
   )}/databases/${encodeURIComponent(dbId)}/documents/${encodedPath}`;
 
-  const fsRes = await fetch(fsUrl, {
+  const fsRes = await fetchImpl(fsUrl, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${idToken}`,
@@ -134,6 +192,7 @@ export async function fetchChamberAllowExternalAi(
     const res = await fetchFirestoreDocument(
       idToken,
       `chambers/${chamberId}/settings/llm`,
+      getFirebaseConfig(),
     );
     if (!res.ok) return false;
     return evaluateChamberLlmSettingsDocument(res.payload);
@@ -142,9 +201,17 @@ export async function fetchChamberAllowExternalAi(
   }
 }
 
+export interface VerifyAnalyzeAccessDeps {
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  config?: FirebaseClientConfig;
+  cacheTtlMs?: number;
+}
+
 export async function verifyAnalyzeAccess(
   authHeader: string | undefined,
   options: { requireAnalyzePermission?: boolean } = {},
+  deps: VerifyAnalyzeAccessDeps = {},
 ): Promise<VerifyAccessOutcome> {
   const requireAnalyze = options.requireAnalyzePermission ?? true;
   const idToken = extractBearerToken(authHeader);
@@ -152,50 +219,105 @@ export async function verifyAnalyzeAccess(
     return { ok: false, status: 401, error: 'Требуется авторизация.' };
   }
 
+  const fetchImpl = deps.fetchImpl || fetch;
+  const nowMs = (deps.now || Date.now)();
+  const cacheTtlMs = deps.cacheTtlMs ?? AUTH_GUARD_CACHE_TTL_MS;
+
   let config: FirebaseClientConfig;
   try {
-    config = getFirebaseConfig();
+    config = deps.config || getFirebaseConfig();
   } catch {
     return { ok: false, status: 500, error: 'Ошибка конфигурации авторизации.' };
   }
 
   try {
-    const lookupRes = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      },
-    );
+    const tokenHash = hashIdToken(idToken);
+    let uid = '';
+    let email = '';
 
-    if (!lookupRes.ok) {
-      return { ok: false, status: 401, error: 'Сессия авторизации недействительна.' };
+    const cachedIdentity = tokenIdentityCache.get(tokenHash);
+    if (cachedIdentity && cachedIdentity.expiresAtMs > nowMs) {
+      uid = cachedIdentity.uid;
+      email = cachedIdentity.email;
+    } else {
+      const lookupRes = await fetchImpl(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        },
+      );
+
+      if (!lookupRes.ok) {
+        return { ok: false, status: 401, error: 'Сессия авторизации недействительна.' };
+      }
+
+      const lookupData = (await lookupRes.json()) as {
+        users?: Array<{
+          localId?: string;
+          email?: string;
+          emailVerified?: boolean;
+        }>;
+      };
+
+      const user = lookupData.users?.[0];
+      if (!user?.localId || !user?.email) {
+        return { ok: false, status: 401, error: 'Учётная запись не найдена.' };
+      }
+
+      if (!user.emailVerified) {
+        return { ok: false, status: 403, error: 'Доступ не подтверждён.' };
+      }
+
+      uid = user.localId;
+      email = user.email;
+
+      const jwtExpMs = readJwtExpMs(idToken);
+      const tokenCacheExpiry = jwtExpMs
+        ? Math.min(nowMs + cacheTtlMs, Math.max(nowMs, jwtExpMs - 5000))
+        : nowMs + cacheTtlMs;
+
+      if (tokenCacheExpiry > nowMs) {
+        tokenIdentityCache.set(tokenHash, {
+          uid,
+          email,
+          expiresAtMs: tokenCacheExpiry,
+        });
+      }
     }
 
-    const lookupData = (await lookupRes.json()) as {
-      users?: Array<{
-        localId?: string;
-        email?: string;
-        emailVerified?: boolean;
-      }>;
-    };
-
-    const user = lookupData.users?.[0];
-    if (!user?.localId || !user?.email) {
-      return { ok: false, status: 401, error: 'Учётная запись не найдена.' };
+    const cachedAccess = uidAccessCache.get(uid);
+    if (cachedAccess && cachedAccess.expiresAtMs > nowMs) {
+      if (!cachedAccess.ok) {
+        return {
+          ok: false,
+          status: cachedAccess.status || 403,
+          error: cachedAccess.error || 'Доступ ожидает подтверждения.',
+        };
+      }
+      if (requireAnalyze && !cachedAccess.canAnalyze) {
+        return { ok: false, status: 403, error: 'Недостаточно прав для выполнения операции.' };
+      }
+      return {
+        ok: true,
+        uid,
+        email,
+        idToken,
+        chamberId: cachedAccess.chamberId,
+        isPrimaryOwner: cachedAccess.isPrimaryOwner,
+        isFullOwner: cachedAccess.isFullOwner,
+      };
     }
 
-    if (!user.emailVerified) {
-      return { ok: false, status: 403, error: 'Доступ не подтверждён.' };
-    }
-
-    if (isPrimaryOwnerEmail(user.email)) {
+    if (isPrimaryOwnerEmail(email)) {
       let ownerChamberId = '';
       try {
         const ownerAccess = await fetchFirestoreDocument(
           idToken,
-          `accessRequests/${user.localId}`,
+          `accessRequests/${uid}`,
+          config,
+          fetchImpl,
         );
         if (ownerAccess.ok) {
           ownerChamberId = evaluateFirestoreAccessDocument(ownerAccess.payload).chamberId;
@@ -204,10 +326,19 @@ export async function verifyAnalyzeAccess(
         // Optional lookup; primary owner remains authorized
       }
 
+      uidAccessCache.set(uid, {
+        ok: true,
+        chamberId: ownerChamberId,
+        isPrimaryOwner: true,
+        isFullOwner: true,
+        canAnalyze: true,
+        expiresAtMs: nowMs + cacheTtlMs,
+      });
+
       return {
         ok: true,
-        uid: user.localId,
-        email: user.email,
+        uid,
+        email,
         idToken,
         chamberId: ownerChamberId,
         isPrimaryOwner: true,
@@ -215,16 +346,50 @@ export async function verifyAnalyzeAccess(
       };
     }
 
-    const fsDoc = await fetchFirestoreDocument(idToken, `accessRequests/${user.localId}`);
+    const fsDoc = await fetchFirestoreDocument(
+      idToken,
+      `accessRequests/${uid}`,
+      config,
+      fetchImpl,
+    );
     if (!fsDoc.ok) {
+      uidAccessCache.set(uid, {
+        ok: false,
+        status: 403,
+        error: 'Доступ ожидает подтверждения.',
+        chamberId: '',
+        isPrimaryOwner: false,
+        isFullOwner: false,
+        canAnalyze: false,
+        expiresAtMs: nowMs + cacheTtlMs,
+      });
       return { ok: false, status: 403, error: 'Доступ ожидает подтверждения.' };
     }
 
     const evaluation = evaluateFirestoreAccessDocument(fsDoc.payload);
 
     if (!evaluation.approved) {
+      uidAccessCache.set(uid, {
+        ok: false,
+        status: 403,
+        error: 'Доступ ожидает подтверждения.',
+        chamberId: evaluation.chamberId,
+        isPrimaryOwner: false,
+        isFullOwner: false,
+        canAnalyze: false,
+        expiresAtMs: nowMs + cacheTtlMs,
+      });
       return { ok: false, status: 403, error: 'Доступ ожидает подтверждения.' };
     }
+
+    uidAccessCache.set(uid, {
+      ok: true,
+      chamberId: evaluation.chamberId,
+      isPrimaryOwner: false,
+      isFullOwner: evaluation.isFullOwner,
+      canAnalyze: evaluation.canAnalyze,
+      expiresAtMs: nowMs + cacheTtlMs,
+    });
 
     if (requireAnalyze && !evaluation.canAnalyze) {
       return { ok: false, status: 403, error: 'Недостаточно прав для выполнения операции.' };
@@ -232,8 +397,8 @@ export async function verifyAnalyzeAccess(
 
     return {
       ok: true,
-      uid: user.localId,
-      email: user.email,
+      uid,
+      email,
       idToken,
       chamberId: evaluation.chamberId,
       isPrimaryOwner: false,
@@ -246,10 +411,13 @@ export async function verifyAnalyzeAccess(
 
 export async function verifyOwnerAccess(
   authHeader: string | undefined,
+  deps: VerifyAnalyzeAccessDeps = {},
 ): Promise<VerifyAccessOutcome> {
-  const outcome = await verifyAnalyzeAccess(authHeader, {
-    requireAnalyzePermission: false,
-  });
+  const outcome = await verifyAnalyzeAccess(
+    authHeader,
+    { requireAnalyzePermission: false },
+    deps,
+  );
   if (!outcome.ok) return outcome;
   if (!outcome.isPrimaryOwner && !outcome.isFullOwner) {
     return {

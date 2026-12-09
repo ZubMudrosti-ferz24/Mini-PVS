@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
@@ -11,12 +12,16 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
   writeBatch,
+  type CollectionReference,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { collectPaginatedDocs } from '../utils/pagination';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import {
   createEmptyPermissions,
@@ -456,22 +461,52 @@ export async function fetchChamberById(
   }
 }
 
+async function fetchAllCollectionDocs(
+  colRef: CollectionReference,
+  pageSize: number = 50,
+): Promise<QueryDocumentSnapshot[]> {
+  return collectPaginatedDocs(async (cursor) => {
+    const q = cursor
+      ? query(colRef, orderBy(documentId()), startAfter(cursor), limit(pageSize))
+      : query(colRef, orderBy(documentId()), limit(pageSize));
+    const snap = await getDocs(q);
+    return snap.docs;
+  }, pageSize);
+}
+
+async function deleteAllCollectionDocs(
+  colRef: CollectionReference,
+  pageSize: number = 100,
+): Promise<void> {
+  const docs = await fetchAllCollectionDocs(colRef, pageSize);
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const d of docs.slice(i, i + 400)) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+  }
+}
+
 export async function fetchChamberActs(chamberId: string): Promise<LawAct[]> {
   const actsPath = `chambers/${chamberId}/acts`;
   try {
-    const q = query(collection(db, 'chambers', chamberId, 'acts'), limit(50));
-    const snap = await getDocs(q);
+    const actDocs = await fetchAllCollectionDocs(
+      collection(db, 'chambers', chamberId, 'acts'),
+      50,
+    );
     const acts: LawAct[] = [];
 
-    for (const actDoc of snap.docs) {
+    for (const actDoc of actDocs) {
       const d = actDoc.data();
       const chunksPath = `chambers/${chamberId}/acts/${actDoc.id}/chunks`;
       let fullText = '';
       try {
-        const chunksSnap = await getDocs(
-          query(collection(db, 'chambers', chamberId, 'acts', actDoc.id, 'chunks'), limit(50)),
+        const chunkDocs = await fetchAllCollectionDocs(
+          collection(db, 'chambers', chamberId, 'acts', actDoc.id, 'chunks'),
+          50,
         );
-        const rawChunks = chunksSnap.docs.map((c) => ({
+        const rawChunks = chunkDocs.map((c) => ({
           chunkIndex: Number(c.data().chunkIndex ?? 0),
           content: String(c.data().content ?? ''),
         }));
@@ -558,31 +593,28 @@ export async function saveChamberAct(
     }
 
     if (isUpdate) {
-      const oldChunks = await getDocs(
-        query(collection(db, 'chambers', chamberId, 'acts', actId, 'chunks'), limit(50)),
+      await deleteAllCollectionDocs(
+        collection(db, 'chambers', chamberId, 'acts', actId, 'chunks'),
+        50,
       );
-      if (!oldChunks.empty) {
-        const delBatch = writeBatch(db);
-        for (const c of oldChunks.docs) {
-          delBatch.delete(c.ref);
-        }
-        await delBatch.commit();
-      }
     }
 
-    const writeChunksBatch = writeBatch(db);
-    chunks.forEach((content, index) => {
-      const chunkRef = doc(db, 'chambers', chamberId, 'acts', actId, 'chunks', `chunk_${index}`);
-      writeChunksBatch.set(chunkRef, {
-        chamberId,
-        actId,
-        chunkIndex: index,
-        content,
-        authorId: uid,
-        createdAt: serverTimestamp(),
+    for (let offset = 0; offset < chunks.length; offset += 400) {
+      const writeChunksBatch = writeBatch(db);
+      chunks.slice(offset, offset + 400).forEach((content, localIdx) => {
+        const index = offset + localIdx;
+        const chunkRef = doc(db, 'chambers', chamberId, 'acts', actId, 'chunks', `chunk_${index}`);
+        writeChunksBatch.set(chunkRef, {
+          chamberId,
+          actId,
+          chunkIndex: index,
+          content,
+          authorId: uid,
+          createdAt: serverTimestamp(),
+        });
       });
-    });
-    await writeChunksBatch.commit();
+      await writeChunksBatch.commit();
+    }
 
     const now = Date.now();
     return {
@@ -610,16 +642,10 @@ export async function saveChamberAct(
 export async function deleteChamberAct(chamberId: string, actId: string): Promise<void> {
   const actPath = `chambers/${chamberId}/acts/${actId}`;
   try {
-    const chunksSnap = await getDocs(
-      query(collection(db, 'chambers', chamberId, 'acts', actId, 'chunks'), limit(50)),
+    await deleteAllCollectionDocs(
+      collection(db, 'chambers', chamberId, 'acts', actId, 'chunks'),
+      50,
     );
-    if (!chunksSnap.empty) {
-      const batch = writeBatch(db);
-      for (const c of chunksSnap.docs) {
-        batch.delete(c.ref);
-      }
-      await batch.commit();
-    }
     await deleteDoc(doc(db, 'chambers', chamberId, 'acts', actId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, actPath);

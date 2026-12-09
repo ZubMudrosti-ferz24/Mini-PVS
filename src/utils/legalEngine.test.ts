@@ -5,8 +5,17 @@ import {
   parseLegislationText,
   reconstructTextFromChunks,
 } from './legalParser';
-import { buildLegalContext } from './legalRetriever';
-import { auditAiCliches } from './antiAiStyle';
+import {
+  buildLegalContext,
+  DEFAULT_RETRIEVAL_CONTEXT_CHARS,
+  extractExplicitArticleNumbers,
+} from './legalRetriever';
+import {
+  auditAiCliches,
+  extractRewrittenParagraphBlocks,
+  findProblematicParagraphs,
+  reassembleParagraphs,
+} from './antiAiStyle';
 import { HIERARCHY_LABELS, HIERARCHY_LEVELS, type LawAct } from '../types/legal';
 
 test('parseLegislationText extracts numbered articles and chapters accurately', () => {
@@ -162,4 +171,102 @@ test('8-tier San Andreas NPA hierarchy defines all levels а-ж and prioritizes 
   const result = buildLegalContext(acts, 'Порядок несения службы', { maxContextChars: 5000 });
   assert.equal(result.includedActTitles[0], 'Конституция штата San Andreas');
   assert.match(result.contextText, /ж\) Локальные нормативные акты/);
+});
+
+test('extractExplicitArticleNumbers captures article numbers while ignoring calendar dates', () => {
+  const nums = extractExplicitArticleNumbers(
+    'Событие произошло 07.12.2026. Истец ссылается на ст. 12.3 и статью 14 Процессуального кодекса.',
+  );
+  assert.ok(nums.includes('12.3'));
+  assert.ok(nums.includes('14'));
+  assert.equal(nums.includes('07.12.2026'), false);
+  assert.equal(nums.includes('7.12.2026'), false);
+});
+
+test('buildLegalContext always uses selective retrieval, resolves 1-hop cross-references, and keeps deterministic act order', () => {
+  assert.equal(DEFAULT_RETRIEVAL_CONTEXT_CHARS, 52_000);
+
+  const pkText = [
+    'Статья 10. Доказательства по делу\nСм. ст. 25 настоящего Кодекса о допустимости видеозаписи.',
+    'Статья 25. Бодикамера и допустимость записей\nЗапись с бодикамеры обязательна при каждом задержании.',
+    'Статья 99. Заключительные положения\nНе относится к спору.',
+  ].join('\n');
+
+  const smallActs: LawAct[] = [
+    {
+      id: 'b_pk',
+      chamberId: 'orlando',
+      title: 'Процессуальный кодекс SA',
+      shortCode: 'ПК SA',
+      hierarchyLevel: 3,
+      editionDate: '2026-01-10',
+      editionStatus: 'active',
+      articleCount: 3,
+      charCount: pkText.length,
+      chunkCount: 1,
+      fullText: pkText,
+      articles: parseLegislationText(pkText),
+      authorId: 'u1',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    {
+      id: 'a_const',
+      chamberId: 'orlando',
+      title: 'Конституция SA',
+      shortCode: 'Конституция SA',
+      hierarchyLevel: 1,
+      editionDate: '2026-01-01',
+      editionStatus: 'active',
+      articleCount: 1,
+      charCount: 80,
+      chunkCount: 1,
+      fullText: 'Статья 1. Права человека\nПрава граждан защищаются судом.',
+      articles: parseLegislationText('Статья 1. Права человека\nПрава граждан защищаются судом.'),
+      authorId: 'u1',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+  ];
+
+  // Even when corpus is tiny (< 1000 chars), usedFullCorpus must be false and ст. 25 pulled via 1-hop cross-ref from ст. 10
+  const result = buildLegalContext(smallActs, 'Нарушена ст. 10 ПК SA при задержании');
+  assert.equal(result.usedFullCorpus, false);
+  assert.match(result.contextText, /Статья 10\. Доказательства по делу/);
+  assert.match(result.contextText, /Статья 25\. Бодикамера и допустимость записей/);
+  assert.equal(result.includedActTitles[0], 'Конституция SA');
+
+  const registryHeaderIdx = result.contextText.indexOf('=== РЕЕСТР ЗАГРУЖЕННЫХ НПА');
+  const constRegIdx = result.contextText.indexOf('- Конституция SA');
+  const pkRegIdx = result.contextText.indexOf('- Процессуальный кодекс SA');
+  assert.ok(registryHeaderIdx === 0);
+  assert.ok(constRegIdx < pkRegIdx);
+});
+
+test('findProblematicParagraphs isolates only cliché paragraphs and preserves clean paragraphs intact', () => {
+  const cleanDoc = 'Суд рассмотрел жалобу истца.\n\nНарушений процессуальных сроков не выявлено.';
+  const cleanScan = findProblematicParagraphs(cleanDoc);
+  assert.equal(cleanScan.clean, true);
+  assert.deepEqual(cleanScan.problematicIndices, []);
+
+  const mixedDoc = [
+    'Суд изучил материалы жалобы и установил факт задержания гражданина.',
+    'Стоит отметить, что данный вопрос играет ключевую роль в правоприменении.',
+    'На основании статьи 14 ПК SA требования истца подлежат удовлетворению.',
+  ].join('\n\n');
+
+  const dirtyScan = findProblematicParagraphs(mixedDoc);
+  assert.equal(dirtyScan.clean, false);
+  assert.deepEqual(dirtyScan.problematicIndices, [1]);
+
+  const modelOutput =
+    '<<<P_1>>>\nУказанное обстоятельство имеет существенное значение для оценки законности задержания.\n<<<END_P_1>>>';
+  const blocks = extractRewrittenParagraphBlocks(modelOutput, dirtyScan.problematicIndices);
+  assert.ok(blocks !== null);
+
+  const rebuilt = reassembleParagraphs(dirtyScan.paragraphs, blocks);
+  const rebuiltParagraphs = rebuilt.split('\n\n');
+  assert.equal(rebuiltParagraphs[0], dirtyScan.paragraphs[0]);
+  assert.equal(rebuiltParagraphs[2], dirtyScan.paragraphs[2]);
+  assert.equal(auditAiCliches(rebuilt).clean, true);
 });

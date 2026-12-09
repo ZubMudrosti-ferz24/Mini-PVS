@@ -31,6 +31,7 @@ import type {
   LegalCaseRecord,
   MatchedArticleRef,
   ThemeMode,
+  UsageSummaryResponse,
   UserPermissions,
 } from './types/legal';
 import { createDefaultCharterConfig } from './utils/defaultCharter';
@@ -80,6 +81,8 @@ function AppContent() {
   const [charter, setCharter] = useState<CharterConfig>(() => createDefaultCharterConfig());
   const [allowExternalAi, setAllowExternalAi] = useState<boolean>(false);
   const [selectedCase, setSelectedCase] = useState<LegalCaseRecord | null>(null);
+  const [usageSummary, setUsageSummary] = useState<UsageSummaryResponse | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -205,6 +208,40 @@ function AppContent() {
   const canViewCharter = hasEffectivePermission(permissions, 'viewCharter');
   const canEditCharter = hasEffectivePermission(permissions, 'editCharter');
   const canManageAccess = hasEffectivePermission(permissions, 'manageAccess');
+  const isOwner = Boolean(
+    user && (isPrimaryOwnerEmail(user.email) || permissions.fullOwner),
+  );
+
+  const refreshUsage = useCallback(async () => {
+    if (!auth.currentUser || !isApprovedPortal) return;
+    setUsageLoading(true);
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/usage', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as UsageSummaryResponse;
+        setUsageSummary(data);
+      }
+    } catch {
+      // Non-blocking background usage poll
+    } finally {
+      setUsageLoading(false);
+    }
+  }, [isApprovedPortal]);
+
+  useEffect(() => {
+    if (!isApprovedPortal) {
+      setUsageSummary(null);
+      return;
+    }
+    void refreshUsage();
+    const timer = window.setInterval(() => {
+      void refreshUsage();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isApprovedPortal, refreshUsage]);
 
   const availableTabs = useMemo<NavTab[]>(() => {
     const tabs: NavTab[] = [];
@@ -298,6 +335,22 @@ function AppContent() {
     await loadSession(user);
   }, [user, loadSession]);
 
+  const notifyActsCacheInvalidated = useCallback(async (chamberId: string) => {
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      await fetch('/api/chambers/invalidate-cache', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({ chamberId }),
+      });
+    } catch {
+      // Cache still refreshes automatically within TTL
+    }
+  }, []);
+
   const handleSaveAct = useCallback(
     async (input: {
       id?: string;
@@ -316,8 +369,9 @@ function AppContent() {
         const filtered = prev.filter((a) => a.id !== saved.id);
         return [...filtered, saved].sort((a, b) => a.hierarchyLevel - b.hierarchyLevel);
       });
+      void notifyActsCacheInvalidated(chamber.id);
     },
-    [user, chamber],
+    [user, chamber, notifyActsCacheInvalidated],
   );
 
   const handleDeleteAct = useCallback(
@@ -325,8 +379,9 @@ function AppContent() {
       if (!user || !chamber) return;
       await deleteChamberAct(chamber.id, actId);
       setActs((prev) => prev.filter((a) => a.id !== actId));
+      void notifyActsCacheInvalidated(chamber.id);
     },
-    [user, chamber],
+    [user, chamber, notifyActsCacheInvalidated],
   );
 
   const handleSaveCase = useCallback(
@@ -426,9 +481,13 @@ function AppContent() {
         onSelectTab={setActiveTab}
         onOpenAccessModal={() => setAccessModalOpen(true)}
         canManageAccess={canManageAccess}
+        isOwner={isOwner}
         pendingCount={pendingCount}
         theme={theme}
         onToggleTheme={toggleTheme}
+        usageSummary={usageSummary}
+        usageLoading={usageLoading}
+        onRefreshUsage={() => void refreshUsage()}
       />
 
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
@@ -467,6 +526,9 @@ function AppContent() {
                 selectedCase={selectedCase}
                 canEditLaws={canEditLaws}
                 canEditArchive={canEditArchive}
+                isOwner={isOwner}
+                usageSummary={usageSummary}
+                onRefreshUsage={refreshUsage}
                 onSaveCase={handleSaveCase}
                 onNavigateToLaws={() => setActiveTab('laws')}
               />
@@ -516,6 +578,7 @@ function AppContent() {
         isOpen={accessModalOpen}
         onClose={() => setAccessModalOpen(false)}
         user={user}
+        chamberId={chamber.id}
         myPermissions={permissions}
         requests={allAccessRequests}
         allowExternalAi={allowExternalAi}

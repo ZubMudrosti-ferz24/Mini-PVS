@@ -15,6 +15,8 @@ import type { User } from 'firebase/auth';
 import type {
   AccessRequestRecord,
   AccessStatus,
+  AuditLogEntry,
+  AuditLogsResponse,
   LlmOverviewResponse,
   LlmSlotTestResult,
   UserPermissions,
@@ -33,6 +35,7 @@ interface AccessManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: User;
+  chamberId?: string;
   myPermissions: UserPermissions;
   requests: AccessRequestRecord[];
   allowExternalAi: boolean;
@@ -51,7 +54,7 @@ interface PermissionCheckboxItem {
   label: string;
 }
 
-type ModalSection = 'access' | 'llm';
+type ModalSection = 'access' | 'llm' | 'audit';
 
 const GRANULAR_PERMISSIONS: PermissionCheckboxItem[] = [
   { key: 'analyze', label: 'Анализ дел и подготовка актов (ИИ)' },
@@ -74,6 +77,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
   isOpen,
   onClose,
   user,
+  chamberId = '',
   myPermissions,
   requests,
   allowExternalAi,
@@ -95,6 +99,11 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
   const [testingSlot, setTestingSlot] = useState<number | null>(null);
   const [slotTests, setSlotTests] = useState<Record<number, LlmSlotTestResult>>({});
 
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditPersistent, setAuditPersistent] = useState<boolean>(true);
+  const [auditLoading, setAuditLoading] = useState<boolean>(false);
+  const [auditError, setAuditError] = useState<string>('');
+
   useEffect(() => {
     const next: Record<string, UserPermissions> = {};
     for (const r of requests) {
@@ -106,9 +115,37 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
   const canManage = myPermissions.fullOwner || myPermissions.manageAccess;
   const canGrantFullOwner = isPrimaryOwnerEmail(user.email) || myPermissions.fullOwner;
 
+  const fetchAuditLogs = async () => {
+    if (!canGrantFullOwner) return;
+    setAuditLoading(true);
+    setAuditError('');
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      const qs = chamberId ? `?chamberId=${encodeURIComponent(chamberId)}` : '';
+      const res = await fetch(`/api/audit-logs${qs}`, {
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Не удалось загрузить журнал действий.');
+      }
+      const typed = data as AuditLogsResponse;
+      setAuditLogs(typed.entries || []);
+      setAuditPersistent(Boolean(typed.persistent));
+    } catch (err) {
+      setAuditError(err instanceof Error ? err.message : 'Ошибка загрузки журнала.');
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) {
       setSection('access');
+      return;
+    }
+    if (section === 'audit' && canGrantFullOwner) {
+      void fetchAuditLogs();
       return;
     }
     if (section !== 'llm' || !canGrantFullOwner) return;
@@ -141,7 +178,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, section, canGrantFullOwner]);
+  }, [isOpen, section, canGrantFullOwner, chamberId]);
 
   if (!isOpen) return null;
 
@@ -443,14 +480,14 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
           <div
             role="tablist"
             aria-label="Разделы настроек владельца"
-            className="px-5 pt-3 border-b border-slate-200 dark:border-[#2A2A33] flex items-center gap-2 bg-slate-50/50 dark:bg-[#16161B]"
+            className="px-5 pt-3 border-b border-slate-200 dark:border-[#2A2A33] flex items-center gap-2 overflow-x-auto bg-slate-50/50 dark:bg-[#16161B]"
           >
             <button
               type="button"
               role="tab"
               aria-selected={section === 'access'}
               onClick={() => setSection('access')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 section === 'access'
                   ? 'border-[#D9165E] text-slate-900 dark:text-white'
                   : 'border-transparent text-slate-600 dark:text-[#9CA3AF] hover:text-slate-900 dark:hover:text-white'
@@ -463,13 +500,26 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
               role="tab"
               aria-selected={section === 'llm'}
               onClick={() => setSection('llm')}
-              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 section === 'llm'
                   ? 'border-[#D9165E] text-slate-900 dark:text-white'
                   : 'border-transparent text-slate-600 dark:text-[#9CA3AF] hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Нейросети и резерв
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={section === 'audit'}
+              onClick={() => setSection('audit')}
+              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                section === 'audit'
+                  ? 'border-[#D9165E] text-slate-900 dark:text-white'
+                  : 'border-transparent text-slate-600 dark:text-[#9CA3AF] hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Журнал действий
             </button>
           </div>
         )}
@@ -668,6 +718,94 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
                   </div>
                 </>
               ) : null}
+            </div>
+          )}
+
+          {section === 'audit' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Журнал обращений к моделям (последние 50)
+                </h3>
+                <button
+                  type="button"
+                  disabled={auditLoading}
+                  onClick={() => void fetchAuditLogs()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36] disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${auditLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  Обновить
+                </button>
+              </div>
+
+              {!auditPersistent && (
+                <div className="p-3 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 text-xs text-amber-900 dark:text-amber-200">
+                  Журнал хранится только в оперативной памяти сервера до перезапуска. Добавьте переменную <span className="font-mono">FIREBASE_SERVICE_ACCOUNT</span> в Render, чтобы сохранять журнал в Firestore.
+                </div>
+              )}
+
+              {auditError && (
+                <div role="alert" className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 rounded-md text-xs text-red-800 dark:text-red-300">
+                  {auditError}
+                </div>
+              )}
+
+              {auditLoading ? (
+                <div className="py-6 text-center text-xs text-slate-500 dark:text-[#9CA3AF]">
+                  Загрузка журнала...
+                </div>
+              ) : auditLogs.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-[#9CA3AF] py-4">
+                  Записей пока нет. Они появятся после первого запроса к аналитику.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {auditLogs.map((entry) => {
+                    const dtLabel = new Date(entry.createdAtMs).toLocaleString('ru-RU', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    return (
+                      <div
+                        key={entry.id}
+                        className="p-3 rounded-lg border border-slate-200 dark:border-[#2E2E38] bg-slate-50/70 dark:bg-[#141418] text-xs space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-white break-all">
+                            {entry.userEmail}
+                          </span>
+                          <span className="font-mono-tabular text-slate-500 dark:text-[#9CA3AF]">
+                            {dtLabel}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-[#D4D4D8]">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-[#272730] font-medium">
+                            {entry.mode}
+                          </span>
+                          <span>
+                            {entry.provider} · <span className="font-mono">{entry.model}</span>
+                          </span>
+                          {entry.fallbackUsed && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-800 dark:text-sky-300 font-medium">
+                              Резерв
+                            </span>
+                          )}
+                          {entry.externalUsed && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-medium">
+                              Внешняя сеть
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono-tabular text-[11px] text-slate-500 dark:text-[#9CA3AF]">
+                          Токены: всего {entry.totalTokens} (вход {entry.promptTokens}, кэш {entry.cachedTokens}, выход {entry.candidatesTokens})
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

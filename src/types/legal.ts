@@ -148,6 +148,13 @@ export interface LlmResponseMeta {
   warning?: string;
 }
 
+export interface LlmUsageMeta {
+  promptTokens: number;
+  candidatesTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+}
+
 export interface ChamberLlmSettings {
   allowExternalAi: boolean;
   updatedAtMs: number;
@@ -182,4 +189,111 @@ export interface LlmSlotTestResult {
   modelFound?: boolean;
   availableModelsCount?: number;
   suggestedModels?: string[];
+}
+
+export interface VerifiedCitationRef {
+  id: string;
+  rawCitation: string;
+  articleNumber: string;
+  clauseHint?: string;
+  actHint?: string;
+  found: boolean;
+  matchedActTitle?: string;
+  matchedShortCode?: string;
+  matchedArticleLabel?: string;
+  matchedHeading?: string;
+  matchedContent?: string;
+}
+
+export type AiClaimVerdict = 'confirmed' | 'not_confirmed' | 'contradicts';
+
+export interface AiCitationCheckItem {
+  norm: string;
+  claim: string;
+  verdict: AiClaimVerdict;
+  comment: string;
+}
+
+export interface AiVerificationResult {
+  items: AiCitationCheckItem[];
+  meta?: LlmResponseMeta | null;
+  usage?: LlmUsageMeta | null;
+  message?: string;
+}
+
+export interface FollowupTurn {
+  id: string;
+  question: string;
+  answer: string;
+  meta?: LlmResponseMeta | null;
+  usage?: LlmUsageMeta | null;
+  verifiedCitations?: VerifiedCitationRef[];
+}
+
+export interface AuditLogEntry {
+  id: string;
+  chamberId: string;
+  uid: string;
+  userEmail: string;
+  userName?: string;
+  mode: string;
+  provider: string;
+  providerType: string;
+  model: string;
+  fallbackUsed: boolean;
+  externalUsed: boolean;
+  promptTokens: number;
+  cachedTokens: number;
+  candidatesTokens: number;
+  totalTokens: number;
+  createdAtMs: number;
+}
+
+export interface AuditLogsResponse {
+  entries: AuditLogEntry[];
+  persistent: boolean;
+}
+
+export type UsageStatusLevel = 'ok' | 'caution' | 'high' | 'stop';
+
+export interface UsageModelBreakdown {
+  model: string;
+  provider: string;
+  requests: number;
+  tokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+}
+
+export interface UsageTopRequest {
+  id: string;
+  timestampMs: number;
+  userEmail: string;
+  mode: string;
+  model: string;
+  provider: string;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+}
+
+export interface UsageSummaryResponse {
+  dateKey: string;
+  spentTokens: number;
+  budgetTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  spentRequests: number;
+  budgetRequests: number;
+  percent: number;
+  lastRequestTokens: number;
+  contextPercent: number;
+  quotaHit: boolean;
+  resetsAt: string;
+  persistent: boolean;
+  byModel: UsageModelBreakdown[];
+  topExpensiveRequests?: UsageTopRequest[];
 }

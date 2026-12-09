@@ -1,9 +1,12 @@
 import { isForbiddenPaidModel, loadLlmConfig, normalizeModelName } from './config';
 import {
   callGeminiProvider,
+  callGeminiStreamProvider,
   callOpenAiCompatibleProvider,
+  callOpenAiStreamProvider,
   classifyProviderError,
   estimateInputTokens,
+  ProviderStreamAbortedError,
   sanitizeTextForExternalProvider,
 } from './providers';
 import { isQuarantined, markQuarantined } from './quarantine';
@@ -12,6 +15,7 @@ import type {
   LlmConfig,
   LlmGenerateParams,
   LlmGenerateResult,
+  LlmStreamCallbacks,
   ProviderType,
 } from './types';
 
@@ -46,7 +50,9 @@ interface CandidateStep {
 export interface RouterDeps {
   config?: LlmConfig;
   callGemini?: typeof callGeminiProvider;
+  callGeminiStream?: typeof callGeminiStreamProvider;
   callOpenAi?: typeof callOpenAiCompatibleProvider;
+  callOpenAiStream?: typeof callOpenAiStreamProvider;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -197,6 +203,7 @@ export async function generateWithRouter(
   const attempted: string[] = [];
   const primaryCandidate = candidates[0];
   let hadAnyRateLimitOrQuota = false;
+  let hadGeminiRateLimit = false;
 
   for (const step of candidates) {
     if (isForbiddenPaidModel(step.model)) {
@@ -250,6 +257,7 @@ export async function generateWithRouter(
                 system: systemToSend,
                 prompt: promptToSend,
                 maxOutputTokens: params.maxOutputTokens,
+                temperature: params.temperature,
               })
             : await callGemini({
                 apiKey: step.apiKey || '',
@@ -258,6 +266,9 @@ export async function generateWithRouter(
                 prompt: promptToSend,
                 thinking: params.thinking,
                 maxOutputTokens: params.maxOutputTokens,
+                temperature: params.temperature,
+                responseMimeType: params.responseMimeType,
+                responseSchema: params.responseSchema,
               });
 
         const isPrimaryCandidate =
@@ -276,6 +287,7 @@ export async function generateWithRouter(
             externalUsed: step.providerType === 'openai-compatible',
             warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
             attempted,
+            hadRateLimit429: hadGeminiRateLimit,
           },
         };
       } catch (err) {
@@ -309,6 +321,9 @@ export async function generateWithRouter(
 
         if (classified.kind === 'rate_limit' || classified.kind === 'daily_quota') {
           hadAnyRateLimitOrQuota = true;
+          if (step.providerType === 'gemini' || step.providerType === 'gemini-backup') {
+            hadGeminiRateLimit = true;
+          }
           markQuarantined(step.quarantineKey, {
             isDaily: classified.kind === 'daily_quota',
             reason: classified.message,
@@ -319,6 +334,246 @@ export async function generateWithRouter(
         }
 
         // Transient error (500, 502, 503, timeout, empty output)
+        if (attemptIdx < step.retries) {
+          const delay =
+            DEFAULT_RETRY_DELAYS_MS[attemptIdx] ??
+            DEFAULT_RETRY_DELAYS_MS[DEFAULT_RETRY_DELAYS_MS.length - 1];
+          await sleep(delay);
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  const finalStatus = hadAnyRateLimitOrQuota ? 429 : 503;
+  const fallbackHint = !params.allowExternal
+    ? ' Внешние резервные нейросети отключены в настройках палаты.'
+    : '';
+
+  throw new LlmExhaustedError(
+    hadAnyRateLimitOrQuota
+      ? `Все доступные бесплатные модели временно исчерпали лимит (429). Подождите 1–15 минут.${fallbackHint}`
+      : `Не удалось получить ответ ни от основной, ни от резервных моделей.${fallbackHint}`,
+    finalStatus,
+    ownerWarnings,
+  );
+}
+
+export async function generateStreamWithRouter(
+  params: LlmGenerateParams,
+  callbacks: LlmStreamCallbacks,
+  deps: RouterDeps = {},
+): Promise<LlmGenerateResult> {
+  const config = deps.config || loadLlmConfig();
+  const callGeminiStream = deps.callGeminiStream || callGeminiStreamProvider;
+  const callOpenAiStream = deps.callOpenAiStream || callOpenAiStreamProvider;
+  const sleep = deps.sleep || defaultSleep;
+  const now = deps.now || Date.now;
+
+  const candidates = buildCandidates(config, params);
+  if (candidates.length === 0) {
+    throw new LlmExhaustedError(
+      'Ключ GEMINI_API_KEY не задан на сервере. Укажите его в переменных окружения.',
+      500,
+    );
+  }
+
+  const ownerWarnings: string[] = [];
+  const attempted: string[] = [];
+  const primaryCandidate = candidates[0];
+  let hadAnyRateLimitOrQuota = false;
+  let hadGeminiRateLimit = false;
+
+  for (const step of candidates) {
+    if (params.signal?.aborted) {
+      return {
+        text: '',
+        usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+        meta: {
+          provider: step.providerLabel,
+          providerType: step.providerType,
+          slot: step.slot?.slot,
+          model: step.model,
+          fallbackUsed: false,
+          externalUsed: step.providerType === 'openai-compatible',
+          warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+          attempted,
+        },
+        aborted: true,
+      };
+    }
+
+    if (isForbiddenPaidModel(step.model)) {
+      ownerWarnings.push(
+        `Модель ${step.model} запрещена в бесплатном режиме и была пропущена.`,
+      );
+      continue;
+    }
+
+    if (isQuarantined(step.quarantineKey, now())) {
+      continue;
+    }
+
+    let systemToSend = params.system;
+    let promptToSend = params.prompt;
+
+    if (step.providerType === 'openai-compatible' && step.slot) {
+      systemToSend = systemToSend
+        ? sanitizeTextForExternalProvider(systemToSend)
+        : undefined;
+      promptToSend = sanitizeTextForExternalProvider(promptToSend);
+
+      let estTokens = estimateInputTokens(systemToSend, promptToSend);
+      if (estTokens > step.slot.maxInputTokens && params.compactPromptBuilder) {
+        const compacted = params.compactPromptBuilder(step.slot.maxInputTokens);
+        if (compacted) {
+          systemToSend = compacted.system
+            ? sanitizeTextForExternalProvider(compacted.system)
+            : undefined;
+          promptToSend = sanitizeTextForExternalProvider(compacted.prompt);
+          estTokens = estimateInputTokens(systemToSend, promptToSend);
+        }
+      }
+
+      if (estTokens > step.slot.maxInputTokens) {
+        ownerWarnings.push(
+          `Слот ${step.providerLabel} пропущен: объём запроса (~${estTokens} токенов) превышает лимит слота (${step.slot.maxInputTokens}).`,
+        );
+        continue;
+      }
+    }
+
+    const totalAttemptsForStep = 1 + Math.max(0, step.retries);
+    for (let attemptIdx = 0; attemptIdx < totalAttemptsForStep; attemptIdx++) {
+      attempted.push(`${step.providerLabel}:${step.model}`);
+      let emittedAnyChunk = false;
+      const isPrimaryCandidate =
+        step.providerType === primaryCandidate.providerType &&
+        normalizeModelName(step.model) === normalizeModelName(primaryCandidate.model);
+
+      callbacks.onStart?.({
+        provider: step.providerLabel,
+        providerType: step.providerType,
+        model: step.model,
+      });
+
+      try {
+        const onText = (full: string, delta: string) => {
+          emittedAnyChunk = true;
+          callbacks.onChunk(full, delta);
+        };
+
+        const result =
+          step.providerType === 'openai-compatible' && step.slot
+            ? await callOpenAiStream({
+                slot: step.slot,
+                system: systemToSend,
+                prompt: promptToSend,
+                maxOutputTokens: params.maxOutputTokens,
+                temperature: params.temperature,
+                signal: params.signal,
+                onText,
+              })
+            : await callGeminiStream({
+                apiKey: step.apiKey || '',
+                model: step.model,
+                system: systemToSend,
+                prompt: promptToSend,
+                thinking: params.thinking,
+                maxOutputTokens: params.maxOutputTokens,
+                temperature: params.temperature,
+                responseMimeType: params.responseMimeType,
+                responseSchema: params.responseSchema,
+                signal: params.signal,
+                onText,
+              });
+
+        return {
+          text: result.text,
+          usage: result.usage,
+          meta: {
+            provider: step.providerLabel,
+            providerType: step.providerType,
+            slot: step.slot?.slot,
+            model: step.model,
+            fallbackUsed: !isPrimaryCandidate,
+            externalUsed: step.providerType === 'openai-compatible',
+            warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+            attempted,
+            hadRateLimit429: hadGeminiRateLimit,
+          },
+        };
+      } catch (err) {
+        if (err instanceof ProviderStreamAbortedError) {
+          return {
+            text: err.partialText,
+            usage: err.usage,
+            meta: {
+              provider: step.providerLabel,
+              providerType: step.providerType,
+              slot: step.slot?.slot,
+              model: step.model,
+              fallbackUsed: !isPrimaryCandidate,
+              externalUsed: step.providerType === 'openai-compatible',
+              warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+              attempted,
+              hadRateLimit429: hadGeminiRateLimit,
+            },
+            aborted: true,
+          };
+        }
+
+        const classified = classifyProviderError(err);
+
+        if (classified.kind === 'client_fatal') {
+          throw new LlmClientFatalError(
+            classified.status || 400,
+            formatFatalClientError(classified.status, classified.message),
+          );
+        }
+
+        if (classified.kind === 'billing_required') {
+          ownerWarnings.push(
+            `Модель ${step.model} требует платный тариф и пропущена.`,
+          );
+          markQuarantined(step.quarantineKey, {
+            isDaily: true,
+            reason: classified.message,
+            nowMs: now(),
+          });
+          break;
+        }
+
+        if (classified.kind === 'not_found') {
+          ownerWarnings.push(
+            `Модель ${step.model} не найдена (404). Проверьте имя модели в Secrets.`,
+          );
+          break;
+        }
+
+        if (classified.kind === 'rate_limit' || classified.kind === 'daily_quota') {
+          hadAnyRateLimitOrQuota = true;
+          if (step.providerType === 'gemini' || step.providerType === 'gemini-backup') {
+            hadGeminiRateLimit = true;
+          }
+          markQuarantined(step.quarantineKey, {
+            isDaily: classified.kind === 'daily_quota',
+            reason: classified.message,
+            nowMs: now(),
+          });
+          break;
+        }
+
+        // Only retry or switch if nothing was streamed yet to avoid mixed outputs
+        if (emittedAnyChunk) {
+          throw new LlmExhaustedError(
+            'Соединение прервалось во время генерации ответа. Повторите запрос или нажмите «Уточнить».',
+            503,
+            ownerWarnings,
+          );
+        }
+
         if (attemptIdx < step.retries) {
           const delay =
             DEFAULT_RETRY_DELAYS_MS[attemptIdx] ??

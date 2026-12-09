@@ -157,6 +157,12 @@ function mapThinkingLevel(
   return ThinkingLevel.MEDIUM;
 }
 
+export function supportsExplicitTemperature(model: string): boolean {
+  const normalized = normalizeModelName(model);
+  // Gemini 4 models recommend default sampling without temperature parameter
+  return !normalized.startsWith('gemini-4');
+}
+
 export async function callGeminiProvider(params: {
   apiKey: string;
   model: string;
@@ -164,6 +170,9 @@ export async function callGeminiProvider(params: {
   prompt: string;
   thinking?: ThinkingPreference;
   maxOutputTokens?: number;
+  temperature?: number;
+  responseMimeType?: string;
+  responseSchema?: unknown;
 }): Promise<ProviderCallResult> {
   const ai = new GoogleGenAI({
     apiKey: params.apiKey,
@@ -186,6 +195,19 @@ export async function callGeminiProvider(params: {
   }
   if (typeof params.maxOutputTokens === 'number' && params.maxOutputTokens > 0) {
     config.maxOutputTokens = params.maxOutputTokens;
+  }
+  if (
+    typeof params.temperature === 'number' &&
+    Number.isFinite(params.temperature) &&
+    supportsExplicitTemperature(params.model)
+  ) {
+    config.temperature = params.temperature;
+  }
+  if (params.responseMimeType) {
+    config.responseMimeType = params.responseMimeType;
+  }
+  if (params.responseSchema) {
+    config.responseSchema = params.responseSchema as NonNullable<typeof config.responseSchema>;
   }
 
   const response = await ai.models.generateContent({
@@ -218,6 +240,128 @@ export async function callGeminiProvider(params: {
   };
 }
 
+export class ProviderStreamAbortedError extends Error {
+  partialText: string;
+  usage: LlmUsage;
+  constructor(partialText: string, usage: LlmUsage) {
+    super('STREAM_ABORTED');
+    this.partialText = partialText;
+    this.usage = usage;
+  }
+}
+
+export async function callGeminiStreamProvider(params: {
+  apiKey: string;
+  model: string;
+  system?: string;
+  prompt: string;
+  thinking?: ThinkingPreference;
+  maxOutputTokens?: number;
+  temperature?: number;
+  responseMimeType?: string;
+  responseSchema?: unknown;
+  signal?: AbortSignal;
+  onText?: (fullText: string, delta: string) => void;
+}): Promise<ProviderCallResult & { aborted?: boolean }> {
+  const ai = new GoogleGenAI({
+    apiKey: params.apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const mappedThinking = mapThinkingLevel(params.model, params.thinking);
+  const config: NonNullable<
+    Parameters<GoogleGenAI['models']['generateContentStream']>[0]['config']
+  > = {};
+  if (params.system) {
+    config.systemInstruction = params.system;
+  }
+  if (mappedThinking) {
+    config.thinkingConfig = { thinkingLevel: mappedThinking };
+  }
+  if (typeof params.maxOutputTokens === 'number' && params.maxOutputTokens > 0) {
+    config.maxOutputTokens = params.maxOutputTokens;
+  }
+  if (
+    typeof params.temperature === 'number' &&
+    Number.isFinite(params.temperature) &&
+    supportsExplicitTemperature(params.model)
+  ) {
+    config.temperature = params.temperature;
+  }
+  if (params.responseMimeType) {
+    config.responseMimeType = params.responseMimeType;
+  }
+  if (params.responseSchema) {
+    config.responseSchema = params.responseSchema as NonNullable<typeof config.responseSchema>;
+  }
+  if (params.signal) {
+    config.abortSignal = params.signal;
+  }
+
+  const stream = await ai.models.generateContentStream({
+    model: params.model,
+    contents: params.prompt,
+    config,
+  });
+
+  let accumulated = '';
+  let promptTokens = 0;
+  let candidatesTokens = 0;
+  let cachedTokens = 0;
+  let totalTokens = 0;
+  let aborted = false;
+
+  try {
+    for await (const chunk of stream) {
+      if (params.signal?.aborted) {
+        aborted = true;
+        break;
+      }
+      const delta = typeof chunk.text === 'string' ? chunk.text : '';
+      if (delta) {
+        accumulated += delta;
+        params.onText?.(accumulated, delta);
+      }
+      if (chunk.usageMetadata) {
+        promptTokens = Number(chunk.usageMetadata.promptTokenCount || promptTokens);
+        candidatesTokens = Number(chunk.usageMetadata.candidatesTokenCount || candidatesTokens);
+        cachedTokens = Number(chunk.usageMetadata.cachedContentTokenCount || cachedTokens);
+        totalTokens = Number(
+          chunk.usageMetadata.totalTokenCount || promptTokens + candidatesTokens,
+        );
+      }
+    }
+  } catch (err) {
+    if (params.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      aborted = true;
+    } else {
+      throw err;
+    }
+  }
+
+  const usage: LlmUsage = {
+    promptTokens,
+    candidatesTokens,
+    cachedTokens,
+    totalTokens: totalTokens || promptTokens + candidatesTokens,
+  };
+
+  if (aborted) {
+    throw new ProviderStreamAbortedError(accumulated, usage);
+  }
+
+  const text = accumulated.trim();
+  if (!text) {
+    throw new Error('EMPTY_MODEL_RESPONSE');
+  }
+
+  return { text, usage };
+}
+
 export class HttpStatusError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -232,11 +376,19 @@ export async function callOpenAiCompatibleProvider(
     system?: string;
     prompt: string;
     maxOutputTokens?: number;
+    temperature?: number;
     timeoutMs?: number;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ProviderCallResult> {
-  const { slot, system, prompt, maxOutputTokens, timeoutMs = 45_000 } = params;
+  const {
+    slot,
+    system,
+    prompt,
+    maxOutputTokens,
+    temperature = 0.2,
+    timeoutMs = 45_000,
+  } = params;
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
     messages.push({ role: 'system', content: system });
@@ -246,7 +398,7 @@ export async function callOpenAiCompatibleProvider(
   const body: Record<string, unknown> = {
     model: slot.model,
     messages,
-    temperature: 0.2,
+    temperature,
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
@@ -329,6 +481,190 @@ export async function callOpenAiCompatibleProvider(
       candidatesTokens,
       cachedTokens: 0,
       totalTokens,
+    },
+  };
+}
+
+export async function callOpenAiStreamProvider(
+  params: {
+    slot: ExternalSlotConfig;
+    system?: string;
+    prompt: string;
+    maxOutputTokens?: number;
+    temperature?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    onText?: (fullText: string, delta: string) => void;
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderCallResult> {
+  const {
+    slot,
+    system,
+    prompt,
+    maxOutputTokens,
+    temperature = 0.2,
+    timeoutMs = 55_000,
+    signal,
+    onText,
+  } = params;
+  const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
+  if (system && system.trim()) {
+    messages.push({ role: 'system', content: system });
+  }
+  messages.push({ role: 'user', content: prompt });
+
+  const body: Record<string, unknown> = {
+    model: slot.model,
+    messages,
+    temperature,
+    stream: true,
+  };
+  if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
+    body.max_tokens = maxOutputTokens;
+  }
+
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
+
+  const response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${slot.apiKey}`,
+    },
+    body: JSON.stringify(body),
+    signal: combinedSignal,
+  });
+
+  if (!response.ok) {
+    let errDetail = `HTTP ${response.status}`;
+    try {
+      const textBody = await response.text();
+      if (textBody) errDetail = textBody.slice(0, 300);
+    } catch {
+      // ignore
+    }
+    throw new HttpStatusError(response.status, `${slot.name}: ${errDetail}`);
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('text/event-stream') || !response.body) {
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
+    const rawContent = payload.choices?.[0]?.message?.content || '';
+    const text = stripThinkBlocks(rawContent);
+    if (!text) throw new Error(`${slot.name}: модель вернула пустой ответ`);
+    onText?.(text, text);
+    const promptTokens = Number(payload.usage?.prompt_tokens || 0);
+    const candidatesTokens = Number(payload.usage?.completion_tokens || 0);
+    return {
+      text,
+      usage: {
+        promptTokens,
+        candidatesTokens,
+        cachedTokens: 0,
+        totalTokens: Number(payload.usage?.total_tokens || promptTokens + candidatesTokens),
+      },
+    };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let rawAccumulated = '';
+  let emittedLength = 0;
+  let promptTokens = 0;
+  let candidatesTokens = 0;
+  let totalTokens = 0;
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        throw new ProviderStreamAbortedError(stripThinkBlocks(rawAccumulated), {
+          promptTokens,
+          candidatesTokens,
+          cachedTokens: 0,
+          totalTokens: totalTokens || promptTokens + candidatesTokens,
+        });
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const dataPart = line.slice(5).trim();
+        if (!dataPart || dataPart === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(dataPart) as {
+            choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+          };
+          const piece =
+            parsed.choices?.[0]?.delta?.content ??
+            parsed.choices?.[0]?.message?.content ??
+            '';
+          if (piece) {
+            rawAccumulated += piece;
+            const trimmedStart = rawAccumulated.trimStart();
+            // Do not emit partial <think> reasoning block until it completes
+            const insideLeadingThink =
+              trimmedStart.toLowerCase().startsWith('<think>') &&
+              !trimmedStart.toLowerCase().includes('</think>');
+            if (!insideLeadingThink) {
+              const cleanSoFar = stripThinkBlocks(rawAccumulated);
+              if (cleanSoFar.length > emittedLength) {
+                const delta = cleanSoFar.slice(emittedLength);
+                emittedLength = cleanSoFar.length;
+                onText?.(cleanSoFar, delta);
+              }
+            }
+          }
+          if (parsed.usage) {
+            promptTokens = Number(parsed.usage.prompt_tokens || promptTokens);
+            candidatesTokens = Number(parsed.usage.completion_tokens || candidatesTokens);
+            totalTokens = Number(
+              parsed.usage.total_tokens || promptTokens + candidatesTokens,
+            );
+          }
+        } catch {
+          // Skip malformed SSE delta frame
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof ProviderStreamAbortedError) throw err;
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw new ProviderStreamAbortedError(stripThinkBlocks(rawAccumulated), {
+        promptTokens,
+        candidatesTokens,
+        cachedTokens: 0,
+        totalTokens: totalTokens || promptTokens + candidatesTokens,
+      });
+    }
+    throw err;
+  }
+
+  const finalText = stripThinkBlocks(rawAccumulated);
+  if (!finalText) {
+    throw new Error(`${slot.name}: модель вернула пустой ответ`);
+  }
+
+  return {
+    text: finalText,
+    usage: {
+      promptTokens,
+      candidatesTokens,
+      cachedTokens: 0,
+      totalTokens: totalTokens || promptTokens + candidatesTokens,
     },
   };
 }
