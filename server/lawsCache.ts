@@ -4,7 +4,7 @@ import { parseLegislationText, reconstructTextFromChunks } from '../src/utils/le
 import type { EditionStatus, HierarchyLevel, LawAct } from '../src/types/legal';
 import { getAdminFirestore } from './firebaseAdmin';
 
-export const CHAMBER_ACTS_CACHE_TTL_MS = 5 * 60 * 1000;
+export const CHAMBER_ACTS_CACHE_TTL_MS = 10 * 60 * 1000;
 
 interface FirebaseClientConfig {
   projectId: string;
@@ -32,6 +32,28 @@ export interface CachedChamberEntry {
 }
 
 const chamberActsCache = new Map<string, CachedChamberEntry>();
+// Share one cold-cache refresh between concurrent requests for the same chamber.
+const chamberActsInFlight = new Map<string, Promise<LawAct[]>>();
+// Prevent an older refresh from overwriting a cache invalidated by a write.
+const chamberActsGeneration = new Map<string, number>();
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index]);
+    }
+  }));
+  return results;
+}
 
 let cachedFbConfig: FirebaseClientConfig | null = null;
 
@@ -191,12 +213,18 @@ export interface ActsCacheDeps {
 export function invalidateChamberActsCache(chamberId?: string): void {
   if (chamberId) {
     const existing = chamberActsCache.get(chamberId);
-    if (existing) {
-      existing.dirty = true;
-    }
-  } else {
-    chamberActsCache.clear();
+    if (existing) existing.dirty = true;
+    chamberActsGeneration.set(chamberId, (chamberActsGeneration.get(chamberId) || 0) + 1);
+    chamberActsInFlight.delete(chamberId);
+    return;
   }
+
+  const chamberIds = new Set([...chamberActsCache.keys(), ...chamberActsInFlight.keys()]);
+  for (const id of chamberIds) {
+    chamberActsGeneration.set(id, (chamberActsGeneration.get(id) || 0) + 1);
+  }
+  chamberActsCache.clear();
+  chamberActsInFlight.clear();
 }
 
 export function getChamberActsCacheEntry(chamberId: string): CachedChamberEntry | undefined {
@@ -208,106 +236,84 @@ export async function getChamberActsCached(
   idToken: string,
   deps: ActsCacheDeps = {},
 ): Promise<LawAct[]> {
-  if (!chamberId || !/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) {
-    return [];
-  }
+  if (!chamberId || !/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) return [];
 
   const now = deps.now || Date.now;
   const currentMs = now();
   const cached = chamberActsCache.get(chamberId);
-
-  if (
-    cached &&
-    !cached.dirty &&
-    currentMs - cached.fetchedAtMs < CHAMBER_ACTS_CACHE_TTL_MS
-  ) {
+  if (cached && !cached.dirty && currentMs - cached.fetchedAtMs < CHAMBER_ACTS_CACHE_TTL_MS) {
     return cached.acts;
   }
 
-  const listActs =
-    deps.listActDocs ||
+  const pending = chamberActsInFlight.get(chamberId);
+  if (pending) return pending;
+
+  const generation = chamberActsGeneration.get(chamberId) || 0;
+  const listActs = deps.listActDocs ||
     ((cId, token) => listFirestoreDocumentsPaginated(token, `chambers/${cId}/acts`));
-  const listChunks =
-    deps.listChunkDocs ||
-    ((cId, actId, token) =>
-      listFirestoreDocumentsPaginated(token, `chambers/${cId}/acts/${actId}/chunks`));
+  const listChunks = deps.listChunkDocs ||
+    ((cId, actId, token) => listFirestoreDocumentsPaginated(token, `chambers/${cId}/acts/${actId}/chunks`));
 
-  const actDocs = await listActs(chamberId, idToken);
-  const prevById = new Map<string, LawAct>();
-  if (cached) {
-    for (const act of cached.acts) {
-      prevById.set(act.id, act);
-    }
-  }
+  const refreshPromise = (async (): Promise<LawAct[]> => {
+    const actDocs = await listActs(chamberId, idToken);
+    const prevById = new Map<string, LawAct>();
+    if (cached) for (const act of cached.acts) prevById.set(act.id, act);
 
-  const nextActs: LawAct[] = [];
-  const nextSignatures = new Map<string, string>();
+    const nextSignatures = new Map<string, string>();
+    const loadedActs = await mapWithConcurrency(actDocs, 4, async (actDoc) => {
+      const actId = extractDocIdFromName(actDoc.name);
+      if (!actId) return null;
+      const sig = getActUpdatedAtSignature(actDoc);
+      nextSignatures.set(actId, sig);
+      const prevSig = cached?.updatedAtSignatures.get(actId);
+      const prevAct = prevById.get(actId);
+      if (prevAct && prevSig !== undefined && prevSig === sig && sig !== '') return prevAct;
 
-  for (const actDoc of actDocs) {
-    const actId = extractDocIdFromName(actDoc.name);
-    if (!actId) continue;
+      const fields = actDoc.fields || {};
+      const chunkDocs = await listChunks(chamberId, actId, idToken);
+      const rawChunks = chunkDocs.map((chunk) => ({
+        chunkIndex: Number(chunk.fields?.chunkIndex?.integerValue ?? 0),
+        content: String(chunk.fields?.content?.stringValue ?? ''),
+      }));
+      const fullText = reconstructTextFromChunks(rawChunks);
+      const articles = parseLegislationText(fullText);
+      const hLevel = Number(fields.hierarchyLevel?.integerValue ?? 3);
+      const hierarchyLevel = (hLevel >= 1 && hLevel <= 8 ? hLevel : 3) as HierarchyLevel;
+      const statusRaw = String(fields.editionStatus?.stringValue ?? 'unverified');
+      const editionStatus: EditionStatus = statusRaw === 'active' || statusRaw === 'archived' ? statusRaw : 'unverified';
 
-    const sig = getActUpdatedAtSignature(actDoc);
-    nextSignatures.set(actId, sig);
-
-    const prevSig = cached?.updatedAtSignatures.get(actId);
-    const prevAct = prevById.get(actId);
-
-    // Reuse parsed act & chunk text if updatedAt has not changed
-    if (prevAct && prevSig !== undefined && prevSig === sig && sig !== '') {
-      nextActs.push(prevAct);
-      continue;
-    }
-
-    const fields = actDoc.fields || {};
-    const chunkDocs = await listChunks(chamberId, actId, idToken);
-    const rawChunks = chunkDocs.map((c) => ({
-      chunkIndex: Number(c.fields?.chunkIndex?.integerValue ?? 0),
-      content: String(c.fields?.content?.stringValue ?? ''),
-    }));
-    const fullText = reconstructTextFromChunks(rawChunks);
-    const articles = parseLegislationText(fullText);
-
-    const hLevel = Number(fields.hierarchyLevel?.integerValue ?? 3);
-    const hierarchyLevel = (hLevel >= 1 && hLevel <= 8 ? hLevel : 3) as HierarchyLevel;
-    const statusRaw = String(fields.editionStatus?.stringValue ?? 'unverified');
-    const editionStatus: EditionStatus =
-      statusRaw === 'active' || statusRaw === 'archived' ? statusRaw : 'unverified';
-
-    nextActs.push({
-      id: actId,
-      chamberId,
-      title: String(fields.title?.stringValue || 'Без названия'),
-      shortCode: String(fields.shortCode?.stringValue || 'НПА'),
-      hierarchyLevel,
-      editionDate: String(fields.editionDate?.stringValue || 'Не указана'),
-      editionStatus,
-      articleCount: articles.length,
-      charCount: fullText.length,
-      chunkCount: Number(fields.chunkCount?.integerValue ?? rawChunks.length) || 1,
-      fullText,
-      articles,
-      authorId: String(fields.authorId?.stringValue || ''),
-      createdAtMs: parseTimestampToMs(
-        fields.createdAt?.timestampValue || actDoc.createTime,
-      ),
-      updatedAtMs: parseTimestampToMs(sig),
+      return {
+        id: actId, chamberId,
+        title: String(fields.title?.stringValue || 'Без названия'),
+        shortCode: String(fields.shortCode?.stringValue || 'НПА'),
+        hierarchyLevel,
+        editionDate: String(fields.editionDate?.stringValue || 'Не указана'),
+        editionStatus,
+        articleCount: articles.length,
+        charCount: fullText.length,
+        chunkCount: Number(fields.chunkCount?.integerValue ?? rawChunks.length) || 1,
+        fullText, articles,
+        authorId: String(fields.authorId?.stringValue || ''),
+        createdAtMs: parseTimestampToMs(fields.createdAt?.timestampValue || actDoc.createTime),
+        updatedAtMs: parseTimestampToMs(sig),
+      } satisfies LawAct;
     });
-  }
 
-  nextActs.sort((a, b) => {
-    if (a.hierarchyLevel !== b.hierarchyLevel) {
-      return a.hierarchyLevel - b.hierarchyLevel;
+    const nextActs = loadedActs.filter((act): act is LawAct => act !== null);
+    nextActs.sort((a, b) => a.hierarchyLevel !== b.hierarchyLevel
+      ? a.hierarchyLevel - b.hierarchyLevel
+      : a.id.localeCompare(b.id));
+
+    if ((chamberActsGeneration.get(chamberId) || 0) === generation) {
+      chamberActsCache.set(chamberId, { acts: nextActs, updatedAtSignatures: nextSignatures, fetchedAtMs: now(), dirty: false });
     }
-    return a.id.localeCompare(b.id);
-  });
+    return nextActs;
+  })();
 
-  chamberActsCache.set(chamberId, {
-    acts: nextActs,
-    updatedAtSignatures: nextSignatures,
-    fetchedAtMs: currentMs,
-    dirty: false,
-  });
-
-  return nextActs;
+  chamberActsInFlight.set(chamberId, refreshPromise);
+  try {
+    return await refreshPromise;
+  } finally {
+    if (chamberActsInFlight.get(chamberId) === refreshPromise) chamberActsInFlight.delete(chamberId);
+  }
 }
