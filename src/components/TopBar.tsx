@@ -52,7 +52,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 bg-white dark:bg-[#19191D] border-b border-slate-200 dark:border-[#2A2A32]">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+      <div className={`${activeTab === 'workbench' ? 'w-full max-w-none' : 'max-w-[1360px] mx-auto'} px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4`}>
         <button
           type="button"
           onClick={() => onSelectTab(firstTab)}
