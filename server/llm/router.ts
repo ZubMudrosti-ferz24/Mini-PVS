@@ -170,6 +170,7 @@ function buildCandidates(
         { model: config.modelCheck, primaryRetries: 1 },
         { model: config.modelFallback, primaryRetries: 0 },
       ]);
+      return steps; // Preserve the explicit different-provider requirement.
     } else {
       addGeminiSteps([
         { model: config.modelCheck, primaryRetries: 1 },
