@@ -294,7 +294,11 @@ function AppContent() {
     actsLoadedForChamberRef.current = chamber.id;
     setSyncLoading(true);
 
-    void fetchChamberActs(chamber.id)
+    void (async () => {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Сессия авторизации истекла. Войдите повторно.');
+      return fetchChamberActs(chamber.id, idToken);
+    })()
       .then((loadedActs) => {
         if (!cancelled) setActs(loadedActs);
       })
