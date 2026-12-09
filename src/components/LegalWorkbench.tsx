@@ -972,7 +972,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="lg:col-span-4 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 flex flex-col justify-between gap-4"
+          className="lg:col-span-5 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -1246,7 +1246,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         </form>
 
         {/* Right: Output Document Sheet */}
-        <div className="lg:col-span-8 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 sm:p-6 flex flex-col justify-between h-[540px] min-h-[540px] max-h-[540px]">
+        <div className="lg:col-span-7 bg-white dark:bg-[#1B1B20] border border-slate-200 dark:border-[#2A2A33] rounded-lg p-5 sm:p-6 flex flex-col min-h-0 h-full">
           <div className="flex flex-col flex-1 min-h-0">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-[#2A2A33]">
               <div>
