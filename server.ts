@@ -592,6 +592,93 @@ app.delete('/api/chambers/:chamberId/cases/:caseId', async (req, res) => {
   }
 });
 
+app.get('/api/chambers/:chamberId/settings/:settingId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверные настройки палаты недоступны.' }); return; }
+  const settingId = req.params.settingId;
+  const permission = settingId === 'charter' ? 'viewCharter' : settingId === 'llm' ? 'fullOwner' : '';
+  if (!permission) { res.status(404).json({ error: 'Настройка не найдена.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, permission, permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет доступа к настройкам этой палаты.' }); return; }
+    const snap = await db.doc(`chambers/${chamberId}/settings/${settingId}`).get();
+    const data = snap.data() || {};
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (settingId === 'charter') {
+      res.json({ charter: snap.exists ? {
+        mode: ['custom_replace', 'custom_append'].includes(String(data.mode)) ? data.mode : 'default',
+        title: String(data.title || 'Пользовательский регламент'),
+        content: String(data.content || '').slice(0, 80_000),
+        updatedAtMs: timestampToMillis(data.updatedAt),
+      } : null });
+    } else {
+      res.json({ settings: {
+        allowExternalAi: snap.exists && data.allowExternalAi === true,
+        updatedAtMs: timestampToMillis(data.updatedAt),
+      } });
+    }
+  } catch (error) {
+    console.error('Failed to load chamber settings:', error);
+    res.status(503).json({ error: 'Не удалось загрузить настройки палаты.' });
+  }
+});
+
+app.put('/api/chambers/:chamberId/settings/:settingId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверные настройки палаты недоступны.' }); return; }
+  const settingId = req.params.settingId;
+  const permission = settingId === 'charter' ? 'editCharter' : settingId === 'llm' ? 'fullOwner' : '';
+  if (!permission) { res.status(404).json({ error: 'Настройка не найдена.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, permission, permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет прав на изменение настроек этой палаты.' }); return; }
+    const ref = db.doc(`chambers/${chamberId}/settings/${settingId}`);
+    const existing = await ref.get();
+    const previous = existing.data() || {};
+    const now = new Date();
+    if (settingId === 'charter') {
+      const body = req.body || {};
+      if (!['default', 'custom_replace', 'custom_append'].includes(body.mode)
+        || typeof body.content !== 'string' || body.content.length > 80_000
+        || typeof body.title !== 'string' || body.title.length > 160) {
+        res.status(400).json({ error: 'Некорректные данные регламента.' }); return;
+      }
+      const charter = {
+        chamberId, mode: body.mode, title: body.title.trim() || 'Пользовательский регламент',
+        content: body.content, authorId: access.uid,
+        createdAt: existing.exists ? previous.createdAt : now, updatedAt: now,
+      };
+      await ref.set(charter);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ charter: { mode: charter.mode, title: charter.title, content: charter.content, updatedAtMs: now.getTime() } });
+      return;
+    }
+    if (typeof req.body?.allowExternalAi !== 'boolean') {
+      res.status(400).json({ error: 'Некорректное значение настройки ИИ.' }); return;
+    }
+    const settings = {
+      chamberId, allowExternalAi: req.body.allowExternalAi, authorId: access.uid,
+      createdAt: existing.exists ? previous.createdAt : now, updatedAt: now,
+    };
+    await ref.set(settings);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ settings: { allowExternalAi: settings.allowExternalAi, updatedAtMs: now.getTime() } });
+  } catch (error) {
+    console.error('Failed to update chamber settings:', error);
+    res.status(503).json({ error: 'Не удалось сохранить настройки палаты.' });
+  }
+});
+
 app.get('/api/chambers/acts', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
