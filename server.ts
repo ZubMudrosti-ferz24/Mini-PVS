@@ -58,6 +58,7 @@ import {
 } from './server/llm';
 import {
   getAdminFirestore,
+  isAdminFirestoreConfigured,
   readAuditLogsForChamber,
   writeAuditLogEntry,
 } from './server/firebaseAdmin';
