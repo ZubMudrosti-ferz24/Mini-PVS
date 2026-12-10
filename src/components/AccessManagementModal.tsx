@@ -402,7 +402,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-50"
                 >
                   <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  {isBusy ? 'Сохранение...' : 'Одобрить доступ'}
+                  {isBusy ? 'Сохранение...' : record.status === 'blocked' ? 'Разблокировать' : 'Одобрить доступ'}
                 </button>
               ) : (
                 <button
