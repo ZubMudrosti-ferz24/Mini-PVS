@@ -2,7 +2,12 @@ import {createRoot} from 'react-dom/client';
 import './index.css';
 import { apiFetch } from './platform/apiTransport';
 import { initializeNativePlatform } from './platform/nativeBridge';
-import { initializeNativeLifecycle, isNetworkOnline } from './platform/nativeLifecycle';
+import {
+  initializeNativeLifecycle,
+  isDeviceNetworkConnected,
+  isNetworkOnline,
+  setApiReachable,
+} from './platform/nativeLifecycle';
 
 declare global {
   interface Window {
@@ -28,7 +33,7 @@ async function waitForBackend(): Promise<boolean> {
   const maxAttempts = 4;
 
   while (attempt < maxAttempts) {
-    if (!isNetworkOnline()) return false;
+    if (!isDeviceNetworkConnected()) return false;
     attempt += 1;
     setBootMessage(
       attempt === 1
@@ -56,11 +61,44 @@ async function waitForBackend(): Promise<boolean> {
       window.clearTimeout(requestTimeout);
     }
 
-    if (!isNetworkOnline() || attempt >= maxAttempts) return false;
+    if (!isDeviceNetworkConnected() || attempt >= maxAttempts) return false;
     await wait(delay);
     delay = Math.min(Math.round(delay * 1.35), 12_000);
   }
   return false;
+}
+
+function startBackendHealthMonitor(): void {
+  let checking = false;
+  const check = async () => {
+    if (checking) return;
+    if (!isDeviceNetworkConnected()) {
+      setApiReachable(false);
+      return;
+    }
+    checking = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 7000);
+    try {
+      const response = await apiFetch('/api/health', {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'omit',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      const payload = await response.json().catch(() => null) as { ok?: boolean } | null;
+      setApiReachable(response.ok && payload?.ok === true);
+    } catch {
+      setApiReachable(false);
+    } finally {
+      window.clearTimeout(timeout);
+      checking = false;
+    }
+  };
+
+  void check();
+  window.setInterval(() => { void check(); }, 15_000);
 }
 
 async function startApplication() {
@@ -68,6 +106,7 @@ async function startApplication() {
   await initializeNativePlatform();
   await initializeNativeLifecycle();
   const backendReady = await waitForBackend();
+  setApiReachable(backendReady);
 
   setBootMessage(backendReady
     ? 'Сервер доступен. Загружаем интерфейс Mini-PVS…'
@@ -77,6 +116,7 @@ async function startApplication() {
 
   window.__MINIPVS_BOOTED__ = true;
   bootScreen?.remove();
+  startBackendHealthMonitor();
 }
 
 void startApplication().catch(() => {
