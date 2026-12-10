@@ -77,6 +77,7 @@ import {
   removeUserDevice,
   revokeAllUserSessions,
   revokeUserSession,
+  verifyUserSession,
 } from './server/sessionService';
 
 const app = express();
@@ -109,6 +110,19 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+async function requireCurrentSession(
+  uid: string,
+  rawSessionId: unknown,
+  res: express.Response,
+): Promise<boolean> {
+  const valid = await verifyUserSession(uid, rawSessionId).catch(() => false);
+  if (!valid) {
+    res.status(401).json({ error: 'Сессия устройства завершена или отозвана. Выполните повторный вход.' });
+    return false;
+  }
+  return true;
+}
+
 app.post('/api/auth/session', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
@@ -124,17 +138,16 @@ app.post('/api/auth/session', async (req, res) => {
 app.get('/api/auth/session', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   const session = await getSessionDetails(access.uid, req.headers['x-mini-pvs-session']);
-  if (!session || session.status !== 'active') {
-    res.status(401).json({ error: 'Сессия устройства завершена. Выполните повторный вход.' });
-    return;
-  }
+  if (!session || session.status !== 'active') return;
   res.setHeader('Cache-Control', 'private, no-store');
   res.json({ ok: true, session });
 });
 app.get('/api/auth/devices', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   try {
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ devices: await listUserDevices(access.uid) });
@@ -144,6 +157,7 @@ app.get('/api/auth/devices', async (req, res) => {
 app.delete('/api/auth/devices/:deviceId', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   try { await removeUserDevice(access.uid, req.params.deviceId); res.json({ ok: true }); }
   catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось удалить устройство.' }); }
 });
@@ -151,13 +165,15 @@ app.delete('/api/auth/devices/:deviceId', async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
-  try { await revokeUserSession(access.uid, req.body?.sessionId); res.json({ ok: true }); }
+  if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
+  try { await revokeUserSession(access.uid, req.headers['x-mini-pvs-session']); res.json({ ok: true }); }
   catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
 });
 
 app.post('/api/auth/logout-all', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   try { await revokeAllUserSessions(access.uid); res.json({ ok: true }); }
   catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
 });
