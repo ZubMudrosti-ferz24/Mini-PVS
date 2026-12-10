@@ -20,7 +20,7 @@ import {
   type CollectionReference,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { authenticatedApiFetch } from './sessionClient';
 import { collectPaginatedDocs } from '../utils/pagination';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
@@ -390,10 +390,15 @@ export function subscribeMyAccessRequest(
 }
 
 export function subscribeAllAccessRequests(
+  chamberId: string,
   onUpdate: (records: AccessRequestRecord[]) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  const q = query(collection(db, 'accessRequests'), limit(100));
+  const base = collection(db, 'accessRequests');
+  const isPrimaryOwner = isPrimaryOwnerEmail(auth.currentUser?.email);
+  const q = isPrimaryOwner
+    ? query(base, limit(100))
+    : query(base, where('chamberId', 'in', ['', chamberId]), limit(100));
   return onSnapshot(
     q,
     (snap) => {
