@@ -12,7 +12,7 @@ export type ThemeMode = 'dark' | 'light';
 
 export type CharterMode = 'default' | 'custom_replace' | 'custom_append';
 
-export type AccessStatus = 'pending' | 'approved' | 'rejected';
+export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'blocked';
 
 export interface UserPermissions {
   fullOwner: boolean;
