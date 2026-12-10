@@ -54,6 +54,18 @@ import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
 import { DeviceManagementModal } from './components/DeviceManagementModal';
 
+function isTransientConnectionError(error: unknown): boolean {
+  const candidate = error as { code?: unknown; message?: unknown } | null;
+  const code = typeof candidate?.code === 'string' ? candidate.code.toLowerCase() : '';
+  const message = error instanceof Error ? error.message.toLowerCase() : String(candidate?.message || '').toLowerCase();
+  return [
+    'unavailable',
+    'deadline-exceeded',
+    'network-request-failed',
+    'auth/network-request-failed',
+  ].includes(code) || /failed to fetch|network error|network request failed|connection|соединени|временно недоступ|502|503|504/i.test(message);
+}
+
 const THEME_STORAGE_KEY = 'vs_orlando_theme_v1';
 
 function getInitialTheme(): ThemeMode {
@@ -82,6 +94,7 @@ function AppContent() {
   chamberRef.current = chamber;
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [serviceRecovering, setServiceRecovering] = useState(false);
   const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [deviceModalOpen, setDeviceModalOpen] = useState(false);
 
@@ -147,18 +160,33 @@ function AppContent() {
       }
       setAccessRecord(session.access);
       setChamber(session.chamber);
+      setServiceRecovering(false);
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось проверить статус доступа.',
-      );
-      setAccessRecord(null);
-      setChamber(null);
+      if (isTransientConnectionError(err)) {
+        setServiceRecovering(true);
+        setAuthError('');
+      } else {
+        setServiceRecovering(false);
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось проверить статус доступа.',
+        );
+        setAccessRecord(null);
+        setChamber(null);
+      }
     } finally {
       setAccessLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!serviceRecovering || !user || accessLoading) return;
+    const retryTimer = window.setTimeout(() => {
+      void loadSession(user);
+    }, 7000);
+    return () => window.clearTimeout(retryTimer);
+  }, [serviceRecovering, user, accessLoading, loadSession]);
 
   // Resolve user access when auth state changes
   useEffect(() => {
@@ -573,6 +601,23 @@ function AppContent() {
     },
     [user, chamber],
   );
+
+  if (serviceRecovering) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-[#101014] text-white px-6">
+        <div className="w-full max-w-md rounded-2xl border border-[#2B2B35] bg-[#1B1B22] p-8 text-center shadow-2xl">
+          <div className="mb-8 font-mono text-xl font-bold tracking-[0.16em]">M<span className="text-[#E11D67]">·</span>PVS</div>
+          <div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-[3px] border-[#383842] border-t-[#E11D67]" />
+          <h1 className="mb-2 text-xl font-bold">Восстанавливаем соединение</h1>
+          <p className="text-sm leading-6 text-[#A1A1AA]">Сервер временно недоступен или перезапускается. Mini-PVS автоматически повторит подключение, не закрывайте страницу.</p>
+          <div className="mt-7 h-1 overflow-hidden rounded-full bg-[#30303A]">
+            <div className="h-full w-2/5 animate-pulse rounded-full bg-[#E11D67]" />
+          </div>
+          <p className="mt-4 text-xs text-[#71717A]">Следующая проверка через несколько секунд</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!authReady || !user || accessLoading || !isApprovedPortal || !chamber) {
     return (
