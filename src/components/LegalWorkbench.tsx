@@ -55,7 +55,6 @@ import { LegalOutputRenderer } from './LegalOutputRenderer';
 interface LegalWorkbenchProps {
   chamberId: string;
   acts: LawAct[];
-  fallbackActs?: LawAct[];
   actsReady: boolean;
   charter: CharterConfig;
   selectedCase: LegalCaseRecord | null;
@@ -107,7 +106,6 @@ const MODE_OPTIONS: Array<{ id: AnalysisMode; label: string }> = [
 export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   chamberId,
   acts,
-  fallbackActs,
   actsReady,
   charter,
   selectedCase,
@@ -572,7 +570,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           answerText: targetText,
           writerProvider: writerProvider || '',
           isAutoStrict,
-          ...(fallbackActs ? { fallbackActs } : {}),
         }),
       });
       const data = await response.json();
@@ -647,8 +644,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           isDocumentImport,
           extraNotes,
           includeArchived,
-          charter: hasCustomCharter ? charter : null,
-          ...(fallbackActs ? { fallbackActs } : {}),
         }),
         signal: controller.signal,
       });
@@ -762,8 +757,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           externalDraft,
           includeArchived,
           debateMode,
-          charter: hasCustomCharter ? charter : null,
-          ...(fallbackActs ? { fallbackActs } : {}),
         }),
         signal: controller.signal,
       });
@@ -898,7 +891,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           history: historyPayload,
           question: trimmedQuestion,
           includeArchived,
-          ...(fallbackActs ? { fallbackActs } : {}),
         }),
         signal: controller.signal,
       });
