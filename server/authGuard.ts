@@ -171,17 +171,19 @@ export function evaluateChamberLlmSettingsDocument(docPayload: unknown): boolean
   return Boolean(fields.allowExternalAi?.booleanValue);
 }
 
-async function fetchFirestoreDocument(
-  _idToken: string,
-  documentPath: string,
-  _config: FirebaseClientConfig,
-  _fetchImpl: typeof fetch = fetch,
+async function fetchAccessRecord(
+  uid: string,
+  injectedReader?: (uid: string) => Promise<Record<string, unknown> | null>,
 ): Promise<{ ok: boolean; status: number; payload?: unknown }> {
+  if (injectedReader) {
+    const record = await injectedReader(uid);
+    return record ? { ok: true, status: 200, payload: record } : { ok: false, status: 404 };
+  }
   // Access records are intentionally unreadable to client SDK tokens in firestore.rules.
   // Read them with Admin SDK only; authorization still runs in this server guard.
   const db = getAdminFirestore();
   if (!db) return { ok: false, status: 503 };
-  const snapshot = await db.doc(documentPath).get();
+  const snapshot = await db.doc(`accessRequests/${uid}`).get();
   if (!snapshot.exists) return { ok: false, status: 404 };
   return { ok: true, status: 200, payload: snapshot.data() };
 }
@@ -214,6 +216,7 @@ export interface VerifyAnalyzeAccessDeps {
   now?: () => number;
   config?: FirebaseClientConfig;
   cacheTtlMs?: number;
+  getAccessRecord?: (uid: string) => Promise<Record<string, unknown> | null>;
 }
 
 async function verifyAnalyzeAccessIdentity(
@@ -350,12 +353,7 @@ async function verifyAnalyzeAccessIdentity(
     if (isPrimaryOwnerIdentity(uid, email)) {
       let ownerChamberId = '';
       try {
-        const ownerAccess = await fetchFirestoreDocument(
-          idToken,
-          `accessRequests/${uid}`,
-          config,
-          fetchImpl,
-        );
+        const ownerAccess = await fetchAccessRecord(uid, deps.getAccessRecord);
         if (ownerAccess.ok) {
           ownerChamberId = evaluateFirestoreAccessDocument(ownerAccess.payload).chamberId;
         }
@@ -386,12 +384,7 @@ async function verifyAnalyzeAccessIdentity(
       };
     }
 
-    const fsDoc = await fetchFirestoreDocument(
-      idToken,
-      `accessRequests/${uid}`,
-      config,
-      fetchImpl,
-    );
+    const fsDoc = await fetchAccessRecord(uid, deps.getAccessRecord);
     if (!fsDoc.ok) {
       if (fsDoc.status === 503) {
         return { ok: false, status: 503, error: 'Сервис проверки доступа временно недоступен.' };
