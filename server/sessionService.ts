@@ -210,6 +210,7 @@ export async function updateUserAccessState(
     tx.set(securityRef, {
       sessionVersion: revokeAccess ? currentVersion + 1 : currentVersion,
       accessState: revokeAccess ? 'blocked' : 'active',
+      ...(revokeAccess ? { revokedBeforeSec: Math.floor(Date.now() / 1000) } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   });
@@ -239,6 +240,7 @@ export async function revokeAllUserSessions(uid: string): Promise<void> {
     tx.set(securityRef, {
       sessionVersion: version,
       accessState: securitySnap.data()?.accessState || 'active',
+      revokedBeforeSec: Math.floor(Date.now() / 1000),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   });
