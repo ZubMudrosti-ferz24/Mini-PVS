@@ -46,6 +46,13 @@ test('accessRequests strictly locks self-creation to pending with empty permissi
   assert.match(rulesText, /kartashowyar777@gmail\.com/);
 });
 
+test('sensitive chamber data cannot be read or written directly from client SDK', () => {
+  assert.match(rulesText, /match \/acts\/\{actId\} \{\s*\/\/ Legal corpus access[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/chunks\/\{chunkId\} \{\s*allow read, write: if false;/);
+  assert.match(rulesText, /match \/cases\/\{caseId\} \{\s*\/\/ Archive data[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/settings\/\{settingId\} \{\s*\/\/ Chamber settings[\s\S]*?allow read, write: if false;/);
+});
+
 test('granular permission helpers gate acts, archive, charter, and access management', () => {
   assert.match(rulesText, /function canReadActs\(chamberId\)/);
   assert.match(rulesText, /function canEditActs\(chamberId\)/);
