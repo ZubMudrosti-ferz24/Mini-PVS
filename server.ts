@@ -1729,9 +1729,7 @@ app.get('/api/audit-logs', async (req, res) => {
 
   const requestedChamberId =
     typeof req.query.chamberId === 'string' ? req.query.chamberId : '';
-  const effectiveChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner ? requestedChamberId : '');
+  const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
 
   if (!effectiveChamberId) {
     res.status(400).json({ error: 'Не определена рабочая палата для журнала.' });
@@ -1800,6 +1798,10 @@ app.post('/api/humanize', async (req, res) => {
     }
 
     const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
+    if (!effectiveChamberId) {
+      res.status(400).json({ error: 'Не определена корректная рабочая палата.' });
+      return;
+    }
 
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
