@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPrimaryOwnerEmail } from '../src/utils/permissions';
-import { getAdminFirestore } from './firebaseAdmin';
+import { getAdminAuth, getAdminFirestore } from './firebaseAdmin';
 
 export interface FirebaseClientConfig {
   projectId: string;
@@ -29,7 +29,9 @@ export interface AccessVerificationFailure {
 
 export type VerifyAccessOutcome = AccessVerificationResult | AccessVerificationFailure;
 
-export const AUTH_GUARD_CACHE_TTL_MS = 90 * 1000;
+// Authorization state is read from Firestore on every protected request.
+// Identity caching is disabled too, so token revocation is not hidden by a positive cache.
+export const AUTH_GUARD_CACHE_TTL_MS = 0;
 
 interface CachedTokenIdentity {
   uid: string;
@@ -262,38 +264,56 @@ export async function verifyAnalyzeAccess(
       uid = cachedIdentity.uid;
       email = cachedIdentity.email;
     } else {
-      const lookupRes = await fetchImpl(
-        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken }),
-        },
-      );
+      const adminAuth = getAdminAuth();
+      if (adminAuth) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(idToken, true);
+          if (!decoded.uid || typeof decoded.email !== 'string') {
+            return { ok: false, status: 401, error: 'Учётная запись не найдена.' };
+          }
+          if (decoded.email_verified !== true) {
+            return { ok: false, status: 403, error: 'Доступ не подтверждён.' };
+          }
+          uid = decoded.uid;
+          email = decoded.email;
+        } catch {
+          return { ok: false, status: 401, error: 'Сессия авторизации недействительна или отозвана.' };
+        }
+      } else {
+        // Compatibility fallback for deployments without Firebase Admin credentials.
+        const lookupRes = await fetchImpl(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken }),
+          },
+        );
 
-      if (!lookupRes.ok) {
-        return { ok: false, status: 401, error: 'Сессия авторизации недействительна.' };
+        if (!lookupRes.ok) {
+          return { ok: false, status: 401, error: 'Сессия авторизации недействительна.' };
+        }
+
+        const lookupData = (await lookupRes.json()) as {
+          users?: Array<{
+            localId?: string;
+            email?: string;
+            emailVerified?: boolean;
+          }>;
+        };
+
+        const user = lookupData.users?.[0];
+        if (!user?.localId || !user?.email) {
+          return { ok: false, status: 401, error: 'Учётная запись не найдена.' };
+        }
+
+        if (!user.emailVerified) {
+          return { ok: false, status: 403, error: 'Доступ не подтверждён.' };
+        }
+
+        uid = user.localId;
+        email = user.email;
       }
-
-      const lookupData = (await lookupRes.json()) as {
-        users?: Array<{
-          localId?: string;
-          email?: string;
-          emailVerified?: boolean;
-        }>;
-      };
-
-      const user = lookupData.users?.[0];
-      if (!user?.localId || !user?.email) {
-        return { ok: false, status: 401, error: 'Учётная запись не найдена.' };
-      }
-
-      if (!user.emailVerified) {
-        return { ok: false, status: 403, error: 'Доступ не подтверждён.' };
-      }
-
-      uid = user.localId;
-      email = user.email;
 
       const jwtExpMs = readJwtExpMs(idToken);
       const tokenCacheExpiry = jwtExpMs
@@ -395,18 +415,12 @@ export async function verifyAnalyzeAccess(
     const evaluation = evaluateFirestoreAccessDocument(fsDoc.payload);
 
     if (!evaluation.approved) {
-      uidAccessCache.set(uid, {
-        ok: false,
-        status: 403,
-        error: 'Доступ ожидает подтверждения.',
-        chamberId: evaluation.chamberId,
-        isPrimaryOwner: false,
-        isFullOwner: false,
-        canAnalyze: false,
-        canReadLaws: false,
-        expiresAtMs: nowMs + cacheTtlMs,
-      });
-      return { ok: false, status: 403, error: 'Доступ ожидает подтверждения.' };
+      const accessError = evaluation.status === 'blocked'
+        ? 'Доступ к учётной записи заблокирован владельцем.'
+        : evaluation.status === 'rejected'
+        ? 'В доступе отказано владельцем.'
+        : 'Доступ ожидает подтверждения.';
+      return { ok: false, status: 403, error: accessError };
     }
 
     uidAccessCache.set(uid, {
