@@ -470,8 +470,11 @@ function sessionCanAccessChamber(
   const chamberId = typeof requestedChamberId === 'string' ? requestedChamberId : '';
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) return null;
   if (!access.isPrimaryOwner && chamberId !== access.chamberId) return null;
-  if (!access.isPrimaryOwner && permissions?.[permission] !== true
-    && permissions?.fullOwner !== true) return null;
+  const granted = permissions?.permissions && typeof permissions.permissions === 'object'
+    ? permissions.permissions as Record<string, unknown>
+    : {};
+  if (!access.isPrimaryOwner && granted[permission] !== true
+    && granted.fullOwner !== true) return null;
   return chamberId;
 }
 
