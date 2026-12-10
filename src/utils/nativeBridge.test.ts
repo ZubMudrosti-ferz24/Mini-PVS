@@ -7,19 +7,19 @@ import {
   requestNativeGoogleTokens,
 } from '../platform/nativeBridge';
 
-test('secure storage adapter maps native plugin calls to platform storage', async () => {
+test('secure storage adapter forwards get, set, and remove operations', async () => {
   const values = new Map<string, string>();
   const calls: string[] = [];
   const adapter = createSecureStorageAdapter({
-    async getItem(key) {
+    async getItem(key: string) {
       calls.push(`get:${key}`);
       return values.get(key) ?? null;
     },
-    async setItem(key, value) {
+    async setItem(key: string, value: string) {
       calls.push(`set:${key}`);
       values.set(key, value);
     },
-    async removeItem(key) {
+    async removeItem(key: string) {
       calls.push(`remove:${key}`);
       values.delete(key);
     },
