@@ -80,6 +80,14 @@ import {
 } from './server/sessionService';
 
 const app = express();
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 app.use(express.json({ limit: '4mb' }));
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -96,17 +104,8 @@ function getRetrievalMaxChars(): number {
 }
 
 app.get('/api/health', (_req, res) => {
-  const cfg = loadLlmConfig();
-  res.json({
-    ok: true,
-    hasApiKey: Boolean(cfg.geminiApiKey),
-    hasBackupKey: Boolean(cfg.geminiApiKeyBackup),
-    models: {
-      main: cfg.modelMain,
-      fallback: cfg.modelFallback,
-      check: cfg.modelCheck,
-    },
-  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true });
 });
 
 app.post('/api/auth/session', async (req, res) => {
@@ -122,9 +121,9 @@ app.post('/api/auth/session', async (req, res) => {
 });
 
 app.get('/api/auth/session', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
-  const session = await getSessionDetails(access.uid, req.headers['x-mini-pvs-session']);
+  const session = await getSessionDetails(access.uid, req.get('X-MiniPVS-Session'));
   if (!session || session.status !== 'active') {
     res.status(401).json({ error: 'Сессия устройства не найдена или завершена.' });
     return;
@@ -133,7 +132,7 @@ app.get('/api/auth/session', async (req, res) => {
   res.json({ ok: true, session });
 });
 app.get('/api/auth/devices', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -142,21 +141,21 @@ app.get('/api/auth/devices', async (req, res) => {
 });
 
 app.delete('/api/auth/devices/:deviceId', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   try { await removeUserDevice(access.uid, req.params.deviceId); res.json({ ok: true }); }
   catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось удалить устройство.' }); }
 });
 
 app.post('/api/auth/logout', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
-  try { await revokeUserSession(access.uid, req.headers['x-mini-pvs-session']); res.json({ ok: true }); }
+  try { await revokeUserSession(access.uid, req.get('X-MiniPVS-Session')); res.json({ ok: true }); }
   catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
 });
 
 app.post('/api/auth/logout-all', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   try { await revokeAllUserSessions(access.uid); res.json({ ok: true }); }
   catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
@@ -165,7 +164,7 @@ app.post('/api/auth/logout-all', async (req, res) => {
 app.get('/api/usage', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-    sessionId: req.headers['x-mini-pvs-session'],
+    sessionId: req.get('X-MiniPVS-Session'),
   });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
@@ -207,7 +206,7 @@ async function checkGlobalDailyBudgetGate(
 }
 
 app.get('/api/llm/slots', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.headers['x-mini-pvs-session'] });
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -216,7 +215,7 @@ app.get('/api/llm/slots', async (req, res) => {
 });
 
 app.post('/api/llm/test-slot', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.headers['x-mini-pvs-session'] });
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -318,7 +317,7 @@ async function resolveChamberActsForRequest(
 app.get('/api/chambers/acts', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-    sessionId: req.headers['x-mini-pvs-session'],
+    sessionId: req.get('X-MiniPVS-Session'),
   });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
@@ -363,7 +362,7 @@ app.get('/api/chambers/acts', async (req, res) => {
 app.post('/api/chambers/invalidate-cache', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-    sessionId: req.headers['x-mini-pvs-session'],
+    sessionId: req.get('X-MiniPVS-Session'),
   });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
@@ -383,7 +382,7 @@ app.post('/api/chambers/invalidate-cache', async (req, res) => {
 
 app.post('/api/analyze', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -398,7 +397,6 @@ app.post('/api/analyze', async (req, res) => {
       extraNotes = '',
       includeArchived = false,
       charter = null,
-      fallbackActs,
     } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -408,7 +406,6 @@ app.post('/api/analyze', async (req, res) => {
       extraNotes?: string;
       includeArchived?: boolean;
       charter?: Partial<CharterConfig> | null;
-      fallbackActs?: unknown;
     };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
@@ -463,7 +460,6 @@ app.post('/api/analyze', async (req, res) => {
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
 
     const allowExternal = await fetchChamberAllowExternalAi(
@@ -685,7 +681,7 @@ app.post('/api/analyze', async (req, res) => {
 
 
 async function prepareHeavyModeContext(req: express.Request) {
-  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
+  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     return { ok: false as const, status: accessCheck.status, error: accessCheck.error };
   }
@@ -1089,7 +1085,7 @@ function extractFollowupSpecificExcerpts(question: string, acts: LawAct[]): stri
 
 app.post('/api/analyze-stream', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1104,7 +1100,6 @@ app.post('/api/analyze-stream', async (req, res) => {
       extraNotes = '',
       includeArchived = false,
       charter = null,
-      fallbackActs,
     } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -1114,7 +1109,6 @@ app.post('/api/analyze-stream', async (req, res) => {
       extraNotes?: string;
       includeArchived?: boolean;
       charter?: Partial<CharterConfig> | null;
-      fallbackActs?: unknown;
     };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
@@ -1165,7 +1159,6 @@ app.post('/api/analyze-stream', async (req, res) => {
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1428,7 +1421,7 @@ app.post('/api/followup-stream', async (req, res) => {
   // Listen for disconnects before any authentication/cache awaits; otherwise an early Stop can be missed.
   const abortController = createResponseAbortController(res);
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1440,14 +1433,12 @@ app.post('/api/followup-stream', async (req, res) => {
       history = [],
       question = '',
       includeArchived = false,
-      fallbackActs,
     } = req.body as {
       chamberId?: string;
       caseSummary?: string;
       history?: Array<{ role: 'user' | 'model'; text: string }>;
       question?: string;
       includeArchived?: boolean;
-      fallbackActs?: unknown;
     };
 
     if (!question || typeof question !== 'string' || question.trim().length < 2) {
@@ -1456,6 +1447,17 @@ app.post('/api/followup-stream', async (req, res) => {
     }
     if (question.length > 6000) {
       res.status(400).json({ error: 'Уточняющий вопрос слишком длинный (максимум 6 000 символов).' });
+      return;
+    }
+    if (typeof caseSummary !== 'string' || caseSummary.length > 40000) {
+      res.status(400).json({ error: 'Краткое содержание дела слишком длинное (максимум 40 000 символов).' });
+      return;
+    }
+    if (!Array.isArray(history) || history.length > 8 || history.some((item) =>
+      !item || (item.role !== 'user' && item.role !== 'model')
+      || typeof item.text !== 'string' || item.text.length > 20000
+    )) {
+      res.status(400).json({ error: 'История диалога имеет недопустимый формат или превышает лимит размера.' });
       return;
     }
 
@@ -1499,7 +1501,6 @@ app.post('/api/followup-stream', async (req, res) => {
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1617,7 +1618,7 @@ app.post('/api/followup-stream', async (req, res) => {
 });
 
 app.get('/api/audit-logs', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.headers['x-mini-pvs-session'] });
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -1641,7 +1642,7 @@ app.get('/api/audit-logs', async (req, res) => {
 
 app.post('/api/humanize', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1808,7 +1809,7 @@ ${blocksPayload}`,
 
 app.post('/api/verify-citations', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1818,14 +1819,10 @@ app.post('/api/verify-citations', async (req, res) => {
       chamberId: requestedChamberId = '',
       answerText = '',
       writerProvider = '',
-      isAutoStrict = false,
-      fallbackActs,
     } = req.body as {
       chamberId?: string;
       answerText?: string;
       writerProvider?: string;
-      isAutoStrict?: boolean;
-      fallbackActs?: unknown;
     };
 
     if (!answerText || typeof answerText !== 'string' || answerText.trim().length < 20) {
@@ -1850,26 +1847,23 @@ app.post('/api/verify-citations', async (req, res) => {
     }
 
     const isOwner = accessCheck.isPrimaryOwner || accessCheck.isFullOwner;
-    if (!isAutoStrict) {
-      const budgetGate = await checkGlobalDailyBudgetGate(isOwner);
-      if (!budgetGate.allowed) {
-        res.status(429).json({ error: budgetGate.error });
-        return;
-      }
+    const budgetGate = await checkGlobalDailyBudgetGate(isOwner);
+    if (!budgetGate.allowed) {
+      res.status(429).json({ error: budgetGate.error });
+      return;
+    }
 
-      const limitPreview = checkUserDailyLimit(accessCheck.uid, { isOwner });
-      if (!limitPreview.allowed) {
-        res.status(429).json({
-          error: `Достигнут суточный лимит запросов (${limitPreview.limit} в сутки).`,
-        });
-        return;
-      }
+    const limitPreview = checkUserDailyLimit(accessCheck.uid, { isOwner });
+    if (!limitPreview.allowed) {
+      res.status(429).json({
+        error: `Достигнут суточный лимит запросов (${limitPreview.limit} в сутки).`,
+      });
+      return;
     }
 
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
 
     const allSegments: PassedArticleSegment[] = [];
@@ -1911,9 +1905,7 @@ app.post('/api/verify-citations', async (req, res) => {
       effectiveChamberId,
     );
 
-    if (!isAutoStrict) {
-      consumeUserDailyRequest(accessCheck.uid, { isOwner });
-    }
+    consumeUserDailyRequest(accessCheck.uid, { isOwner });
 
     const verifyPrompt = buildCitationVerificationPrompt(answerText, foundWithText);
     let llmResult;
