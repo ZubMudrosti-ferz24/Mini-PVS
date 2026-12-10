@@ -61,7 +61,15 @@ export function getNativePlatform(): NativePlatform | 'web' {
 export async function requestNativeGoogleTokens(): Promise<{ idToken: string } | null> {
   if (detectedPlatform === 'web') return null;
   if (detectedPlatform === 'windows') {
-    throw new Error('Вход Google через системный браузер для Windows ещё настраивается.');
+    const clientId = import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_ID;
+    if (!clientId) {
+      throw new Error('Не настроен OAuth-клиент Google для Windows. Требуется VITE_GOOGLE_DESKTOP_CLIENT_ID.');
+    }
+    const idToken = await invoke<string>('google_oauth_sign_in', { clientId });
+    if (!idToken || !idToken.trim()) {
+      throw new Error('Системный браузер не вернул Google ID-токен.');
+    }
+    return { idToken };
   }
   const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
   const idToken = result.credential?.idToken;
