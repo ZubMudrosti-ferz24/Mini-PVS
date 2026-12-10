@@ -10,6 +10,7 @@ import {
 import pdfMake from 'pdfmake/build/pdfmake';
 import pdfFonts from 'pdfmake/build/vfs_fonts';
 import type { AnalysisMode } from '../types/legal';
+import { stripDebateMarkers } from './debateFormat';
 
 let pdfFontsRegistered = false;
 
@@ -81,7 +82,7 @@ export function parseInlineBoldRuns(line: string): InlineRun[] {
 }
 
 export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const lines = stripDebateMarkers(markdown).split('\n');
   const blocks: MarkdownBlock[] = [];
 
   for (const rawLine of lines) {

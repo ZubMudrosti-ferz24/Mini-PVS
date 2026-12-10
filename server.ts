@@ -38,6 +38,7 @@ import {
   verifyOwnerAccess,
 } from './server/authGuard';
 import {
+  FirestorePermissionError,
   getChamberActsCached,
   invalidateChamberActsCache,
 } from './server/lawsCache';
@@ -56,6 +57,7 @@ import {
   type LlmUsage,
 } from './server/llm';
 import {
+  isAdminFirestoreConfigured,
   readAuditLogsForChamber,
   writeAuditLogEntry,
 } from './server/firebaseAdmin';
@@ -64,10 +66,13 @@ import {
   recordQuotaHit429,
   recordUsageSuccess,
 } from './server/usageTracker';
-import type { AnalysisMode, CharterConfig, LawAct } from './src/types/legal';
+import { parseLegislationText } from './src/utils/legalParser';
+import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
+import { splitDebateOutput } from './src/utils/debateFormat';
+import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_QUERY_CHARS = 30_000;
@@ -172,6 +177,82 @@ app.post('/api/llm/test-slot', async (req, res) => {
   res.json(result);
 });
 
+function sanitizeFallbackActs(rawActs: unknown, chamberId: string): LawAct[] {
+  if (!Array.isArray(rawActs)) return [];
+  const safeActs: LawAct[] = [];
+  for (const item of rawActs.slice(0, 80)) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const fullText = typeof raw.fullText === 'string' ? raw.fullText.slice(0, 1_500_000) : '';
+    const parsedArticles = fullText
+      ? parseLegislationText(fullText)
+      : Array.isArray(raw.articles)
+      ? raw.articles
+          .slice(0, 2000)
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+          .map((a, idx) => {
+            const content = String(a.content || '').slice(0, 100_000);
+            return {
+              id: typeof a.id === 'string' && a.id.trim() ? a.id.slice(0, 80) : `seg_${idx + 1}`,
+              articleNumber: String(a.articleNumber || '').slice(0, 40),
+              heading: typeof a.heading === 'string' ? a.heading.slice(0, 200) : '',
+              content,
+              charCount: content.length,
+            };
+          })
+          .filter((a) => a.articleNumber || a.content)
+      : [];
+    const hRaw = Number(raw.hierarchyLevel ?? 3);
+    const hierarchyLevel = (hRaw >= 1 && hRaw <= 8 ? Math.trunc(hRaw) : 3) as HierarchyLevel;
+    const statusRaw = String(raw.editionStatus || 'unverified');
+    const editionStatus: EditionStatus =
+      statusRaw === 'active' || statusRaw === 'archived' ? statusRaw : 'unverified';
+    const actId =
+      typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.id)
+        ? raw.id
+        : `act_${safeActs.length + 1}`;
+    safeActs.push({
+      id: actId,
+      chamberId,
+      title: String(raw.title || 'Без названия').slice(0, 200),
+      shortCode: String(raw.shortCode || 'НПА').slice(0, 40),
+      hierarchyLevel,
+      editionDate: String(raw.editionDate || 'Не указана').slice(0, 60),
+      editionStatus,
+      articleCount: parsedArticles.length,
+      charCount: fullText.length,
+      chunkCount: Math.max(1, Number(raw.chunkCount || 1)),
+      fullText,
+      articles: parsedArticles,
+      authorId: String(raw.authorId || '').slice(0, 128),
+      createdAtMs: Number(raw.createdAtMs || 0) || 0,
+      updatedAtMs: Number(raw.updatedAtMs || 0) || 0,
+    });
+  }
+  return safeActs.sort((a, b) =>
+    a.hierarchyLevel !== b.hierarchyLevel ? a.hierarchyLevel - b.hierarchyLevel : a.id.localeCompare(b.id),
+  );
+}
+
+async function resolveChamberActsForRequest(
+  chamberId: string,
+  idToken: string,
+  fallbackActs?: unknown,
+): Promise<LawAct[]> {
+  try {
+    return await getChamberActsCached(chamberId, idToken);
+  } catch (err) {
+    if (
+      err instanceof FirestorePermissionError &&
+      !isAdminFirestoreConfigured() &&
+      Array.isArray(fallbackActs)
+    ) {
+      return sanitizeFallbackActs(fallbackActs, chamberId);
+    }
+    throw err;
+  }
+}
+
 app.get('/api/chambers/acts', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
@@ -205,7 +286,13 @@ app.get('/api/chambers/acts', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ acts });
   } catch (err) {
-    console.error('Failed to load chamber acts:', err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof FirestorePermissionError) {
+      console.warn('Chamber acts REST read denied (403); client fallback may be used:', message);
+      res.status(403).json({ error: message, code: 'FIRESTORE_REST_DENIED' });
+      return;
+    }
+    console.error('Failed to load chamber acts:', message);
     res.status(503).json({ error: 'Не удалось загрузить законодательную базу. Повторите попытку позже.' });
   }
 });
@@ -247,6 +334,7 @@ app.post('/api/analyze', async (req, res) => {
       extraNotes = '',
       includeArchived = false,
       charter = null,
+      fallbackActs,
     } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -256,6 +344,7 @@ app.post('/api/analyze', async (req, res) => {
       extraNotes?: string;
       includeArchived?: boolean;
       charter?: Partial<CharterConfig> | null;
+      fallbackActs?: unknown;
     };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
@@ -306,10 +395,11 @@ app.post('/api/analyze', async (req, res) => {
       return;
     }
 
-    // Server reads acts from Firestore using user's verified token and 5-minute updatedAt cache
-    const chamberActs = await getChamberActsCached(
+    // Server reads acts from Firestore using Admin SDK or user's verified token (with fallback when Admin SDK is unconfigured)
+    const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
+      fallbackActs,
     );
 
     const allowExternal = await fetchChamberAllowExternalAi(
@@ -530,207 +620,234 @@ app.post('/api/analyze', async (req, res) => {
 });
 
 
-/**
- * Heavy mode: three isolated legal perspectives.
- * The defense prompt is deliberately constructed without the prosecutor output.
- */
-app.post('/api/heavy-mode', async (req, res) => {
-  try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
-    if (!accessCheck.ok) {
-      res.status(accessCheck.status).json({ error: accessCheck.error });
-      return;
-    }
+async function prepareHeavyModeContext(req: express.Request) {
+  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+  if (!accessCheck.ok) {
+    return { ok: false as const, status: accessCheck.status, error: accessCheck.error };
+  }
 
-    const {
-      chamberId: requestedChamberId = '',
-      query = '',
-      isDocumentImport = false,
-      extraNotes = '',
-      externalDraft = '',
-      includeArchived = false,
-      charter = null,
-    } = req.body as {
-      chamberId?: string;
-      query?: string;
-      isDocumentImport?: boolean;
-      extraNotes?: string;
-      externalDraft?: string;
-      includeArchived?: boolean;
-      charter?: Partial<CharterConfig> | null;
+  const {
+    chamberId: requestedChamberId = '',
+    query = '',
+    isDocumentImport = false,
+    extraNotes = '',
+    externalDraft = '',
+    includeArchived = false,
+    debateMode = false,
+    charter = null,
+    fallbackActs,
+  } = req.body as {
+    chamberId?: string;
+    query?: string;
+    isDocumentImport?: boolean;
+    extraNotes?: string;
+    externalDraft?: string;
+    includeArchived?: boolean;
+    debateMode?: boolean;
+    charter?: Partial<CharterConfig> | null;
+    fallbackActs?: unknown;
+  };
+
+  const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
+  if (typeof query !== 'string' || query.trim().length < 5 || query.length > queryLimit) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: `Фабула должна содержать от 5 до ${queryLimit.toLocaleString('ru-RU')} символов.`,
     };
+  }
+  if (typeof extraNotes !== 'string' || extraNotes.length > MAX_EXTRA_NOTES_CHARS) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: 'Уточнения не должны превышать 30 000 символов.',
+    };
+  }
+  if (typeof externalDraft !== 'string' || externalDraft.length > 30_000) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: 'Внешний проект не должен превышать 30 000 символов.',
+    };
+  }
 
-    const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
-    if (typeof query !== 'string' || query.trim().length < 5 || query.length > queryLimit) {
-      res.status(400).json({ error: `Фабула должна содержать от 5 до ${queryLimit.toLocaleString('ru-RU')} символов.` });
-      return;
-    }
-    if (typeof extraNotes !== 'string' || extraNotes.length > MAX_EXTRA_NOTES_CHARS) {
-      res.status(400).json({ error: 'Уточнения не должны превышать 30 000 символов.' });
-      return;
-    }
-    if (typeof externalDraft !== 'string' || externalDraft.length > 30_000) {
-      res.status(400).json({ error: 'Внешний проект не должен превышать 30 000 символов.' });
-      return;
-    }
+  const effectiveChamberId =
+    accessCheck.chamberId ||
+    (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string' ? requestedChamberId : '');
+  if (!effectiveChamberId) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: 'Не определена рабочая палата для загрузки базы НПА.',
+    };
+  }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string' ? requestedChamberId : '');
-    if (!effectiveChamberId) {
-      res.status(400).json({ error: 'Не определена рабочая палата для загрузки базы НПА.' });
-      return;
-    }
+  const isOwner = accessCheck.isPrimaryOwner || accessCheck.isFullOwner;
+  const budgetGate = await checkGlobalDailyBudgetGate(isOwner);
+  if (!budgetGate.allowed) {
+    return { ok: false as const, status: 429, error: budgetGate.error };
+  }
+  const limitPreview = checkUserDailyLimit(accessCheck.uid, { isOwner });
+  if (!limitPreview.allowed) {
+    return {
+      ok: false as const,
+      status: 429,
+      error: `Достигнут суточный лимит запросов (${limitPreview.limit} в сутки).`,
+    };
+  }
 
-    const isOwner = accessCheck.isPrimaryOwner || accessCheck.isFullOwner;
-    const budgetGate = await checkGlobalDailyBudgetGate(isOwner);
-    if (!budgetGate.allowed) {
-      res.status(429).json({ error: budgetGate.error });
-      return;
-    }
-    const limitPreview = checkUserDailyLimit(accessCheck.uid, { isOwner });
-    if (!limitPreview.allowed) {
-      res.status(429).json({ error: `Достигнут суточный лимит запросов (${limitPreview.limit} в сутки).` });
-      return;
-    }
+  const chamberActs = await resolveChamberActsForRequest(
+    effectiveChamberId,
+    accessCheck.idToken,
+    fallbackActs,
+  );
+  const allowExternal = await fetchChamberAllowExternalAi(accessCheck.idToken, effectiveChamberId);
+  const contextResult = buildLegalContext(
+    chamberActs,
+    `${query}\n${extraNotes}`,
+    { maxContextChars: getRetrievalMaxChars(), includeArchived: Boolean(includeArchived) },
+  );
+  const normalizedCharter =
+    charter && typeof charter.content === 'string' &&
+    (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
+      ? {
+          mode: charter.mode,
+          title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
+          content: charter.content.slice(0, 80_000),
+        }
+      : null;
 
-    const chamberActs = await getChamberActsCached(effectiveChamberId, accessCheck.idToken);
-    const allowExternal = await fetchChamberAllowExternalAi(accessCheck.idToken, effectiveChamberId);
-    const contextResult = buildLegalContext(
-      chamberActs,
-      `${query}\n${extraNotes}`,
-      { maxContextChars: getRetrievalMaxChars(), includeArchived: Boolean(includeArchived) },
-    );
-    const normalizedCharter =
-      charter && typeof charter.content === 'string' &&
-      (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
-        ? {
-            mode: charter.mode,
-            title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
-            content: charter.content.slice(0, 80_000),
-          }
-        : null;
+  const commonCase = [
+    'ФАБУЛА ДЕЛА:',
+    query,
+    extraNotes ? `ДОПОЛНИТЕЛЬНЫЕ СВЕДЕНИЯ:\n${extraNotes}` : '',
+    'ЕДИНЫЙ КОНТЕКСТ НОРМАТИВНЫХ АКТОВ (используй только применимые нормы; не выдумывай статьи):',
+    contextResult.contextText,
+  ].filter(Boolean).join('\n\n');
+  const baseSystem = buildSystemInstruction('analysis', '', normalizedCharter);
 
-    const commonCase = [
-      'ФАБУЛА ДЕЛА:',
-      query,
-      extraNotes ? `ДОПОЛНИТЕЛЬНЫЕ СВЕДЕНИЯ:\n${extraNotes}` : '',
-      'ЕДИНЫЙ КОНТЕКСТ НОРМАТИВНЫХ АКТОВ (используй только применимые нормы; не выдумывай статьи):',
-      contextResult.contextText,
-    ].filter(Boolean).join('\n\n');
-    const baseSystem = buildSystemInstruction('analysis', '', normalizedCharter);
-    const stages = [
-      {
-        name: 'Прокурор',
-        system: `${baseSystem}\n\nРОЛЬ: ПРОКУРОР. Независимо оцени материалы с позиции обвинения/заявителя. Выдели доказанные обстоятельства, элементы правонарушения, допустимость доказательств, применимые нормы, слабые места и то, что ещё требуется доказать. Не утверждай недоказанное как факт. Не имитируй позицию защиты.`,
-        prompt: `${commonCase}\n\nПодготовь самостоятельную мотивированную позицию прокурора.`,
-      },
-      {
-        name: 'Защита',
-        system: `${baseSystem}\n\nРОЛЬ: ЗАЩИТА. Ты независимый защитник. Ищи оправдывающие и смягчающие обстоятельства, противоречия, пробелы, нарушения процедуры, вопросы допустимости и достаточности доказательств. Не соглашайся автоматически с обвинением. Не выдумывай факты и нормы.`,
-        // Intentionally excludes the prosecutor stage output.
-        prompt: `${commonCase}\n\nПодготовь самостоятельную позицию защиты. Тебе не передаётся и не должна быть известна позиция прокурора.`,
-      },
-      {
-        name: 'Судья',
-        system: `${baseSystem}\n\nРОЛЬ: НЕЗАВИСИМЫЙ СУДЬЯ. Не поддерживай автоматически ни одну сторону. Сопоставь доводы с материалами и нормативным контекстом, укажи какие обстоятельства установлены, какие не доказаны, оцени процессуальные вопросы и сформулируй мотивированный вывод. Если данных недостаточно, прямо укажи это.`,
-        prompt: [
-          commonCase,
-          'ПОЗИЦИЯ ПРОКУРОРА:', '__PROSECUTOR__',
-          'ПОЗИЦИЯ ЗАЩИТЫ:', '__DEFENSE__',
-          externalDraft ? `ДОПОЛНИТЕЛЬНЫЙ ПРОЕКТ/МАТЕРИАЛ ДРУГОЙ МОДЕЛИ (проверь критически, не считай достоверным):\n${externalDraft}` : '',
-          'Подготовь итоговую независимую судебную оценку с мотивировкой и выводом.',
-        ].filter(Boolean).join('\n\n'),
-      },
-    ];
+  return {
+    ok: true as const,
+    accessCheck,
+    effectiveChamberId,
+    isOwner,
+    allowExternal,
+    debateMode: Boolean(debateMode),
+    externalDraft,
+    contextResult,
+    commonCase,
+    baseSystem,
+  };
+}
 
-    consumeUserDailyRequest(accessCheck.uid, { isOwner });
-    const profile = { thinking: 'HIGH' as const, maxOutputTokens: 6500, temperature: 0.2 };
-    const runStage = async (stage: { name: string; system: string; prompt: string }) =>
-      generateWithRouter({
-        system: stage.system,
-        prompt: stage.prompt,
-        thinking: profile.thinking,
-        maxOutputTokens: profile.maxOutputTokens,
-        temperature: profile.temperature,
-        tier: 'main',
-        allowExternal,
-      });
+function recordCompletedHeavyStage(
+  stage: HeavyStageRecord,
+  effectiveChamberId: string,
+  accessCheck: { uid: string; email: string },
+  modePrefix: string,
+): Promise<void> {
+  void writeAuditLogEntry(effectiveChamberId, {
+    uid: accessCheck.uid,
+    userEmail: accessCheck.email,
+    mode: `${modePrefix}: ${stage.name}`,
+    provider: stage.result.meta.provider,
+    providerType: stage.result.meta.providerType,
+    model: stage.result.meta.model,
+    fallbackUsed: stage.result.meta.fallbackUsed,
+    externalUsed: stage.result.meta.externalUsed,
+    promptTokens: stage.result.usage.promptTokens,
+    cachedTokens: stage.result.usage.cachedTokens,
+    candidatesTokens: stage.result.usage.candidatesTokens,
+    totalTokens: stage.result.usage.totalTokens,
+  });
+  return recordUsageSuccess({
+    userEmail: accessCheck.email,
+    mode: 'analysis',
+    model: stage.result.meta.model,
+    provider: stage.result.meta.provider,
+    promptTokens: stage.result.usage.promptTokens,
+    cachedTokens: stage.result.usage.cachedTokens,
+    candidatesTokens: stage.result.usage.candidatesTokens,
+    totalTokens: stage.result.usage.totalTokens,
+    hadRateLimit429: Boolean(stage.result.meta.hadRateLimit429),
+  });
+}
 
-    const prosecutor = await runStage(stages[0]);
-    const defense = await runStage(stages[1]);
-    const judge = await runStage({
-      ...stages[2],
-      prompt: stages[2].prompt
-        .replace('__PROSECUTOR__', prosecutor.text)
-        .replace('__DEFENSE__', defense.text),
-    });
-
-    const results = [
-      { name: 'Прокурор', result: prosecutor },
-      { name: 'Защита', result: defense },
-      { name: 'Судья', result: judge },
-    ];
-    for (const stage of results) {
-      void writeAuditLogEntry(effectiveChamberId, {
-        uid: accessCheck.uid,
-        userEmail: accessCheck.email,
-        mode: `heavy-mode: ${stage.name}`,
-        provider: stage.result.meta.provider,
-        providerType: stage.result.meta.providerType,
-        model: stage.result.meta.model,
-        fallbackUsed: stage.result.meta.fallbackUsed,
-        externalUsed: stage.result.meta.externalUsed,
-        promptTokens: stage.result.usage.promptTokens,
-        cachedTokens: stage.result.usage.cachedTokens,
-        candidatesTokens: stage.result.usage.candidatesTokens,
-        totalTokens: stage.result.usage.totalTokens,
-      });
-      await recordUsageSuccess({
-        userEmail: accessCheck.email,
-        mode: 'analysis',
-        model: stage.result.meta.model,
-        provider: stage.result.meta.provider,
-        promptTokens: stage.result.usage.promptTokens,
-        cachedTokens: stage.result.usage.cachedTokens,
-        candidatesTokens: stage.result.usage.candidatesTokens,
-        totalTokens: stage.result.usage.totalTokens,
-        hadRateLimit429: Boolean(stage.result.meta.hadRateLimit429),
-      });
-    }
-
-    const text = [
-      '# Позиция прокурора\n\n' + prosecutor.text,
-      '# Позиция защиты\n\n' + defense.text,
-      '# Итоговая оценка судьи\n\n' + judge.text,
-    ].join('\n\n---\n\n');
-    res.json({
-      text,
-      styleAudit: auditAiCliches(text),
-      verifiedCitations: verifyCitationsAgainstPromptContext(text, contextResult.selectedArticles),
-      usage: results.reduce((sum, stage) => ({
+function buildHeavyResponsePayload(
+  orchestration: Awaited<ReturnType<typeof runHeavyModeOrchestration>>,
+  contextResult: ReturnType<typeof buildLegalContext>,
+  isOwner: boolean,
+) {
+  const { mainContent } = splitDebateOutput(orchestration.text);
+  const checkTarget = mainContent || orchestration.text;
+  return {
+    text: orchestration.text,
+    styleAudit: auditAiCliches(checkTarget),
+    verifiedCitations: verifyCitationsAgainstPromptContext(
+      checkTarget,
+      contextResult.selectedArticles,
+    ),
+    usage: orchestration.stages.reduce(
+      (sum, stage) => ({
         promptTokens: sum.promptTokens + stage.result.usage.promptTokens,
         candidatesTokens: sum.candidatesTokens + stage.result.usage.candidatesTokens,
         cachedTokens: sum.cachedTokens + stage.result.usage.cachedTokens,
         totalTokens: sum.totalTokens + stage.result.usage.totalTokens,
-      }), { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 }),
-      meta: {
-        provider: judge.meta.provider,
-        providerType: judge.meta.providerType,
-        model: judge.meta.model,
-        fallbackUsed: results.some((stage) => stage.result.meta.fallbackUsed),
-        externalUsed: results.some((stage) => stage.result.meta.externalUsed),
-        warning: isOwner ? results.map((stage) => stage.result.meta.warning).filter(Boolean).join(' ') : undefined,
-      },
-      contextMeta: {
-        usedFullCorpus: contextResult.usedFullCorpus,
-        includedActTitles: contextResult.includedActTitles,
-        matchedRefs: contextResult.matchedRefs,
-        warnings: contextResult.warnings,
-        totalCorpusChars: contextResult.totalCorpusChars,
+      }),
+      { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+    ),
+    meta: {
+      provider: orchestration.finalJudgeResult.meta.provider,
+      providerType: orchestration.finalJudgeResult.meta.providerType,
+      model: orchestration.finalJudgeResult.meta.model,
+      fallbackUsed: orchestration.stages.some((stage) => stage.result.meta.fallbackUsed),
+      externalUsed: orchestration.stages.some((stage) => stage.result.meta.externalUsed),
+      warning: isOwner
+        ? orchestration.stages.map((stage) => stage.result.meta.warning).filter(Boolean).join(' ')
+        : undefined,
+    },
+    contextMeta: {
+      usedFullCorpus: contextResult.usedFullCorpus,
+      includedActTitles: contextResult.includedActTitles,
+      matchedRefs: contextResult.matchedRefs,
+      warnings: contextResult.warnings,
+      totalCorpusChars: contextResult.totalCorpusChars,
+    },
+  };
+}
+
+/**
+ * Heavy mode: isolated legal perspectives and optional multi-round adversarial debate ("Режим прений сторон").
+ */
+app.post('/api/heavy-mode', async (req, res) => {
+  const pendingUsageRecords: Promise<void>[] = [];
+  try {
+    const prep = await prepareHeavyModeContext(req);
+    if (!prep.ok) {
+      res.status(prep.status).json({ error: prep.error });
+      return;
+    }
+
+    consumeUserDailyRequest(prep.accessCheck.uid, { isOwner: prep.isOwner });
+    const modePrefix = prep.debateMode ? 'heavy-debate' : 'heavy-mode';
+
+    const orchestration = await runHeavyModeOrchestration({
+      baseSystem: prep.baseSystem,
+      commonCase: prep.commonCase,
+      externalDraft: prep.externalDraft,
+      allowExternal: prep.allowExternal,
+      debateMode: prep.debateMode,
+      onStageComplete: (stage) => {
+        pendingUsageRecords.push(
+          recordCompletedHeavyStage(stage, prep.effectiveChamberId, prep.accessCheck, modePrefix),
+        );
       },
     });
+    await Promise.allSettled(pendingUsageRecords);
+
+    res.json(buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner));
   } catch (err) {
+    await Promise.allSettled(pendingUsageRecords);
     if (err instanceof LlmExhaustedError && err.status === 429) void recordQuotaHit429();
     if (err instanceof LlmClientFatalError || err instanceof LlmExhaustedError) {
       res.status(err.status).json({ error: err.message });
@@ -739,6 +856,92 @@ app.post('/api/heavy-mode', async (req, res) => {
     const message = err instanceof Error ? err.message : String(err);
     console.error('Heavy mode endpoint error:', message);
     res.status(500).json({ error: `Ошибка тяжёлого режима: ${message}` });
+  }
+});
+
+app.post('/api/heavy-mode-stream', async (req, res) => {
+  const abortController = createResponseAbortController(res);
+  const pendingUsageRecords: Promise<void>[] = [];
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+  try {
+    const prep = await prepareHeavyModeContext(req);
+    if (!prep.ok) {
+      if (!res.headersSent) {
+        res.status(prep.status).json({ error: prep.error });
+      }
+      return;
+    }
+
+    if (abortController.signal.aborted) {
+      return;
+    }
+
+    consumeUserDailyRequest(prep.accessCheck.uid, { isOwner: prep.isOwner });
+    initSseResponse(res, abortController);
+    writeSseEvent(res, 'start', {
+      provider: 'heavy-mode',
+      model: prep.debateMode ? 'Прения сторон (3+3+2)' : 'Тяжёлый режим (3 этапа)',
+    });
+
+    heartbeatTimer = setInterval(() => {
+      writeSseEvent(res, 'ping', { ts: Date.now() });
+    }, 12_000);
+
+    const modePrefix = prep.debateMode ? 'heavy-debate' : 'heavy-mode';
+
+    const orchestration = await runHeavyModeOrchestration({
+      baseSystem: prep.baseSystem,
+      commonCase: prep.commonCase,
+      externalDraft: prep.externalDraft,
+      allowExternal: prep.allowExternal,
+      debateMode: prep.debateMode,
+      signal: abortController.signal,
+      onProgress: (progress) => {
+        writeSseEvent(res, 'progress', progress);
+      },
+      onStageComplete: (stage) => {
+        pendingUsageRecords.push(
+          recordCompletedHeavyStage(stage, prep.effectiveChamberId, prep.accessCheck, modePrefix),
+        );
+      },
+    });
+
+    await Promise.allSettled(pendingUsageRecords);
+    if (!abortController.signal.aborted && !res.writableEnded) {
+      writeSseEvent(
+        res,
+        'done',
+        buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner),
+      );
+      res.end();
+    }
+  } catch (err) {
+    await Promise.allSettled(pendingUsageRecords);
+    const isAbort =
+      (err instanceof DOMException && err.name === 'AbortError') ||
+      abortController.signal.aborted;
+    if (isAbort) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    if (err instanceof LlmExhaustedError && err.status === 429) void recordQuotaHit429();
+    const status =
+      err instanceof LlmClientFatalError || err instanceof LlmExhaustedError
+        ? err.status
+        : 500;
+    const message = err instanceof Error ? err.message : 'Ошибка тяжёлого режима.';
+    console.error('Heavy mode stream error:', message);
+    if (!res.headersSent) {
+      res.status(status).json({ error: message });
+    } else if (!res.writableEnded) {
+      writeSseEvent(res, 'error', { error: message, status });
+      res.end();
+    }
+  } finally {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+    }
   }
 });
 
@@ -837,6 +1040,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       extraNotes = '',
       includeArchived = false,
       charter = null,
+      fallbackActs,
     } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -846,6 +1050,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       extraNotes?: string;
       includeArchived?: boolean;
       charter?: Partial<CharterConfig> | null;
+      fallbackActs?: unknown;
     };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
@@ -893,9 +1098,10 @@ app.post('/api/analyze-stream', async (req, res) => {
       return;
     }
 
-    const chamberActs = await getChamberActsCached(
+    const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
+      fallbackActs,
     );
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1170,12 +1376,14 @@ app.post('/api/followup-stream', async (req, res) => {
       history = [],
       question = '',
       includeArchived = false,
+      fallbackActs,
     } = req.body as {
       chamberId?: string;
       caseSummary?: string;
       history?: Array<{ role: 'user' | 'model'; text: string }>;
       question?: string;
       includeArchived?: boolean;
+      fallbackActs?: unknown;
     };
 
     if (!question || typeof question !== 'string' || question.trim().length < 2) {
@@ -1224,9 +1432,10 @@ app.post('/api/followup-stream', async (req, res) => {
           .slice(-8)
       : [];
 
-    const chamberActs = await getChamberActsCached(
+    const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
+      fallbackActs,
     );
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1546,11 +1755,13 @@ app.post('/api/verify-citations', async (req, res) => {
       answerText = '',
       writerProvider = '',
       isAutoStrict = false,
+      fallbackActs,
     } = req.body as {
       chamberId?: string;
       answerText?: string;
       writerProvider?: string;
       isAutoStrict?: boolean;
+      fallbackActs?: unknown;
     };
 
     if (!answerText || typeof answerText !== 'string' || answerText.trim().length < 20) {
@@ -1591,9 +1802,10 @@ app.post('/api/verify-citations', async (req, res) => {
       }
     }
 
-    const chamberActs = await getChamberActsCached(
+    const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
+      fallbackActs,
     );
 
     const allSegments: PassedArticleSegment[] = [];

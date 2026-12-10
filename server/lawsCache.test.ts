@@ -108,3 +108,11 @@ test('serves the warm chamber cache without additional Firestore reads', async (
   assert.equal(first, second);
   invalidateChamberActsCache(chamberId);
 });
+
+test('FirestorePermissionError carries status 403 for clean fallback handling', async () => {
+  const { FirestorePermissionError } = await import('./lawsCache');
+  const err = new FirestorePermissionError('Нет доступа');
+  assert.equal(err.status, 403);
+  assert.equal(err.name, 'FirestorePermissionError');
+  assert.equal(err.message, 'Нет доступа');
+});

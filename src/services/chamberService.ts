@@ -508,23 +508,98 @@ async function deleteAllCollectionDocs(
   }
 }
 
+const clientFallbackChambers = new Set<string>();
+
+export function isChamberActsLoadedViaClientFallback(chamberId: string): boolean {
+  return clientFallbackChambers.has(chamberId);
+}
+
+async function fetchChamberActsViaClientSdk(chamberId: string): Promise<LawAct[]> {
+  const actsPath = `chambers/${chamberId}/acts`;
+  try {
+    const actDocs = await fetchAllCollectionDocs(collection(db, 'chambers', chamberId, 'acts'), 50);
+    const results = new Array<LawAct>(actDocs.length);
+    let nextIndex = 0;
+    const concurrency = Math.min(4, Math.max(1, actDocs.length));
+
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (true) {
+          const idx = nextIndex++;
+          if (idx >= actDocs.length) return;
+          const actDoc = actDocs[idx];
+          const data = actDoc.data();
+          const chunkDocs = await fetchAllCollectionDocs(
+            collection(db, 'chambers', chamberId, 'acts', actDoc.id, 'chunks'),
+            50,
+          );
+          const rawChunks = chunkDocs.map((c) => {
+            const cd = c.data();
+            return {
+              chunkIndex: Number(cd.chunkIndex ?? 0),
+              content: String(cd.content ?? ''),
+            };
+          });
+          const fullText = reconstructTextFromChunks(rawChunks);
+          const articles = parseLegislationText(fullText);
+          const hLevel = Number(data.hierarchyLevel ?? 3);
+          const hierarchyLevel = (hLevel >= 1 && hLevel <= 8 ? hLevel : 3) as HierarchyLevel;
+          const statusRaw = String(data.editionStatus ?? 'unverified');
+          const editionStatus: EditionStatus =
+            statusRaw === 'active' || statusRaw === 'archived' ? statusRaw : 'unverified';
+
+          results[idx] = {
+            id: actDoc.id,
+            chamberId,
+            title: String(data.title || 'Без названия'),
+            shortCode: String(data.shortCode || 'НПА'),
+            hierarchyLevel,
+            editionDate: String(data.editionDate || 'Не указана'),
+            editionStatus,
+            articleCount: articles.length,
+            charCount: fullText.length,
+            chunkCount: Number(data.chunkCount ?? rawChunks.length) || 1,
+            fullText,
+            articles,
+            authorId: String(data.authorId || ''),
+            createdAtMs: toMillis(data.createdAt),
+            updatedAtMs: toMillis(data.updatedAt),
+          };
+        }
+      }),
+    );
+
+    results.sort((a, b) =>
+      a.hierarchyLevel !== b.hierarchyLevel ? a.hierarchyLevel - b.hierarchyLevel : a.id.localeCompare(b.id),
+    );
+    return results;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, actsPath);
+  }
+}
+
 export async function fetchChamberActs(chamberId: string, idToken: string): Promise<LawAct[]> {
-  const response = await fetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${idToken}` },
-    cache: 'no-store',
-  });
-  const payload = (await response.json().catch(() => ({}))) as {
-    acts?: LawAct[];
-    error?: string;
-  };
-  if (!response.ok) {
-    throw new Error(payload.error || 'Не удалось загрузить законодательную базу.');
+  try {
+    const response = await fetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+      cache: 'no-store',
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      acts?: LawAct[];
+      error?: string;
+    };
+    if (response.ok && Array.isArray(payload.acts)) {
+      clientFallbackChambers.delete(chamberId);
+      return payload.acts;
+    }
+  } catch {
+    // Fall back to the Firebase client SDK when the server endpoint is unavailable
   }
-  if (!Array.isArray(payload.acts)) {
-    throw new Error('Сервер вернул некорректный формат законодательной базы.');
-  }
-  return payload.acts;
+
+  const clientActs = await fetchChamberActsViaClientSdk(chamberId);
+  clientFallbackChambers.add(chamberId);
+  return clientActs;
 }
 
 export async function saveChamberAct(

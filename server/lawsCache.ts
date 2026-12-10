@@ -6,6 +6,15 @@ import { getAdminFirestore } from './firebaseAdmin';
 
 export const CHAMBER_ACTS_CACHE_TTL_MS = 10 * 60 * 1000;
 
+export class FirestorePermissionError extends Error {
+  readonly status = 403;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'FirestorePermissionError';
+  }
+}
+
 interface FirebaseClientConfig {
   projectId: string;
   firestoreDatabaseId: string;
@@ -177,13 +186,14 @@ async function listFirestoreDocumentsViaRest(
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
+      const compactText = text.replace(/\s+/g, ' ').trim().slice(0, 240);
       if (res.status === 403) {
-        console.error(`Firestore read ${collectionPath} denied (403): ${text.slice(0, 200)}`);
-        throw new Error(
+        console.warn(`Firestore read ${collectionPath} denied (403): ${compactText}`);
+        throw new FirestorePermissionError(
           'Нет доступа к базе законов этой палаты (403). Обратитесь к владельцу: проверьте права заявки и правила Firestore.',
         );
       }
-      throw new Error(`Firestore read ${collectionPath} failed (${res.status}): ${text.slice(0, 200)}`);
+      throw new Error(`Firestore read ${collectionPath} failed (${res.status}): ${compactText}`);
     }
 
     const data = (await res.json()) as {

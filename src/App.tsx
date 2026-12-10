@@ -10,6 +10,7 @@ import {
   fetchChamberCases,
   fetchChamberCharter,
   fetchChamberLlmSettings,
+  isChamberActsLoadedViaClientFallback,
   resolveUserAccessSession,
   saveChamberAct,
   saveChamberCase,
@@ -83,6 +84,7 @@ function AppContent() {
 
   const [allAccessRequests, setAllAccessRequests] = useState<AccessRequestRecord[]>([]);
   const [acts, setActs] = useState<LawAct[]>([]);
+  const [actsFallbackMode, setActsFallbackMode] = useState<boolean>(false);
   const [cases, setCases] = useState<LegalCaseRecord[]>([]);
   const [charter, setCharter] = useState<CharterConfig>(() => createDefaultCharterConfig());
   const [allowExternalAi, setAllowExternalAi] = useState<boolean>(false);
@@ -145,6 +147,7 @@ function AppContent() {
       setChamber(null);
       setAllAccessRequests([]);
       setActs([]);
+      setActsFallbackMode(false);
       setCases([]);
       actsLoadedForChamberRef.current = null;
       casesLoadedForChamberRef.current = null;
@@ -289,6 +292,7 @@ function AppContent() {
     if (!canLoadLawsCorpus) {
       actsLoadedForChamberRef.current = null;
       setActs([]);
+      setActsFallbackMode(false);
       setSyncLoading(false);
       return;
     }
@@ -296,6 +300,7 @@ function AppContent() {
 
     let cancelled = false;
     setActs([]);
+    setActsFallbackMode(false);
     setSyncLoading(true);
 
     void (async () => {
@@ -306,6 +311,7 @@ function AppContent() {
       .then((loadedActs) => {
         if (cancelled) return;
         setActs(loadedActs);
+        setActsFallbackMode(isChamberActsLoadedViaClientFallback(chamber.id));
         actsLoadedForChamberRef.current = chamber.id;
       })
       .catch((err) => {
@@ -500,6 +506,7 @@ function AppContent() {
       if (!user || !chamber) return;
       await deleteChamberCase(chamber.id, caseId);
       setCases((prev) => prev.filter((c) => c.id !== caseId));
+      setSelectedCase((prev) => (prev?.id === caseId ? null : prev));
     },
     [user, chamber],
   );
@@ -607,6 +614,7 @@ function AppContent() {
               <LegalWorkbench
                 chamberId={chamber.id}
                 acts={acts}
+                fallbackActs={actsFallbackMode ? acts : undefined}
                 actsReady={authReady && !syncLoading}
                 charter={charter}
                 selectedCase={selectedCase}
@@ -616,6 +624,7 @@ function AppContent() {
                 usageSummary={usageSummary}
                 onRefreshUsage={refreshUsage}
                 onSaveCase={handleSaveCase}
+                onClearSelectedCase={() => setSelectedCase(null)}
                 onNavigateToLaws={() => setActiveTab('laws')}
               />
             )}
