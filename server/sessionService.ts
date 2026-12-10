@@ -56,6 +56,9 @@ export async function createUserSession(uid: string, userAgent: string, rawDevic
       tx.get(deviceRef),
     ]);
     const security = securitySnap.data() || {};
+    if (deviceSnap.exists && deviceSnap.data()?.status === 'removed') {
+      throw new Error('Это устройство было удалено из списка. Выполните вход из нового профиля браузера.');
+    }
     if (security.accessState === 'blocked') {
       throw new Error('Доступ к учётной записи заблокирован владельцем.');
     }
@@ -150,10 +153,15 @@ export async function removeUserDevice(uid: string, rawDeviceId: unknown): Promi
   const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
   const sessionsRef = db.collection(`users/${uid}/sessions`).where('deviceId', '==', deviceId).where('status', '==', 'active');
   const [deviceSnap, sessionsSnap] = await Promise.all([deviceRef.get(), sessionsRef.get()]);
-  const batch = db.batch();
-  if (deviceSnap.exists) batch.update(deviceRef, { status: 'removed', removedAt: Date.now() });
-  sessionsSnap.docs.forEach((doc) => batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }));
-  await batch.commit();
+  if (deviceSnap.exists) {
+    await deviceRef.update({ status: 'removed', removedAt: Date.now() });
+  }
+  const docs = sessionsSnap.docs;
+  for (let offset = 0; offset < docs.length; offset += 450) {
+    const batch = db.batch();
+    docs.slice(offset, offset + 450).forEach((doc) => batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }));
+    await batch.commit();
+  }
 }
 
 export async function revokeAllUserSessions(uid: string): Promise<void> {
