@@ -21,7 +21,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { authenticatedApiFetch } from './sessionClient';
+import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
 import { collectPaginatedDocs } from '../utils/pagination';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import {
@@ -365,28 +365,82 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
 }
 
 export function subscribeMyAccessRequest(
-  uid: string,
+  user: User,
+  initialStatus: AccessStatus,
   onUpdate: (record: AccessRequestRecord) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  const ref = doc(db, 'accessRequests', uid);
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (snap.exists()) {
-        onUpdate(parseAccessRequestData(uid, snap.data() as Record<string, unknown>));
+  let stopped = false;
+  let polling = false;
+  let pollTimer: number | undefined;
+  let unsubscribeSnapshot: (() => void) | undefined;
+
+  const poll = async () => {
+    if (stopped || !polling) return;
+    try {
+      const response = await authenticatedApiFetch('/api/access-request/me', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        access?: AccessRequestRecord;
+        error?: string;
+      };
+      if (!response.ok || !payload.access) {
+        throw new Error(payload.error || 'Не удалось проверить статус доступа.');
       }
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, `accessRequests/${uid}`);
-      } catch (wrapped) {
-        if (onError && wrapped instanceof Error) {
-          onError(wrapped);
+      if (!stopped) onUpdate(payload.access);
+    } catch (error) {
+      if (!stopped && onError) {
+        onError(error instanceof Error ? error : new Error('Ошибка проверки доступа.'));
+      }
+    }
+  };
+
+  const startPolling = () => {
+    if (stopped || polling) return;
+    polling = true;
+    unsubscribeSnapshot?.();
+    unsubscribeSnapshot = undefined;
+    void poll();
+    pollTimer = window.setInterval(() => { void poll(); }, 15_000);
+  };
+
+  if (initialStatus === 'approved') {
+    startPolling();
+  } else {
+    const ref = doc(db, 'accessRequests', user.uid);
+    unsubscribeSnapshot = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists() || stopped) return;
+        const record = parseAccessRequestData(user.uid, snap.data() as Record<string, unknown>);
+        onUpdate(record);
+        if (record.status === 'approved') {
+          void ensureDeviceSession(user)
+            .then(startPolling)
+            .catch((error) => {
+              if (!stopped && onError) {
+                onError(error instanceof Error ? error : new Error('Не удалось создать сессию устройства.'));
+              }
+            });
         }
-      }
-    },
-  );
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, `accessRequests/${user.uid}`);
+        } catch (wrapped) {
+          if (onError && wrapped instanceof Error) onError(wrapped);
+        }
+      },
+    );
+  }
+
+  return () => {
+    stopped = true;
+    unsubscribeSnapshot?.();
+    if (pollTimer !== undefined) window.clearInterval(pollTimer);
+  };
 }
 
 export function subscribeAllAccessRequests(
