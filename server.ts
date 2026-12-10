@@ -57,6 +57,7 @@ import {
   type LlmUsage,
 } from './server/llm';
 import {
+  getAdminFirestore,
   isAdminFirestoreConfigured,
   readAuditLogsForChamber,
   writeAuditLogEntry,
