@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, authPersistenceReady, googleProvider } from './firebase';
-import { authenticatedApiFetch, ensureDeviceSession, revokeAllDeviceSessions, revokeCurrentDeviceSession } from './services/sessionClient';
+import { authenticatedApiFetch, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
