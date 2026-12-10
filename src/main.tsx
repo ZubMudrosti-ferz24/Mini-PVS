@@ -17,6 +17,11 @@ declare global {
 const rootElement = document.getElementById('root');
 const bootScreen = document.getElementById('boot-screen');
 const bootMessage = document.getElementById('boot-message');
+const bootTitle = document.getElementById('boot-title');
+const bootSpinner = document.querySelector<HTMLElement>('.boot-spinner');
+const bootTrack = document.querySelector<HTMLElement>('.boot-track');
+const bootNote = document.getElementById('boot-note');
+const bootRetry = document.getElementById('boot-retry') as HTMLButtonElement | null;
 
 function setBootMessage(message: string) {
   if (bootMessage) bootMessage.textContent = message;
@@ -84,7 +89,16 @@ async function startApplication() {
   bootScreen?.remove();
 }
 
-void startApplication().catch(() => {
-  setBootMessage('Не удалось загрузить интерфейс. Повторяем попытку автоматически…');
-  window.setTimeout(() => window.location.reload(), 5000);
+void startApplication().catch((error: unknown) => {
+  if (bootTitle) bootTitle.textContent = 'Не удалось запустить Mini-PVS';
+  setBootMessage(error instanceof Error && error.message
+    ? error.message
+    : 'Не удалось инициализировать приложение. Проверьте установку и повторите запуск.');
+  if (bootSpinner) bootSpinner.hidden = true;
+  if (bootTrack) bootTrack.hidden = true;
+  if (bootNote) bootNote.textContent = 'Приложение не будет перезагружаться бесконечно. После устранения причины нажмите кнопку ниже.';
+  if (bootRetry) {
+    bootRetry.hidden = false;
+    bootRetry.addEventListener('click', () => window.location.reload(), { once: true });
+  }
 });
