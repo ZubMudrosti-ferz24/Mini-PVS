@@ -28,6 +28,8 @@ jobs:
         run: npm run lint
       - name: Validate native bootstrap script
         run: node --check scripts/prepare-android.mjs
+      - name: Android preparation tests
+        run: node --test scripts/prepare-android.test.mjs
       - name: Tests
         run: npm test
       - name: Production build
