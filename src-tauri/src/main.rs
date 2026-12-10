@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use keyring::Entry;
 use rand::{rngs::OsRng, RngCore};
 use reqwest::blocking::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tiny_http::{Response, Server};
@@ -56,8 +56,16 @@ fn secure_store_remove(key: String) -> Result<(), String> {
 #[derive(Deserialize)]
 struct GoogleTokenResponse {
     id_token: Option<String>,
+    access_token: Option<String>,
     error: Option<String>,
     error_description: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GoogleAuthTokens {
+    id_token: Option<String>,
+    access_token: String,
 }
 
 fn random_url_token() -> String {
@@ -113,7 +121,7 @@ fn receive_oauth_code(listener: std::net::TcpListener, expected_state: String) -
     }
 }
 
-fn google_oauth_sign_in_blocking(client_id: String) -> Result<String, String> {
+fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, String> {
     if !client_id.ends_with(".apps.googleusercontent.com") || client_id.len() > 256 {
         return Err("Не настроен VITE_GOOGLE_DESKTOP_CLIENT_ID. Нужен OAuth-клиент типа Desktop app в Google Cloud.".into());
     }
@@ -174,12 +182,14 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<String, String> {
     if !status.is_success() {
         return Err(payload.error_description.or(payload.error).unwrap_or_else(|| "Google OAuth завершился ошибкой.".into()));
     }
-    payload.id_token.filter(|token| !token.is_empty())
-        .ok_or_else(|| "Google не вернул ID-токен.".into())
+    let access_token = payload.access_token.filter(|token| !token.trim().is_empty())
+        .ok_or_else(|| "Google не вернул Access Token.".to_string())?;
+    let id_token = payload.id_token.filter(|token| !token.trim().is_empty());
+    Ok(GoogleAuthTokens { id_token, access_token })
 }
 
 #[tauri::command]
-async fn google_oauth_sign_in(client_id: String) -> Result<String, String> {
+async fn google_oauth_sign_in(client_id: String) -> Result<GoogleAuthTokens, String> {
     tauri::async_runtime::spawn_blocking(move || google_oauth_sign_in_blocking(client_id))
         .await
         .map_err(|e| e.to_string())?
