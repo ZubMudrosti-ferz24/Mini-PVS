@@ -229,8 +229,13 @@ function AppContent() {
       void loadSession(user);
     };
     const handleForeground = () => {
-      if (isNetworkOnline()) void loadSession(user);
-      else handleOffline();
+      // A normal tab/window focus change must not restart access bootstrap.
+      // Re-check only when the service is already recovering or the device is offline.
+      if (!isNetworkOnline()) {
+        handleOffline();
+      } else if (serviceRecovering) {
+        void loadSession(user);
+      }
     };
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
