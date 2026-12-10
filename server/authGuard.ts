@@ -353,6 +353,7 @@ async function verifyAnalyzeAccessIdentity(
         uid,
         email,
         idToken,
+        authTime,
         chamberId: cachedAccess.chamberId,
         isPrimaryOwner: cachedAccess.isPrimaryOwner,
         isFullOwner: cachedAccess.isFullOwner,
