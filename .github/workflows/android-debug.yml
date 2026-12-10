@@ -28,6 +28,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -62,6 +63,9 @@ jobs:
 
       - name: TypeScript check
         run: npm run lint
+
+      - name: Android preparation tests
+        run: node --test scripts/prepare-android.test.mjs
 
       - name: Tests
         run: npm test
