@@ -68,7 +68,7 @@ jobs:
         run: npm run tauri:build
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
+          VITE_GOOGLE_DESKTOP_CLIENT_ID: 845654538572-frh67e1htap7hes1mmi7m9mgogd7q8gb.apps.googleusercontent.com
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4
         with:
