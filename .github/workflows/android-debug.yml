@@ -19,15 +19,15 @@ jobs:
       ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -44,7 +44,14 @@ jobs:
             echo "::error::Android SDK command-line tools (sdkmanager) were not found."
             exit 1
           fi
+          set +e
           yes | "$SDKMANAGER" --licenses >/dev/null
+          license_status=("${PIPESTATUS[@]}")
+          set -e
+          if [[ "${license_status[1]}" -ne 0 ]]; then
+            echo "::error::Android SDK license acceptance failed (sdkmanager exit ${license_status[1]})."
+            exit "${license_status[1]}"
+          fi
           "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Validate Android build configuration
