@@ -9,15 +9,14 @@ function ensureGradleVariables(source) {
     ['rgcfaIncludeGoogle', 'true'],
     ['androidxCredentialsVersion', "'1.3.0'"],
   ];
-  let result = source;
-  const missing = required.filter(([name]) => !new RegExp('\\b' + name + '\\s*=').test(result));
-  if (!missing.length) return result;
+  const missing = required.filter(([name]) => !new RegExp('\\b' + name + '\\s*=').test(source));
+  if (!missing.length) return source;
 
-  const additions = missing.map(([name, value]) => `    ${name} = ${value}`).join('\\n');
-  if (/ext\\s*\\{/.test(result)) {
-    return result.replace(/ext\\s*\\{/, (match) => `${match}\\n${additions}`);
+  const additions = missing.map(([name, value]) => \`    \${name} = \${value}\`).join('\n');
+  if (/ext\s*\{/.test(source)) {
+    return source.replace(/ext\s*\{/, (match) => \`\${match}\n\${additions}\`);
   }
-  return `${result.trimEnd()}\\n\\next {\\n${additions}\\n}\\n`;
+  return \`\${source.trimEnd()}\n\next {\n\${additions}\n}\n\`;
 }
 
 function ensureGoogleServicesPlugin(rootGradle, appGradle) {
@@ -25,28 +24,28 @@ function ensureGoogleServicesPlugin(rootGradle, appGradle) {
   let app = appGradle;
 
   if (!root.includes('com.google.gms:google-services')) {
-    const dependencyBlock = /dependencies\\s*\\{/;
+    const dependencyBlock = /dependencies\s*\{/;
     if (!dependencyBlock.test(root)) {
       throw new Error('Не найден dependencies-блок в android/build.gradle для Google Services Gradle Plugin.');
     }
     root = root.replace(
       dependencyBlock,
-      (match) => match + "\\n        classpath 'com.google.gms:google-services:4.6.0'",
+      (match) => match + "\n        classpath 'com.google.gms:google-services:4.6.0'",
     );
   }
 
   if (!app.includes('com.google.gms.google-services')) {
-    app = app.trimEnd() + "\\n\\napply plugin: 'com.google.gms.google-services'\\n";
+    app = app.trimEnd() + "\n\napply plugin: 'com.google.gms.google-services'\n";
   }
   return { rootGradle: root, appGradle: app };
 }
 
 function disableAndroidBackup(manifestSource) {
-  const applicationTag = manifestSource.match(/<application\\b[^>]*>/);
+  const applicationTag = manifestSource.match(/<application\b[^>]*>/);
   if (!applicationTag) throw new Error('В AndroidManifest.xml не найден тег application.');
   const tag = applicationTag[0];
-  if (/\\bandroid:allowBackup\\s*=/.test(tag)) {
-    const updated = tag.replace(/android:allowBackup\\s*=\\s*["'][^"']*["']/, 'android:allowBackup="false"');
+  if (/\bandroid:allowBackup\s*=/.test(tag)) {
+    const updated = tag.replace(/android:allowBackup\s*=\s*["'][^"']*["']/, 'android:allowBackup="false"');
     return manifestSource.replace(tag, updated);
   }
   return manifestSource.replace(tag, tag.replace(/>$/, ' android:allowBackup="false">'));
@@ -78,7 +77,7 @@ export function prepareAndroidProject(root = process.cwd()) {
     (client) => client.client_info?.android_client_info?.package_name === appId,
   );
   if (!registeredApp) {
-    throw new Error(`google-services.json не содержит Android-приложение с package name ${appId}. Проверьте Firebase Console.`);
+    throw new Error(\`google-services.json не содержит Android-приложение с package name \${appId}. Проверьте Firebase Console.\`);
   }
 
   const androidOAuthClient = registeredApp.oauth_client?.find((client) => client.client_type === 1);
@@ -91,8 +90,7 @@ export function prepareAndroidProject(root = process.cwd()) {
     throw new Error('OAuth Web Client ID в google-services.json не совпадает с firebase-applet-config.json.');
   }
 
-  const variables = ensureGradleVariables(readFileSync(variablesPath, 'utf8'));
-  writeFileSync(variablesPath, variables);
+  writeFileSync(variablesPath, ensureGradleVariables(readFileSync(variablesPath, 'utf8')));
 
   const gradle = ensureGoogleServicesPlugin(
     readFileSync(rootGradlePath, 'utf8'),
@@ -100,9 +98,7 @@ export function prepareAndroidProject(root = process.cwd()) {
   );
   writeFileSync(rootGradlePath, gradle.rootGradle);
   writeFileSync(appGradlePath, gradle.appGradle);
-
-  const manifest = disableAndroidBackup(readFileSync(manifestPath, 'utf8'));
-  writeFileSync(manifestPath, manifest);
+  writeFileSync(manifestPath, disableAndroidBackup(readFileSync(manifestPath, 'utf8')));
 
   return { appId, firebaseProjectId: firebaseConfig.project_info.project_id };
 }
@@ -111,5 +107,5 @@ const isDirectRun = process.argv[1]
   && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
   const result = prepareAndroidProject();
-  console.log(`Android Firebase, Google Sign-In, and no-backup configuration prepared for ${result.appId}.`);
+  console.log(\`Android Firebase, Google Sign-In, and no-backup configuration prepared for \${result.appId}.\`);
 }
