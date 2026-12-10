@@ -118,6 +118,34 @@ function getRetrievalMaxChars(): number {
   return Math.floor(parsed);
 }
 
+app.get('/api/access/status', async (req, res) => {
+  const tokenMatch = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || '');
+  const idToken = tokenMatch?.[1]?.trim();
+  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
+  const adminAuth = getAdminAuth();
+  const db = getAdminFirestore();
+  if (!adminAuth || !db) { res.status(503).json({ error: 'Сервис проверки доступа недоступен.' }); return; }
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
+    if (decoded.email_verified !== true) { res.status(403).json({ error: 'Требуется подтверждённый email.' }); return; }
+    const snap = await db.doc(`accessRequests/${decoded.uid}`).get();
+    if (!snap.exists) { res.status(404).json({ error: 'Заявка доступа не найдена.' }); return; }
+    const data = snap.data() || {};
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ access: {
+      uid: decoded.uid, email: String(data.email || decoded.email || ''),
+      displayName: String(data.displayName || decoded.name || 'Пользователь'),
+      status: ['pending', 'approved', 'rejected', 'blocked'].includes(String(data.status)) ? data.status : 'pending',
+      chamberId: String(data.chamberId || ''), permissions: normalizePermissions(data.permissions),
+      reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
+      requestedAtMs: timestampToMillis(data.requestedAt), updatedAtMs: timestampToMillis(data.updatedAt),
+    } });
+  } catch (error) {
+    console.error('Access status lookup failed:', error);
+    res.status(401).json({ error: 'Не удалось подтвердить авторизацию.' });
+  }
+});
+
 app.post('/api/access/bootstrap', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const tokenMatch = /^Bearer\\s+(.+)$/i.exec(authHeader);
