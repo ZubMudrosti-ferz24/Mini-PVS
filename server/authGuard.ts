@@ -455,19 +455,16 @@ async function verifyAnalyzeAccessIdentity(
 
 export async function verifyAnalyzeAccess(
   authHeader: string | undefined,
-  options: { requireAnalyzePermission?: boolean; requireSession?: boolean } = {},
+  options: { requireAnalyzePermission?: boolean; requireSession?: boolean; sessionId?: unknown } = {},
   deps: VerifyAnalyzeAccessDeps = {},
 ): Promise<VerifyAccessOutcome> {
   const access = await verifyAnalyzeAccessIdentity(authHeader, options, deps);
   if (!access.ok) return access;
   if (options.requireSession === false) return access;
-
-  const sessionId = typeof (globalThis as { __unused?: unknown }).__unused === 'string'
-    ? ''
-    : undefined;
-  // The session identifier is supplied separately by API route middleware.
-  // Route handlers that need a session call verifyUserSession with X-Mini-PVS-Session.
-  void sessionId;
+  const sessionValid = await verifyUserSession(access.uid, options.sessionId).catch(() => false);
+  if (!sessionValid) {
+    return { ok: false, status: 401, error: 'Сессия устройства завершена или отозвана. Выполните повторный вход.' };
+  }
   return access;
 }
 
