@@ -71,6 +71,10 @@ export async function authenticatedApiFetch(
   input: RequestInfo | URL,
   init: RequestInit = {},
 ): Promise<Response> {
+  const method = (init.method || 'GET').toUpperCase();
+  if (typeof navigator !== 'undefined' && !navigator.onLine && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    throw new Error('В офлайн-режиме изменения и запросы к ИИ запрещены.');
+  }
   const user = (await import('../firebase')).auth.currentUser;
   if (!user) throw new Error('Требуется авторизация.');
   const idToken = await user.getIdToken();
