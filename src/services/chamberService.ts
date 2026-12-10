@@ -415,15 +415,20 @@ export function subscribeMyAccessRequest(
       (snap) => {
         if (!snap.exists() || stopped) return;
         const record = parseAccessRequestData(user.uid, snap.data() as Record<string, unknown>);
-        onUpdate(record);
         if (record.status === 'approved') {
           void ensureDeviceSession(user)
-            .then(startPolling)
+            .then(() => {
+              if (stopped) return;
+              onUpdate(record);
+              startPolling();
+            })
             .catch((error) => {
               if (!stopped && onError) {
                 onError(error instanceof Error ? error : new Error('Не удалось создать сессию устройства.'));
               }
             });
+        } else {
+          onUpdate(record);
         }
       },
       (error) => {
