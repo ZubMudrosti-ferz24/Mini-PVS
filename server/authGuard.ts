@@ -471,10 +471,11 @@ export async function verifyAnalyzeAccess(
 export async function verifyOwnerAccess(
   authHeader: string | undefined,
   deps: VerifyAnalyzeAccessDeps = {},
+  options: { sessionId?: unknown; requireSession?: boolean } = {},
 ): Promise<VerifyAccessOutcome> {
   const outcome = await verifyAnalyzeAccess(
     authHeader,
-    { requireAnalyzePermission: false },
+    { requireAnalyzePermission: false, sessionId: options.sessionId, requireSession: options.requireSession },
     deps,
   );
   if (!outcome.ok) return outcome;
