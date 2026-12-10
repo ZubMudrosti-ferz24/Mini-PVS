@@ -1,6 +1,12 @@
 import {createRoot} from 'react-dom/client';
 import './index.css';
 
+declare global {
+  interface Window {
+    __MINIPVS_BOOTED__?: boolean;
+  }
+}
+
 const rootElement = document.getElementById('root');
 const bootScreen = document.getElementById('boot-screen');
 const bootMessage = document.getElementById('boot-message');
