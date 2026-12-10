@@ -15,7 +15,9 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 
 - `src/platform/apiTransport.ts` resolves `/api/*` requests against optional `VITE_API_BASE_URL`. Web stays same-origin; packaged clients can point to the Render API.
 - `server/cors.ts` provides an explicit origin allowlist. `APP_URL` and `CORS_ALLOWED_ORIGINS` add trusted web origins; known Capacitor and Tauri origins are exact-match entries. Wildcard CORS and credentialed cookies are not enabled.
-- `src/platform/storage.ts` defines an asynchronous storage port. The current web adapter uses localStorage. Device ID and Mini-PVS session ID now use this port, so native secure-storage adapters can be registered before auth initialization.
+- `src/platform/storage.ts` defines an asynchronous storage port. The current web adapter uses localStorage. Device ID and Mini-PVS session ID now use this port.
+- `src/platform/nativeBridge.ts` defines the native shell contract. The shell must expose `window.__MINIPVS_NATIVE__` with Android/Windows platform identity, OS-backed secure storage methods, and a native Google sign-in method. The bridge is validated and registered before React loads.
+- `src/platform/googleSignIn.ts` selects native Google sign-in in packaged clients and keeps the existing Firebase popup flow on Web. Native Google ID/access tokens are exchanged for a Firebase JS Auth credential; the native shell must use the official Google sign-in SDK and never expose client secrets.
 - The device/session API remains shared. Firebase ID tokens are sent as bearer tokens and the Mini-PVS session ID is sent in `X-MiniPVS-Session`.
 - The web offline cache remains IndexedDB-based and read-only when offline.
 
@@ -24,6 +26,7 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 ### Android
 
 - Capacitor shell around the existing React/Vite build.
+- Implement the `window.__MINIPVS_NATIVE__` bridge using Android native Google Sign-In and Android Keystore-backed storage.
 - Native Google Sign-In through Firebase Authentication; do not rely on browser popup login inside the native shell.
 - Register a secure storage adapter backed by Android Keystore for device/session identifiers.
 - Native network status and splash-screen lifecycle adapters.
@@ -32,6 +35,7 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 ### Windows
 
 - Tauri shell around the same React/Vite build.
+- Implement the `window.__MINIPVS_NATIVE__` bridge using system-browser Google OAuth/deep-link validation and Windows OS-protected storage.
 - Google OAuth through the system browser and a validated deep-link return flow.
 - Register secure storage backed by Windows Credential Manager / OS-protected storage.
 - Native connectivity and startup/recovery integration.
