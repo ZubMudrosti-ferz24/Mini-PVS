@@ -133,25 +133,30 @@ export function evaluateFirestoreAccessDocument(docPayload: unknown): {
       status: 'missing',
     };
   }
-  const fields = (docPayload as { fields?: Record<string, FirestoreRestValue> }).fields;
-  if (!fields) {
-    return {
-      approved: false,
-      canAnalyze: false,
-      canReadLaws: false,
-      isFullOwner: false,
-      chamberId: '',
-      status: 'missing',
-    };
-  }
-
-  const status = fields.status?.stringValue || 'pending';
-  const chamberId = fields.chamberId?.stringValue || '';
-  const permFields = fields.permissions?.mapValue?.fields || {};
-  const fullOwner = Boolean(permFields.fullOwner?.booleanValue);
-  const analyze = Boolean(permFields.analyze?.booleanValue);
-  const canViewLaws = Boolean(permFields.viewLaws?.booleanValue);
-  const canEditLaws = Boolean(permFields.editLaws?.booleanValue);
+  const raw = docPayload as {
+    fields?: Record<string, FirestoreRestValue>;
+    status?: unknown;
+    chamberId?: unknown;
+    permissions?: Record<string, unknown> | { mapValue?: { fields?: Record<string, FirestoreRestValue> } };
+  };
+  const fields = raw.fields;
+  const readString = (value: unknown): string =>
+    typeof value === 'string' ? value :
+    value && typeof value === 'object' && typeof (value as { stringValue?: unknown }).stringValue === 'string'
+      ? String((value as { stringValue: string }).stringValue) : '';
+  const readBoolean = (value: unknown): boolean =>
+    value === true || Boolean(value && typeof value === 'object' && (value as { booleanValue?: unknown }).booleanValue === true);
+  const status = readString(fields ? fields.status : raw.status) || 'pending';
+  const chamberId = readString(fields ? fields.chamberId : raw.chamberId);
+  const rawPermissions = fields
+    ? fields.permissions?.mapValue?.fields || {}
+    : raw.permissions && typeof raw.permissions === 'object' && 'mapValue' in raw.permissions
+      ? (raw.permissions as { mapValue?: { fields?: Record<string, FirestoreRestValue> } }).mapValue?.fields || {}
+      : (raw.permissions as Record<string, unknown> | undefined) || {};
+  const fullOwner = readBoolean(rawPermissions.fullOwner);
+  const analyze = readBoolean(rawPermissions.analyze);
+  const canViewLaws = readBoolean(rawPermissions.viewLaws);
+  const canEditLaws = readBoolean(rawPermissions.editLaws);
   const approved = status === 'approved';
   const canAnalyze = approved && (fullOwner || analyze);
   const canReadLaws = approved && (fullOwner || analyze || canViewLaws || canEditLaws);
@@ -167,32 +172,18 @@ export function evaluateChamberLlmSettingsDocument(docPayload: unknown): boolean
 }
 
 async function fetchFirestoreDocument(
-  idToken: string,
+  _idToken: string,
   documentPath: string,
-  config: FirebaseClientConfig,
-  fetchImpl: typeof fetch = fetch,
+  _config: FirebaseClientConfig,
+  _fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; status: number; payload?: unknown }> {
-  const dbId = config.firestoreDatabaseId || '(default)';
-  const encodedPath = documentPath
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  const fsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    config.projectId,
-  )}/databases/${encodeURIComponent(dbId)}/documents/${encodedPath}`;
-
-  const fsRes = await fetchImpl(fsUrl, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-  });
-
-  if (!fsRes.ok) {
-    return { ok: false, status: fsRes.status };
-  }
-
-  return { ok: true, status: fsRes.status, payload: await fsRes.json() };
+  // Access records are intentionally unreadable to client SDK tokens in firestore.rules.
+  // Read them with Admin SDK only; authorization still runs in this server guard.
+  const db = getAdminFirestore();
+  if (!db) return { ok: false, status: 503 };
+  const snapshot = await db.doc(documentPath).get();
+  if (!snapshot.exists) return { ok: false, status: 404 };
+  return { ok: true, status: 200, payload: snapshot.data() };
 }
 
 export async function fetchChamberAllowExternalAi(
