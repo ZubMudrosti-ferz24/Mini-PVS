@@ -1,6 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import './index.css';
 import { apiFetch } from './platform/apiTransport';
+import { initializeNativePlatform } from './platform/nativeBridge';
 
 declare global {
   interface Window {
@@ -54,6 +55,7 @@ async function waitForBackend(): Promise<void> {
 
 async function startApplication() {
   if (!rootElement) throw new Error('Не найден корневой элемент приложения.');
+  initializeNativePlatform();
   await waitForBackend();
 
   setBootMessage('Сервер доступен. Загружаем интерфейс Mini-PVS…');
