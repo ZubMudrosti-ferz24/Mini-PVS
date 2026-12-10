@@ -25,8 +25,9 @@ function wait(ms: number) {
 async function waitForBackend(): Promise<boolean> {
   let attempt = 0;
   let delay = 1800;
+  const maxAttempts = 4;
 
-  while (true) {
+  while (attempt < maxAttempts) {
     if (!isNetworkOnline()) return false;
     attempt += 1;
     setBootMessage(
@@ -35,25 +36,31 @@ async function waitForBackend(): Promise<boolean> {
         : 'Сервер ещё запускается. Повторно проверяем соединение автоматически.',
     );
 
+    const controller = new AbortController();
+    const requestTimeout = window.setTimeout(() => controller.abort(), 7000);
     try {
       const response = await apiFetch('/api/health', {
         method: 'GET',
         cache: 'no-store',
         credentials: 'omit',
         headers: { Accept: 'application/json' },
+        signal: controller.signal,
       });
       if (response.ok) {
         const payload = await response.json().catch(() => null) as { ok?: boolean } | null;
         if (payload?.ok === true) return true;
       }
     } catch {
-      // The hosting service may be waking up or restarting. Keep the boot screen visible.
+      // The hosting service may be waking up, restarting, or temporarily unreachable.
+    } finally {
+      window.clearTimeout(requestTimeout);
     }
 
-    if (!isNetworkOnline()) return false;
+    if (!isNetworkOnline() || attempt >= maxAttempts) return false;
     await wait(delay);
     delay = Math.min(Math.round(delay * 1.35), 12_000);
   }
+  return false;
 }
 
 async function startApplication() {
