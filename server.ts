@@ -1819,10 +1819,12 @@ app.post('/api/verify-citations', async (req, res) => {
       chamberId: requestedChamberId = '',
       answerText = '',
       writerProvider = '',
+      isAutoStrict = false,
     } = req.body as {
       chamberId?: string;
       answerText?: string;
       writerProvider?: string;
+      isAutoStrict?: boolean;
     };
 
     if (!answerText || typeof answerText !== 'string' || answerText.trim().length < 20) {
