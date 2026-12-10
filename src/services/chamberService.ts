@@ -104,6 +104,7 @@ export function subscribeMyAccessRequest(
       if (!response.ok || !payload.access) {
         if (pollingWithSession && response.status === 403
           && /заблокирован|отказано/i.test(payload.error || '')) {
+          await clearOfflineUserData(user.uid).catch(() => undefined);
           const { auth } = await import('../firebase');
           const { signOut } = await import('firebase/auth');
           await signOut(auth).catch(() => undefined);
