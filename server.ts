@@ -414,6 +414,24 @@ app.post('/api/llm/test-slot', async (req, res) => {
   res.json(result);
 });
 
+async function loadAuthoritativeChamberCharter(chamberId: string): Promise<CharterConfig | null> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) {
+    throw new Error('Некорректный идентификатор палаты.');
+  }
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Серверное хранилище регламентов не настроено.');
+  const snap = await db.doc(`chambers/${chamberId}/settings/charter`).get();
+  if (!snap.exists) return null;
+  const data = snap.data() || {};
+  if ((data.mode !== 'custom_replace' && data.mode !== 'custom_append') || typeof data.content !== 'string') return null;
+  return {
+    mode: data.mode,
+    title: String(data.title || 'Пользовательский регламент').slice(0, 160),
+    content: data.content.slice(0, 80_000),
+    updatedAtMs: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0,
+  };
+}
+
 async function resolveChamberActsForRequest(
   chamberId: string,
   idToken: string,
@@ -504,8 +522,7 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
-      charter = null,
-    } = req.body as {
+      } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
       documentType?: string;
@@ -513,8 +530,7 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
-      charter?: Partial<CharterConfig> | null;
-    };
+      };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
@@ -586,16 +602,7 @@ app.post('/api/analyze', async (req, res) => {
       },
     );
 
-    const normalizedCharter =
-      charter &&
-      typeof charter.content === 'string' &&
-      (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
-        ? {
-            mode: charter.mode,
-            title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
-            content: charter.content.slice(0, 80_000),
-          }
-        : null;
+    const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
     const systemInstruction = buildSystemInstruction(mode, documentType, normalizedCharter);
     const userPrompt = buildAnalyzeUserPrompt({
@@ -802,7 +809,6 @@ async function prepareHeavyModeContext(req: express.Request) {
     externalDraft = '',
     includeArchived = false,
     debateMode = false,
-    charter = null,
   } = req.body as {
     chamberId?: string;
     query?: string;
@@ -811,7 +817,6 @@ async function prepareHeavyModeContext(req: express.Request) {
     externalDraft?: string;
     includeArchived?: boolean;
     debateMode?: boolean;
-    charter?: Partial<CharterConfig> | null;
   };
 
   const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
@@ -872,15 +877,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     `${query}\n${extraNotes}`,
     { maxContextChars: getRetrievalMaxChars(), includeArchived: Boolean(includeArchived) },
   );
-  const normalizedCharter =
-    charter && typeof charter.content === 'string' &&
-    (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
-      ? {
-          mode: charter.mode,
-          title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
-          content: charter.content.slice(0, 80_000),
-        }
-      : null;
+  const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
   const commonCase = [
     'ФАБУЛА ДЕЛА:',
@@ -1204,8 +1201,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
-      charter = null,
-    } = req.body as {
+      } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
       documentType?: string;
@@ -1213,8 +1209,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
-      charter?: Partial<CharterConfig> | null;
-    };
+      };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
@@ -1281,16 +1276,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       },
     );
 
-    const normalizedCharter =
-      charter &&
-      typeof charter.content === 'string' &&
-      (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
-        ? {
-            mode: charter.mode,
-            title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
-            content: charter.content.slice(0, 80_000),
-          }
-        : null;
+    const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
     const systemInstruction = buildSystemInstruction(mode, documentType, normalizedCharter);
     const userPrompt = buildAnalyzeUserPrompt({
