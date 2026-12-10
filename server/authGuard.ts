@@ -393,6 +393,9 @@ async function verifyAnalyzeAccessIdentity(
       fetchImpl,
     );
     if (!fsDoc.ok) {
+      if (fsDoc.status === 503) {
+        return { ok: false, status: 503, error: 'Сервис проверки доступа временно недоступен.' };
+      }
       uidAccessCache.set(uid, {
         ok: false,
         status: 403,
