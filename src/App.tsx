@@ -512,6 +512,7 @@ function AppContent() {
       try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
     }
     if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
+    if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
     await signOut(auth);
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
