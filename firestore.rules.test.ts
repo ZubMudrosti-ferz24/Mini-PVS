@@ -41,6 +41,9 @@ test('rules enforce email verification, path ID validation, and strict keys', ()
 test('access requests and private profiles are server-only', () => {
   assert.match(rulesText, /match \/accessRequests\/\{userId\} \{\s*\/\/ Access records[\s\S]*?allow read, write: if false;/);
   assert.match(rulesText, /match \/users\/\{userId\}\/private\/profile \{\s*\/\/ Private profiles[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/chambers\/\{chamberId\} \{\s*\/\/ Chamber metadata[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/members\/\{memberUid\} \{\s*allow read, write: if false;/);
+  assert.match(rulesText, /match \/invites\/\{inviteId\} \{\s*allow read, write: if false;/);
 });
 
 test('sensitive chamber data cannot be read or written directly from client SDK', () => {
