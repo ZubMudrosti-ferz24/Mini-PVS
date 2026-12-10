@@ -10,6 +10,7 @@ interface TopBarProps {
   availableTabs: NavTab[];
   onSelectTab: (tab: NavTab) => void;
   onOpenAccessModal: () => void;
+  onOpenDevices: () => void;
   canManageAccess: boolean;
   isOwner: boolean;
   pendingCount: number;
@@ -32,6 +33,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   availableTabs,
   onSelectTab,
   onOpenAccessModal,
+  onOpenDevices,
   canManageAccess,
   isOwner,
   pendingCount,
@@ -107,6 +109,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             ) : (
               <Moon className="w-4 h-4" aria-hidden="true" />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenDevices}
+            aria-label="Устройства и сессии"
+            title="Устройства и сессии"
+            className="px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-[#E4E4E7] border border-slate-200 dark:border-[#2E2E38] bg-slate-50 dark:bg-[#23232A] hover:bg-slate-100 dark:hover:bg-[#2D2D36] rounded-md transition-colors whitespace-nowrap shrink-0"
+          >
+            <span className="hidden sm:inline">Устройства</span>
+            <span className="sm:hidden">Сессии</span>
           </button>
 
           <button
