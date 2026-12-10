@@ -69,6 +69,7 @@ import {
 } from './server/usageTracker';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { splitDebateOutput } from './src/utils/debateFormat';
+import { parseLegislationText } from './src/utils/legalParser';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
