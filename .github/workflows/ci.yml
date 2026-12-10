@@ -76,7 +76,7 @@ jobs:
       - name: Build Windows installers
         run: npm run tauri:build
         env:
-          VITE_API_BASE_URL: https://mini-pvs.onrender.com
+          VITE_API_BASE_URL: https://mini-pvs-staging.onrender.com
           VITE_GOOGLE_DESKTOP_CLIENT_ID: 845654538572-frh67e1htap7hes1mmi7m9mgogd7q8gb.apps.googleusercontent.com
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
       - name: Upload Windows installers
