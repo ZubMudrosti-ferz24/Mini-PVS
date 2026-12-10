@@ -76,7 +76,7 @@ export function makeSafeId(prefix: string): string {
 function parseAccessRequestData(uid: string, data: Record<string, unknown>): AccessRequestRecord {
   const statusRaw = String(data.status || 'pending');
   const status: AccessStatus =
-    statusRaw === 'approved' || statusRaw === 'rejected' ? statusRaw : 'pending';
+    statusRaw === 'approved' || statusRaw === 'rejected' || statusRaw === 'blocked' ? statusRaw : 'pending';
   const rawPerms = (data.permissions || {}) as Partial<UserPermissions>;
   return {
     uid: String(data.uid || uid),
@@ -403,6 +403,7 @@ export function subscribeAllAccessRequests(
         pending: 0,
         approved: 1,
         rejected: 2,
+        blocked: 3,
       };
       rows.sort((a, b) => {
         if (priority[a.status] !== priority[b.status]) {
@@ -433,7 +434,7 @@ export async function updateAccessRequestPermissions(
 ): Promise<void> {
   const path = `accessRequests/${targetUid}`;
   const finalPermissions =
-    status === 'rejected' ? createEmptyPermissions() : normalizePermissions(permissions);
+    status === 'rejected' || status === 'blocked' ? createEmptyPermissions() : normalizePermissions(permissions);
 
   try {
     await updateDoc(doc(db, 'accessRequests', targetUid), {
