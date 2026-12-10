@@ -22,7 +22,7 @@ export function createSecureStorageAdapter(
 }
 
 /** Installs Android Keystore-backed storage before Firebase Auth or React is loaded. */
-export function initializeNativePlatform(): NativePlatform | 'web' {
+export async function initializeNativePlatform(): Promise<NativePlatform | 'web'> {
   if (initialized) return detectedPlatform;
   if (!Capacitor.isNativePlatform()) {
     initialized = true;
@@ -34,6 +34,7 @@ export function initializeNativePlatform(): NativePlatform | 'web' {
     throw new Error(`Платформа "${platform}" пока не поддерживается Mini-PVS.`);
   }
 
+  await SecureStorage.setKeyPrefix('mini-pvs-secure_');
   configurePlatformStorageAdapter(createSecureStorageAdapter(SecureStorage));
   detectedPlatform = 'android';
   initialized = true;
