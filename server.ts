@@ -112,7 +112,7 @@ app.post('/api/auth/session', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false, requireSession: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   try {
-    const result = await createUserSession(access.uid, req.headers['user-agent'] || '', req.body?.deviceId);
+    const result = await createUserSession(access.uid, req.headers['user-agent'] || '', req.body?.deviceId, access.authTime);
     res.setHeader('Cache-Control', 'private, no-store');
     res.status(201).json(result);
   } catch (err) {
