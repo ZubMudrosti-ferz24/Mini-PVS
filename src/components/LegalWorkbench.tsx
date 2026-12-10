@@ -49,6 +49,7 @@ import {
   type InspectionHealthTone,
 } from '../utils/inspectionStatus';
 import { auth } from '../firebase';
+import { authenticatedApiFetch } from '../services/sessionClient';
 import { LegalOutputRenderer } from './LegalOutputRenderer';
 
 interface LegalWorkbenchProps {
@@ -560,7 +561,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     setVerifyingCitations(true);
     try {
       const idToken = await auth.currentUser?.getIdToken();
-      const response = await fetch('/api/verify-citations', {
+      const response = await authenticatedApiFetch('/api/verify-citations', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -632,7 +633,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
     try {
       const idToken = await auth.currentUser?.getIdToken();
-      const response = await fetch('/api/analyze-stream', {
+      const response = await authenticatedApiFetch('/api/analyze-stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -747,7 +748,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
     try {
       const idToken = await auth.currentUser?.getIdToken();
-      const response = await fetch('/api/heavy-mode-stream', {
+      const response = await authenticatedApiFetch('/api/heavy-mode-stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -885,7 +886,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
 
     try {
       const idToken = await auth.currentUser?.getIdToken();
-      const response = await fetch('/api/followup-stream', {
+      const response = await authenticatedApiFetch('/api/followup-stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1027,7 +1028,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     setHumanizing(true);
     try {
       const idToken = await auth.currentUser?.getIdToken();
-      const response = await fetch('/api/humanize', {
+      const response = await authenticatedApiFetch('/api/humanize', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
