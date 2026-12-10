@@ -63,7 +63,7 @@ npm run android:open
 Or, from the `android` directory:
 
 ```powershell
-.`\gradlew.bat assembleDebug
+.\gradlew.bat assembleDebug
 ```
 
 The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
