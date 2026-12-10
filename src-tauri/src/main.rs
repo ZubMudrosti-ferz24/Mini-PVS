@@ -55,7 +55,6 @@ fn secure_store_remove(key: String) -> Result<(), String> {
 
 #[derive(Deserialize)]
 struct GoogleTokenResponse {
-    id_token: Option<String>,
     access_token: Option<String>,
     error: Option<String>,
     error_description: Option<String>,
@@ -64,7 +63,6 @@ struct GoogleTokenResponse {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GoogleAuthTokens {
-    id_token: Option<String>,
     access_token: String,
 }
 
@@ -184,8 +182,7 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, 
     }
     let access_token = payload.access_token.filter(|token| !token.trim().is_empty())
         .ok_or_else(|| "Google не вернул Access Token.".to_string())?;
-    let id_token = payload.id_token.filter(|token| !token.trim().is_empty());
-    Ok(GoogleAuthTokens { id_token, access_token })
+    Ok(GoogleAuthTokens { access_token })
 }
 
 #[tauri::command]
