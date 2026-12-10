@@ -1,5 +1,63 @@
 import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+const rootElement = document.getElementById('root');
+const bootScreen = document.getElementById('boot-screen');
+const bootMessage = document.getElementById('boot-message');
+
+function setBootMessage(message: string) {
+  if (bootMessage) bootMessage.textContent = message;
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function waitForBackend(): Promise<void> {
+  let attempt = 0;
+  let delay = 1800;
+
+  while (true) {
+    attempt += 1;
+    setBootMessage(
+      attempt === 1
+        ? 'Подключаемся к серверу. Обычно это занимает несколько секунд.'
+        : 'Сервер ещё запускается. Повторно проверяем соединение автоматически.',
+    );
+
+    try {
+      const response = await fetch('/api/health', {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+      if (response.ok) {
+        const payload = await response.json().catch(() => null) as { ok?: boolean } | null;
+        if (payload?.ok === true) return;
+      }
+    } catch {
+      // The hosting service may be waking up or restarting. Keep the boot screen visible.
+    }
+
+    await wait(delay);
+    delay = Math.min(Math.round(delay * 1.35), 12_000);
+  }
+}
+
+async function startApplication() {
+  if (!rootElement) throw new Error('Не найден корневой элемент приложения.');
+  await waitForBackend();
+
+  setBootMessage('Сервер доступен. Загружаем интерфейс Mini-PVS…');
+  const { default: App } = await import('./App.tsx');
+  createRoot(rootElement).render(<App />);
+
+  window.__MINIPVS_BOOTED__ = true;
+  bootScreen?.remove();
+}
+
+void startApplication().catch(() => {
+  setBootMessage('Не удалось загрузить интерфейс. Повторяем попытку автоматически…');
+  window.setTimeout(() => window.location.reload(), 5000);
+});
