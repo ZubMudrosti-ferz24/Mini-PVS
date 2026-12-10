@@ -220,7 +220,8 @@ function AppContent() {
     if (isPrimaryOwnerEmail(user.email)) return;
 
     const unsub = subscribeMyAccessRequest(
-      user.uid,
+      user,
+      accessRecord.status,
       (updated) => {
         setAccessRecord(updated);
         if (updated.status === 'approved' && updated.chamberId) {
@@ -257,7 +258,7 @@ function AppContent() {
     );
 
     return unsub;
-  }, [authReady, user, accessRecord?.uid]);
+  }, [authReady, user, accessRecord?.uid, accessRecord?.status]);
 
   const permissions = useMemo<UserPermissions>(
     () => accessRecord?.permissions || createEmptyPermissions(),
