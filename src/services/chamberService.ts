@@ -35,8 +35,8 @@ export function makeSafeId(prefix: string): string {
 }
 
 export async function resolveUserAccessSession(user: User): Promise<UserAccessSession & { offline?: boolean }> {
-  const idToken = await user.getIdToken();
   try {
+    const idToken = await user.getIdToken();
     const response = await fetch('/api/access/bootstrap', {
       method: 'POST',
       headers: {
