@@ -16,7 +16,7 @@ test('revoked session retention policy', async (t) => {
     assert.equal(isRevokedSessionExpired('revoked', now - REVOKED_SESSION_RETENTION_MS + 1, now), false);
   });
 
-  await t.test('keeps records exactly at the retention boundary until the next millisecond', () => {
+  await t.test('expires records exactly at the retention boundary', () => {
     assert.equal(isRevokedSessionExpired('revoked', now - REVOKED_SESSION_RETENTION_MS, now), true);
   });
 
