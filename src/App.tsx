@@ -37,7 +37,7 @@ import type {
   UserPermissions,
 } from './types/legal';
 import { createDefaultCharterConfig } from './utils/defaultCharter';
-import { getOfflineAccessVerification, isOfflineVerificationValid, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
+import { clearOfflineUserData, getOfflineAccessVerification, isOfflineVerificationValid, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
 import {
   canReadCharterConfig,
   canReadLawsCorpus,
@@ -159,6 +159,13 @@ function AppContent() {
       const session = await resolveUserAccessSession(currentUser);
       if (session.access.status === 'approved' && !session.offline) {
         await ensureDeviceSession(currentUser);
+        if (session.chamber) {
+          await markOfflineAccessVerified(currentUser.uid).catch(() => undefined);
+          await saveOfflineSnapshot(currentUser.uid, 'bootstrap', 'chamber', {
+            access: session.access,
+            chamber: session.chamber,
+          }).catch(() => undefined);
+        }
       }
       setAccessRecord(session.access);
       setChamber(session.chamber);
@@ -504,13 +511,17 @@ function AppContent() {
     if (auth.currentUser) {
       try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
     }
+    if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
     await signOut(auth);
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
   }, []);
 
   const handleGlobalSignOut = useCallback(async () => {
-    if (user) clearStoredSession(user.uid);
+    if (user) {
+      clearStoredSession(user.uid);
+      await clearOfflineUserData(user.uid).catch(() => undefined);
+    }
     await signOut(auth);
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
