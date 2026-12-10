@@ -53,6 +53,12 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
       error?: string;
     };
     if (!response.ok || !payload.access) {
+      // A reachable browser can still receive a temporary 5xx/overload response
+      // while the hosted API is waking up. Treat it like a network failure so
+      // a recently verified, read-only offline snapshot can be used.
+      if ([408, 425, 429, 500, 502, 503, 504].includes(response.status)) {
+        throw new TypeError('Сервер временно недоступен.');
+      }
       throw new Error(payload.error || 'Не удалось проверить статус доступа.');
     }
     if (payload.access.status !== 'approved') {
