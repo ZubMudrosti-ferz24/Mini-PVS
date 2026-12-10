@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
+import { apiFetch } from '../platform/apiTransport';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import { clearOfflineUserData, getOfflineAccessVerification, isOfflineVerificationValid, readOfflineSnapshot } from './offlineCache';
 import type {
@@ -37,7 +38,7 @@ export function makeSafeId(prefix: string): string {
 export async function resolveUserAccessSession(user: User): Promise<UserAccessSession & { offline?: boolean }> {
   try {
     const idToken = await user.getIdToken();
-    const response = await fetch('/api/access/bootstrap', {
+    const response = await apiFetch('/api/access/bootstrap', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${idToken}`,
