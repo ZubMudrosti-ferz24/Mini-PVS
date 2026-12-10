@@ -63,10 +63,11 @@ test('verifyAnalyzeAccess caches identity and access record by uid for 90s and r
   };
 
   // Access records are injected as Admin SDK data; identity uses accounts:lookup fallback.
+  const accessReader = async () => { accessRecordCalls++; return { status: 'approved', chamberId: 'orlando_main', permissions: { fullOwner: false, analyze: true } }; };
   const first = await verifyAnalyzeAccess(
     'Bearer test.token.value',
     { requireAnalyzePermission: true, requireSession: false },
-    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000, getAccessRecord: async () => { accessRecordCalls++; return { status: 'approved', chamberId: 'orlando_main', permissions: { fullOwner: false, analyze: true } }; } },
+    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000, getAccessRecord: accessReader },
   );
   assert.equal(first.ok, true);
   assert.equal(fetchCalls, 1);
@@ -77,7 +78,7 @@ test('verifyAnalyzeAccess caches identity and access record by uid for 90s and r
   const second = await verifyAnalyzeAccess(
     'Bearer test.token.value',
     { requireAnalyzePermission: true, requireSession: false },
-    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
+    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000, getAccessRecord: accessReader },
   );
   assert.equal(second.ok, true);
   assert.equal(fetchCalls, 1);
