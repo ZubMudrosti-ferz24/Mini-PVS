@@ -749,121 +749,76 @@ export async function deleteChamberCase(chamberId: string, caseId: string): Prom
 }
 
 export async function fetchChamberCharter(chamberId: string): Promise<CharterConfig> {
-  const charterPath = `chambers/${chamberId}/settings/charter`;
-  try {
-    const snap = await getDoc(doc(db, 'chambers', chamberId, 'settings', 'charter'));
-    if (!snap.exists()) {
-      return createDefaultCharterConfig();
-    }
-    const data = snap.data();
-    const mode: CharterMode =
-      data.mode === 'custom_replace' || data.mode === 'custom_append'
-        ? data.mode
-        : 'default';
-    return {
-      mode,
-      title: String(data.title || createDefaultCharterConfig().title),
-      content: String(data.content || ''),
-      updatedAtMs: toMillis(data.updatedAt),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, charterPath);
-  }
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/settings/charter`,
+    { method: 'GET', cache: 'no-store' },
+  );
+  const payload = await response.json().catch(() => ({})) as {
+    charter?: CharterConfig | null;
+    error?: string;
+  };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить регламент.');
+  if (!payload.charter) return createDefaultCharterConfig();
+  return payload.charter;
 }
 
 export async function saveChamberCharter(
   chamberId: string,
   charter: Omit<CharterConfig, 'updatedAtMs'>,
-  uid: string,
+  _uid: string,
 ): Promise<CharterConfig> {
-  const charterPath = `chambers/${chamberId}/settings/charter`;
-  try {
-    const ref = doc(db, 'chambers', chamberId, 'settings', 'charter');
-    const existingSnap = await getDoc(ref);
-    const safeTitle = (charter.title.trim() || 'Пользовательское ТЗ').slice(0, 160);
-    const safeContent = charter.content.slice(0, 80_000);
-
-    if (existingSnap.exists()) {
-      await updateDoc(ref, {
-        mode: charter.mode,
-        title: safeTitle,
-        content: safeContent,
-        authorId: uid,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        chamberId,
-        mode: charter.mode,
-        title: safeTitle,
-        content: safeContent,
-        authorId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    return {
-      mode: charter.mode,
-      title: safeTitle,
-      content: safeContent,
-      updatedAtMs: Date.now(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, charterPath);
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/settings/charter`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(charter),
+    },
+  );
+  const payload = await response.json().catch(() => ({})) as {
+    charter?: CharterConfig;
+    error?: string;
+  };
+  if (!response.ok || !payload.charter) {
+    throw new Error(payload.error || 'Не удалось сохранить регламент.');
   }
+  return payload.charter;
 }
 
 export async function fetchChamberLlmSettings(
   chamberId: string,
 ): Promise<ChamberLlmSettings> {
-  const llmPath = `chambers/${chamberId}/settings/llm`;
-  try {
-    const snap = await getDoc(doc(db, 'chambers', chamberId, 'settings', 'llm'));
-    if (!snap.exists()) {
-      return { allowExternalAi: false, updatedAtMs: 0 };
-    }
-    const data = snap.data();
-    return {
-      allowExternalAi: Boolean(data.allowExternalAi),
-      updatedAtMs: toMillis(data.updatedAt),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, llmPath);
-  }
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/settings/llm`,
+    { method: 'GET', cache: 'no-store' },
+  );
+  const payload = await response.json().catch(() => ({})) as {
+    settings?: ChamberLlmSettings;
+    error?: string;
+  };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить настройки ИИ.');
+  return payload.settings || { allowExternalAi: false, updatedAtMs: 0 };
 }
 
 export async function saveChamberLlmSettings(
   chamberId: string,
   allowExternalAi: boolean,
-  uid: string,
+  _uid: string,
 ): Promise<ChamberLlmSettings> {
-  const llmPath = `chambers/${chamberId}/settings/llm`;
-  try {
-    const ref = doc(db, 'chambers', chamberId, 'settings', 'llm');
-    const existingSnap = await getDoc(ref);
-
-    if (existingSnap.exists()) {
-      await updateDoc(ref, {
-        allowExternalAi,
-        authorId: uid,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        chamberId,
-        allowExternalAi,
-        authorId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    return {
-      allowExternalAi,
-      updatedAtMs: Date.now(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, llmPath);
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/settings/llm`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowExternalAi }),
+    },
+  );
+  const payload = await response.json().catch(() => ({})) as {
+    settings?: ChamberLlmSettings;
+    error?: string;
+  };
+  if (!response.ok || !payload.settings) {
+    throw new Error(payload.error || 'Не удалось сохранить настройки ИИ.');
   }
+  return payload.settings;
 }
