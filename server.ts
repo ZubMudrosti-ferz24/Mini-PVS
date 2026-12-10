@@ -72,6 +72,7 @@ import { splitDebateOutput } from './src/utils/debateFormat';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
+  getSessionDetails,
   listUserDevices,
   removeUserDevice,
   revokeAllUserSessions,
@@ -120,6 +121,17 @@ app.post('/api/auth/session', async (req, res) => {
   }
 });
 
+app.get('/api/auth/session', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const session = await getSessionDetails(access.uid, req.headers['x-mini-pvs-session']);
+  if (!session || session.status !== 'active') {
+    res.status(401).json({ error: 'Сессия устройства завершена. Выполните повторный вход.' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ ok: true, session });
+});
 app.get('/api/auth/devices', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
