@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
+import { getOfflineAccessVerification, isOfflineVerificationValid, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './offlineCache';
 import type {
   AccessRequestRecord,
   AccessStatus,
@@ -33,26 +34,51 @@ export function makeSafeId(prefix: string): string {
   return `${prefix}_${time}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-export async function resolveUserAccessSession(user: User): Promise<UserAccessSession> {
+export async function resolveUserAccessSession(user: User): Promise<UserAccessSession & { offline?: boolean }> {
   const idToken = await user.getIdToken();
-  const response = await fetch('/api/access/bootstrap', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({}),
-    cache: 'no-store',
-  });
-  const payload = await response.json().catch(() => ({})) as {
-    access?: AccessRequestRecord;
-    chamber?: ChamberSummary | null;
-    error?: string;
-  };
-  if (!response.ok || !payload.access) {
-    throw new Error(payload.error || 'Не удалось проверить статус доступа.');
+  try {
+    const response = await fetch('/api/access/bootstrap', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({}),
+      cache: 'no-store',
+    });
+    const payload = await response.json().catch(() => ({})) as {
+      access?: AccessRequestRecord;
+      chamber?: ChamberSummary | null;
+      error?: string;
+    };
+    if (!response.ok || !payload.access) {
+      throw new Error(payload.error || 'Не удалось проверить статус доступа.');
+    }
+    if (payload.access.status === 'approved' && payload.chamber) {
+      await markOfflineAccessVerified(user.uid).catch(() => undefined);
+      await saveOfflineSnapshot(user.uid, payload.chamber.id, 'chamber', {
+        access: payload.access,
+        chamber: payload.chamber,
+      }).catch(() => undefined);
+    }
+    return { access: payload.access, chamber: payload.chamber || null, offline: false };
+  } catch (error) {
+    const isNetworkFailure = error instanceof TypeError
+      || (error instanceof Error && /failed to fetch|network|соединени|offline/i.test(error.message));
+    if (!isNetworkFailure) throw error;
+    const cached = await readOfflineSnapshot<{ access: AccessRequestRecord; chamber: ChamberSummary }>(
+      user.uid,
+      (await readOfflineSnapshot<{ access: AccessRequestRecord; chamber: ChamberSummary }>(user.uid, 'bootstrap', 'chamber'))?.chamber?.id || 'bootstrap',
+      'chamber',
+    ).catch(() => null);
+    if (cached?.access?.status === 'approved' && cached.chamber?.id) {
+      const verifiedAt = await getOfflineAccessVerification(user.uid).catch(() => null);
+      if (verifiedAt !== null && isOfflineVerificationValid(verifiedAt)) {
+        return { access: cached.access, chamber: cached.chamber, offline: true };
+      }
+    }
+    throw error;
   }
-  return { access: payload.access, chamber: payload.chamber || null };
 }
 
 export function subscribeMyAccessRequest(
