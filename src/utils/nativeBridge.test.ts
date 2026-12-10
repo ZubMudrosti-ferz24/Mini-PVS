@@ -1,43 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  createSecureStorageAdapter,
   getNativePlatform,
   initializeNativePlatform,
   requestNativeGoogleTokens,
 } from '../platform/nativeBridge';
-import { platformStorageGet, platformStorageSet } from '../platform/storage';
 
-test('native bridge installs OS storage before application initialization', async () => {
+test('secure storage adapter maps native plugin calls to platform storage', async () => {
   const values = new Map<string, string>();
-  const bridge = {
-    platform: 'android' as const,
-    secureStorage: {
-      async getItem(key: string) { return values.get(key) ?? null; },
-      async setItem(key: string, value: string) { values.set(key, value); },
-      async removeItem(key: string) { values.delete(key); },
+  const calls: string[] = [];
+  const adapter = createSecureStorageAdapter({
+    async get({ key }) {
+      calls.push(`get:${key}`);
+      return { value: values.get(key) ?? null };
     },
-    auth: {
-      async signInWithGoogle() {
-        return { idToken: 'google-id-token', accessToken: 'google-access-token' };
-      },
+    async set({ key, value }) {
+      calls.push(`set:${key}`);
+      values.set(key, value);
     },
-  };
-
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: { __MINIPVS_NATIVE__: bridge },
+    async remove({ key }) {
+      calls.push(`remove:${key}`);
+      values.delete(key);
+    },
   });
 
-  try {
-    assert.equal(initializeNativePlatform(), 'android');
-    assert.equal(getNativePlatform(), 'android');
-    await platformStorageSet('device', 'device-123');
-    assert.equal(await platformStorageGet('device'), 'device-123');
-    assert.deepEqual(await requestNativeGoogleTokens(), {
-      idToken: 'google-id-token',
-      accessToken: 'google-access-token',
-    });
-  } finally {
-    Reflect.deleteProperty(globalThis, 'window');
-  }
+  await adapter.setItem('device', 'device-123');
+  assert.equal(await adapter.getItem('device'), 'device-123');
+  await adapter.removeItem('device');
+  assert.equal(await adapter.getItem('device'), null);
+  assert.deepEqual(calls, ['set:device', 'get:device', 'remove:device', 'get:device']);
+});
+
+test('non-native runtime retains web platform behavior', async () => {
+  assert.equal(initializeNativePlatform(), 'web');
+  assert.equal(getNativePlatform(), 'web');
+  assert.equal(await requestNativeGoogleTokens(), null);
 });
