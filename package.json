@@ -20,7 +20,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "windows:build": "npm run build && tauri build"
+    "windows:build": "npm run build && tauri build",
+    "dev:client": "vite --host 127.0.0.1 --port 1420 --strictPort"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
