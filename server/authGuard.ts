@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPrimaryOwnerEmail } from '../src/utils/permissions';
+import { isPrimaryOwnerIdentity } from './ownerIdentity';
 import { getAdminAuth, getAdminFirestore } from './firebaseAdmin';
 import { verifyUserSession } from './sessionService';
 
@@ -356,7 +356,7 @@ async function verifyAnalyzeAccessIdentity(
       };
     }
 
-    if (isPrimaryOwnerEmail(email)) {
+    if (isPrimaryOwnerIdentity(uid, email)) {
       let ownerChamberId = '';
       try {
         const ownerAccess = await fetchFirestoreDocument(
