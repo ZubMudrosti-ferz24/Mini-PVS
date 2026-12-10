@@ -70,6 +70,13 @@ import { parseLegislationText } from './src/utils/legalParser';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { splitDebateOutput } from './src/utils/debateFormat';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
+import {
+  createUserSession,
+  listUserDevices,
+  removeUserDevice,
+  revokeAllUserSessions,
+  revokeUserSession,
+} from './server/sessionService';
 
 const app = express();
 app.use(express.json({ limit: '4mb' }));
@@ -99,6 +106,48 @@ app.get('/api/health', (_req, res) => {
       check: cfg.modelCheck,
     },
   });
+});
+
+app.post('/api/auth/session', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try {
+    const result = await createUserSession(access.uid, req.headers['user-agent'] || '', req.body?.deviceId);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось создать сессию.' });
+  }
+});
+
+app.get('/api/auth/devices', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ devices: await listUserDevices(access.uid) });
+  } catch { res.status(503).json({ error: 'Не удалось загрузить список устройств.' }); }
+});
+
+app.delete('/api/auth/devices/:deviceId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try { await removeUserDevice(access.uid, req.params.deviceId); res.json({ ok: true }); }
+  catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось удалить устройство.' }); }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try { await revokeUserSession(access.uid, req.body?.sessionId); res.json({ ok: true }); }
+  catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
+});
+
+app.post('/api/auth/logout-all', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try { await revokeAllUserSessions(access.uid); res.json({ ok: true }); }
+  catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
 });
 
 app.get('/api/usage', async (req, res) => {
