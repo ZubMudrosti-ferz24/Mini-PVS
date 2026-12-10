@@ -83,7 +83,7 @@ fn receive_oauth_code(listener: std::net::TcpListener, expected_state: String) -
         }
         let callback = Url::parse(&format!("http://localhost{}", request.url()))
             .map_err(|_| "Некорректный ответ OAuth.".to_string())?;
-        if callback.path() != "/oauth2/callback" {
+        if callback.path() != "/" {
             let _ = request.respond(Response::from_string("Unknown OAuth callback path."));
             continue;
         }
@@ -121,7 +121,7 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<String, String> {
         .map_err(|e| format!("Не удалось открыть локальный OAuth callback: {e}"))?;
     listener.set_nonblocking(false).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/oauth2/callback");
+    let redirect_uri = format!("http://127.0.0.1:{port}");
     let state = random_url_token();
     let verifier = random_url_token();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
