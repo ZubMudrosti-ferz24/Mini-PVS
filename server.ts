@@ -452,6 +452,146 @@ async function resolveChamberActsForRequest(
   return getChamberActsCached(chamberId, idToken);
 }
 
+async function getSessionChamberPermissions(uid: string): Promise<Record<string, unknown> | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+  const snap = await db.doc(`accessRequests/${uid}`).get();
+  if (!snap.exists || snap.data()?.status !== 'approved') return null;
+  return snap.data() as Record<string, unknown>;
+}
+
+function sessionCanAccessChamber(
+  access: { uid: string; chamberId: string; isPrimaryOwner: boolean },
+  requestedChamberId: unknown,
+  permission: string,
+  permissions: Record<string, unknown> | null,
+): string | null {
+  const chamberId = typeof requestedChamberId === 'string' ? requestedChamberId : '';
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) return null;
+  if (!access.isPrimaryOwner && chamberId !== access.chamberId) return null;
+  if (!access.isPrimaryOwner && permissions?.[permission] !== true
+    && permissions?.fullOwner !== true) return null;
+  return chamberId;
+}
+
+function timestampToMillis(value: unknown): number {
+  if (value && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  if (typeof value === 'number') return value;
+  if (value instanceof Date) return value.getTime();
+  return 0;
+}
+
+app.get('/api/chambers/:chamberId/cases', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище архива недоступно.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'viewArchive', permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет доступа к архиву этой палаты.' }); return; }
+    const snap = await db.collection('chambers').doc(chamberId).collection('cases')
+      .orderBy('updatedAt', 'desc').limit(50).get();
+    const cases = snap.docs.map((item) => {
+      const d = item.data();
+      return {
+        id: item.id, chamberId,
+        title: String(d.title || ''), mode: d.mode,
+        documentType: String(d.documentType || ''),
+        inputFacts: String(d.inputFacts || ''), outputMarkdown: String(d.outputMarkdown || ''),
+        citedActs: Array.isArray(d.citedActs) ? d.citedActs.map(String) : [],
+        authorId: String(d.authorId || ''), authorName: String(d.authorName || ''),
+        createdAtMs: timestampToMillis(d.createdAt), updatedAtMs: timestampToMillis(d.updatedAt),
+      };
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ cases });
+  } catch (error) {
+    console.error('Failed to load archive cases:', error);
+    res.status(503).json({ error: 'Не удалось загрузить архив.' });
+  }
+});
+
+app.post('/api/chambers/:chamberId/cases', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище архива недоступно.' }); return; }
+  const body = req.body || {};
+  const caseId = typeof body.id === 'string' && body.id ? body.id : `case_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(caseId)
+    || typeof body.title !== 'string' || body.title.length > 200
+    || typeof body.inputFacts !== 'string' || body.inputFacts.length > 40000
+    || typeof body.outputMarkdown !== 'string' || body.outputMarkdown.length > 120000
+    || typeof body.documentType !== 'string' || body.documentType.length > 80
+    || !['analysis', 'document', 'consultation', ''].includes(String(body.mode || ''))) {
+    res.status(400).json({ error: 'Некорректные данные архивной записи.' }); return;
+  }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editArchive', permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет прав на изменение архива этой палаты.' }); return; }
+    const ref = db.collection('chambers').doc(chamberId).collection('cases').doc(caseId);
+    const existing = await ref.get();
+    if (body.id && !existing.exists) { res.status(404).json({ error: 'Архивная запись не найдена.' }); return; }
+    const previous = existing.data() || {};
+    const now = new Date();
+    const safeCited = Array.isArray(body.citedActs)
+      ? body.citedActs.slice(0, 30).map((value: unknown) => String(value).slice(0, 200)) : [];
+    const actor = permissions || {};
+    const record = {
+      chamberId, title: body.title.slice(0, 200), mode: String(body.mode || 'analysis'),
+      documentType: body.documentType.slice(0, 80),
+      inputFacts: body.inputFacts, outputMarkdown: body.outputMarkdown, citedActs: safeCited,
+      authorId: existing.exists ? String(previous.authorId || access.uid) : access.uid,
+      authorName: existing.exists ? String(previous.authorName || actor.displayName || access.email).slice(0, 100)
+        : String(actor.displayName || access.email).slice(0, 100),
+      createdAt: existing.exists ? previous.createdAt : now, updatedAt: now,
+    };
+    await ref.set(record);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      case: {
+        id: caseId, chamberId, title: record.title, mode: record.mode,
+        documentType: record.documentType, inputFacts: record.inputFacts,
+        outputMarkdown: record.outputMarkdown, citedActs: record.citedActs,
+        authorId: record.authorId, authorName: record.authorName,
+        createdAtMs: timestampToMillis(record.createdAt), updatedAtMs: now.getTime(),
+      },
+    });
+  } catch (error) {
+    console.error('Failed to save archive case:', error);
+    res.status(503).json({ error: 'Не удалось сохранить архивную запись.' });
+  }
+});
+
+app.delete('/api/chambers/:chamberId/cases/:caseId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище архива недоступно.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editArchive', permissions);
+    if (!chamberId || !/^[a-zA-Z0-9_-]{1,128}$/.test(req.params.caseId)) {
+      res.status(403).json({ error: 'Нет прав на удаление этой записи.' }); return;
+    }
+    await db.collection('chambers').doc(chamberId).collection('cases').doc(req.params.caseId).delete();
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to delete archive case:', error);
+    res.status(503).json({ error: 'Не удалось удалить архивную запись.' });
+  }
+});
+
 app.get('/api/chambers/acts', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
