@@ -57,6 +57,7 @@ import {
   type LlmUsage,
 } from './server/llm';
 import {
+  getAdminAuth,
   getAdminFirestore,
   isAdminFirestoreConfigured,
   readAuditLogsForChamber,
@@ -70,6 +71,7 @@ import {
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalParser';
 import { splitDebateOutput } from './src/utils/debateFormat';
+import { createEmptyPermissions, createFullOwnerPermissions, isPrimaryOwnerEmail, normalizePermissions } from './src/utils/permissions';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
@@ -115,6 +117,122 @@ function getRetrievalMaxChars(): number {
   }
   return Math.floor(parsed);
 }
+
+app.post('/api/access/bootstrap', async (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const tokenMatch = /^Bearer\\s+(.+)$/i.exec(authHeader);
+  const idToken = tokenMatch?.[1]?.trim();
+  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
+  const adminAuth = getAdminAuth();
+  const db = getAdminFirestore();
+  if (!adminAuth || !db) {
+    res.status(503).json({ error: 'Серверная проверка доступа временно недоступна.' });
+    return;
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
+    const uid = decoded.uid;
+    const email = typeof decoded.email === 'string' ? decoded.email.trim().slice(0, 160) : '';
+    if (!email || decoded.email_verified !== true) {
+      res.status(403).json({ error: 'Требуется подтверждённая учётная запись Google.' }); return;
+    }
+    const displayName = String(decoded.name || email.split('@')[0] || 'Пользователь').slice(0, 100);
+    const profileRef = db.doc(`users/${uid}/private/profile`);
+    const accessRef = db.doc(`accessRequests/${uid}`);
+    const [profileSnap, accessSnap] = await Promise.all([profileRef.get(), accessRef.get()]);
+    const now = new Date();
+    const profile = profileSnap.data() || {};
+    await profileRef.set({
+      uid, email, displayName,
+      createdAt: profileSnap.exists ? profile.createdAt : now,
+      updatedAt: now,
+      ...(typeof profile.activeChamberId === 'string' ? { activeChamberId: profile.activeChamberId } : {}),
+    });
+
+    let chamber: { id: string; title: string; serverName: string; ownerId: string; myRole: 'owner' | 'editor' | 'analyst' } | null = null;
+    let accessData: Record<string, unknown>;
+    if (isPrimaryOwnerEmail(email)) {
+      let chamberId = typeof profile.activeChamberId === 'string' ? profile.activeChamberId : '';
+      let chamberSnap = chamberId ? await db.doc(`chambers/${chamberId}`).get() : null;
+      if (!chamberSnap?.exists) {
+        const owned = await db.collection('chambers').where('ownerId', '==', uid).limit(5).get();
+        if (!owned.empty) {
+          chamberSnap = owned.docs[0];
+          chamberId = chamberSnap.id;
+        }
+      }
+      if (!chamberSnap?.exists) {
+        chamberId = `orlando_${uid.slice(0, 14).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const newRef = db.doc(`chambers/${chamberId}`);
+        const title = 'Верховный суд штата San Andreas';
+        const serverName = 'Majestic RP · Orlando';
+        await newRef.set({ title, serverName, ownerId: uid, createdAt: now, updatedAt: now });
+        await newRef.collection('members').doc(uid).set({
+          uid, displayName, role: 'owner', addedBy: uid, createdAt: now,
+        });
+        chamberSnap = await newRef.get();
+      }
+      const chamberData = chamberSnap.data() || {};
+      chamberId = chamberSnap.id;
+      await profileRef.set({ activeChamberId: chamberId, updatedAt: now }, { merge: true });
+      const fullPermissions = createFullOwnerPermissions();
+      accessData = {
+        uid, email, displayName, status: 'approved', chamberId,
+        permissions: fullPermissions, reviewedBy: uid,
+        requestedAt: accessSnap.exists ? accessSnap.data()?.requestedAt || now : now,
+        updatedAt: now,
+      };
+      await accessRef.set(accessData);
+      chamber = {
+        id: chamberId, title: String(chamberData.title || 'Верховный суд штата San Andreas'),
+        serverName: String(chamberData.serverName || 'Majestic RP · Orlando'),
+        ownerId: String(chamberData.ownerId || uid), myRole: 'owner',
+      };
+    } else {
+      const existing = accessSnap.data() || {};
+      const status = ['pending', 'approved', 'rejected', 'blocked'].includes(String(existing.status))
+        ? existing.status : 'pending';
+      accessData = {
+        uid, email, displayName, status,
+        chamberId: String(existing.chamberId || ''),
+        permissions: normalizePermissions(existing.permissions as Record<string, boolean> | undefined),
+        ...(typeof existing.reviewedBy === 'string' ? { reviewedBy: existing.reviewedBy } : {}),
+        requestedAt: accessSnap.exists ? existing.requestedAt || now : now,
+        updatedAt: now,
+      };
+      if (accessSnap.exists) await accessRef.set(accessData, { merge: true });
+      else await accessRef.set(accessData);
+      if (status === 'approved' && typeof accessData.chamberId === 'string' && accessData.chamberId) {
+        const chamberSnap = await db.doc(`chambers/${accessData.chamberId}`).get();
+        if (chamberSnap.exists) {
+          const data = chamberSnap.data() || {};
+          const permissions = accessData.permissions as Record<string, boolean>;
+          chamber = {
+            id: accessData.chamberId, title: String(data.title || ''),
+            serverName: String(data.serverName || ''), ownerId: String(data.ownerId || ''),
+            myRole: permissions.fullOwner ? 'owner' : permissions.editLaws ? 'editor' : 'analyst',
+          };
+        }
+      }
+    }
+    const toMs = (value: unknown) => timestampToMillis(value);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      access: {
+        uid, email, displayName, status: accessData.status,
+        chamberId: String(accessData.chamberId || ''),
+        permissions: accessData.permissions,
+        reviewedBy: accessData.reviewedBy,
+        requestedAtMs: toMs(accessData.requestedAt),
+        updatedAtMs: toMs(accessData.updatedAt),
+      },
+      chamber,
+    });
+  } catch (error) {
+    console.error('Access bootstrap failed:', error);
+    res.status(503).json({ error: 'Не удалось подготовить доступ к Mini-PVS.' });
+  }
+});
 
 app.get('/api/health', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
