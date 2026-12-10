@@ -708,101 +708,44 @@ export async function deleteChamberAct(chamberId: string, actId: string): Promis
 }
 
 export async function fetchChamberCases(chamberId: string): Promise<LegalCaseRecord[]> {
-  const casesPath = `chambers/${chamberId}/cases`;
-  try {
-    const q = query(
-      collection(db, 'chambers', chamberId, 'cases'),
-      orderBy('updatedAt', 'desc'),
-      limit(50),
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        chamberId,
-        title: String(data.title),
-        mode: data.mode,
-        documentType: String(data.documentType || ''),
-        inputFacts: String(data.inputFacts),
-        outputMarkdown: String(data.outputMarkdown),
-        citedActs: Array.isArray(data.citedActs) ? data.citedActs.map(String) : [],
-        authorId: String(data.authorId),
-        authorName: String(data.authorName),
-        createdAtMs: toMillis(data.createdAt),
-        updatedAtMs: toMillis(data.updatedAt),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, casesPath);
-  }
+  const response = await authenticatedApiFetch(`/api/chambers/${encodeURIComponent(chamberId)}/cases`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({})) as {
+    cases?: LegalCaseRecord[];
+    error?: string;
+  };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить архив.');
+  return Array.isArray(payload.cases) ? payload.cases : [];
 }
 
 export async function saveChamberCase(
   chamberId: string,
   record: Omit<LegalCaseRecord, 'id' | 'chamberId' | 'createdAtMs' | 'updatedAtMs'> & { id?: string },
 ): Promise<LegalCaseRecord> {
-  const caseId = record.id || makeSafeId('case');
-  const casePath = `chambers/${chamberId}/cases/${caseId}`;
-  const isUpdate = Boolean(record.id);
-
-  try {
-    const caseRef = doc(db, 'chambers', chamberId, 'cases', caseId);
-    const safeCited = record.citedActs.slice(0, 30).map((s) => s.slice(0, 200));
-
-    if (isUpdate) {
-      await updateDoc(caseRef, {
-        title: record.title.slice(0, 200),
-        mode: record.mode,
-        documentType: record.documentType.slice(0, 80),
-        inputFacts: record.inputFacts.slice(0, 40000),
-        outputMarkdown: record.outputMarkdown.slice(0, 120000),
-        citedActs: safeCited,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(caseRef, {
-        chamberId,
-        title: record.title.slice(0, 200),
-        mode: record.mode,
-        documentType: record.documentType.slice(0, 80),
-        inputFacts: record.inputFacts.slice(0, 40000),
-        outputMarkdown: record.outputMarkdown.slice(0, 120000),
-        citedActs: safeCited,
-        authorId: record.authorId,
-        authorName: record.authorName.slice(0, 100),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    const now = Date.now();
-    return {
-      id: caseId,
-      chamberId,
-      title: record.title.slice(0, 200),
-      mode: record.mode,
-      documentType: record.documentType.slice(0, 80),
-      inputFacts: record.inputFacts.slice(0, 40000),
-      outputMarkdown: record.outputMarkdown.slice(0, 120000),
-      citedActs: safeCited,
-      authorId: record.authorId,
-      authorName: record.authorName.slice(0, 100),
-      createdAtMs: now,
-      updatedAtMs: now,
-    };
-  } catch (error) {
-    handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, casePath);
+  const response = await authenticatedApiFetch(`/api/chambers/${encodeURIComponent(chamberId)}/cases`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(record),
+  });
+  const payload = await response.json().catch(() => ({})) as {
+    case?: LegalCaseRecord;
+    error?: string;
+  };
+  if (!response.ok || !payload.case) {
+    throw new Error(payload.error || 'Не удалось сохранить архивную запись.');
   }
+  return payload.case;
 }
 
 export async function deleteChamberCase(chamberId: string, caseId: string): Promise<void> {
-  const casePath = `chambers/${chamberId}/cases/${caseId}`;
-  try {
-    await deleteDoc(doc(db, 'chambers', chamberId, 'cases', caseId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, casePath);
-  }
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/cases/${encodeURIComponent(caseId)}`,
+    { method: 'DELETE' },
+  );
+  const payload = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось удалить архивную запись.');
 }
 
 export async function fetchChamberCharter(chamberId: string): Promise<CharterConfig> {
