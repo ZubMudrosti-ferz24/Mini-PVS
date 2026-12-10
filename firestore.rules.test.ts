@@ -38,12 +38,9 @@ test('rules enforce email verification, path ID validation, and strict keys', ()
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(/);
 });
 
-test('accessRequests strictly locks self-creation to pending with empty permissions and protects primary owner', () => {
-  assert.match(rulesText, /function isValidPermissions\(perms\)/);
-  assert.match(rulesText, /function isAllFalsePermissions\(perms\)/);
-  assert.match(rulesText, /incoming\(\)\.status == 'pending'/);
-  assert.match(rulesText, /incoming\(\)\.chamberId == ''/);
-  assert.match(rulesText, /kartashowyar777@gmail\.com/);
+test('access requests and private profiles are server-only', () => {
+  assert.match(rulesText, /match \/accessRequests\/\{userId\} \{\s*\/\/ Access records[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/users\/\{userId\}\/private\/profile \{\s*\/\/ Private profiles[\s\S]*?allow read, write: if false;/);
 });
 
 test('sensitive chamber data cannot be read or written directly from client SDK', () => {
@@ -65,6 +62,6 @@ test('granular permission helpers gate acts, archive, charter, and access manage
   assert.match(rulesText, /function isValidChamberLlmSettings\(data, chamberId\)/);
   assert.match(rulesText, /Chamber settings are accessed only through the server API/);
   assert.match(rulesText, /match \/auditLogs\/\{logId\}/);
-  assert.match(rulesText, /allow create, update, delete: if false;/);
+  assert.match(rulesText, /match \/auditLogs\/\{logId\} \{\s*allow read, write: if false;/);
   assert.match(rulesText, /match \/usage\/\{dateKey\}/);
 });
