@@ -56,7 +56,7 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
     }
     if (payload.access.status === 'approved' && payload.chamber) {
       await markOfflineAccessVerified(user.uid).catch(() => undefined);
-      await saveOfflineSnapshot(user.uid, payload.chamber.id, 'chamber', {
+      await saveOfflineSnapshot(user.uid, 'bootstrap', 'chamber', {
         access: payload.access,
         chamber: payload.chamber,
       }).catch(() => undefined);
