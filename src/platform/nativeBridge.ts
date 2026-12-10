@@ -56,6 +56,18 @@ export async function requestNativeGoogleTokens(): Promise<{ idToken: string } |
   return { idToken };
 }
 
+/**
+ * Clears the Android Credential Manager provider state after a failed re-authentication.
+ * The plugin's signOut implementation clears Credential Manager state as well as native Firebase Auth.
+ * Native sign-in uses skipNativeAuth, so the JavaScript Firebase session is not affected.
+ */
+export async function clearNativeGoogleCredentialState(): Promise<void> {
+  if (detectedPlatform !== 'android') return;
+  await FirebaseAuthentication.signOut();
+  // The native plugin dispatches clearCredentialState asynchronously.
+  await new Promise<void>((resolve) => setTimeout(resolve, 500));
+}
+
 export async function signOutNativeAuth(): Promise<void> {
   if (detectedPlatform !== 'android') return;
   await FirebaseAuthentication.signOut();
