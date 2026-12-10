@@ -6,6 +6,15 @@ test('API transport preserves relative requests when no backend URL is configure
   assert.equal(resolveApiRequest('/api/health'), '/api/health');
 });
 
+test('API transport resolves relative API paths against the native backend origin', () => {
+  assert.equal(String(resolveApiRequest('/api/health', 'https://api.example.com')), 'https://api.example.com/api/health');
+});
+
+test('API transport rejects unsafe backend URLs', () => {
+  assert.throws(() => resolveApiRequest('/api/health', 'javascript:alert(1)'));
+  assert.throws(() => resolveApiRequest('/api/health', 'https://user:pass@api.example.com'));
+});
+
 test('API transport does not rewrite non-API or non-string requests', () => {
   assert.equal(resolveApiRequest('/assets/logo.svg'), '/assets/logo.svg');
   const request = new Request('https://example.test/api/health');
