@@ -202,28 +202,18 @@ export async function fetchChamberAllowExternalAi(
   if (!chamberId || !/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) {
     return false;
   }
+  void idToken;
   try {
-    // Prefer the Admin SDK (bypasses rules); access was already verified by the caller.
+    // Settings are server-only; never fall back to a client token after session validation.
     const adminDb = getAdminFirestore();
-    if (adminDb) {
-      try {
-        const snap = await adminDb.doc(`chambers/${chamberId}/settings/llm`).get();
-        return snap.exists ? Boolean(snap.data()?.allowExternalAi) : false;
-      } catch (err) {
-        console.error(
-          'Admin read of settings/llm failed, falling back to user token:',
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    }
-    const res = await fetchFirestoreDocument(
-      idToken,
-      `chambers/${chamberId}/settings/llm`,
-      getFirebaseConfig(),
+    if (!adminDb) throw new Error('Firebase Admin SDK is not configured.');
+    const snap = await adminDb.doc(`chambers/${chamberId}/settings/llm`).get();
+    return snap.exists ? Boolean(snap.data()?.allowExternalAi) : false;
+  } catch (error) {
+    console.error(
+      'Server-side read of settings/llm failed:',
+      error instanceof Error ? error.message : String(error),
     );
-    if (!res.ok) return false;
-    return evaluateChamberLlmSettingsDocument(res.payload);
-  } catch {
     return false;
   }
 }
