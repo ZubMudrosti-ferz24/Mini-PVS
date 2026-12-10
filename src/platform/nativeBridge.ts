@@ -21,7 +21,7 @@ export function createSecureStorageAdapter(
   };
 }
 
-/** Installs Android Keystore-backed storage before Firebase Auth or React is loaded. */
+/** Installs Android Keystore-backed device/session metadata storage before app services load. Firebase JS Auth persistence remains IndexedDB as required by the Capacitor Firebase JS SDK integration. */
 export async function initializeNativePlatform(): Promise<NativePlatform | 'web'> {
   if (initialized) return detectedPlatform;
   if (!Capacitor.isNativePlatform()) {
