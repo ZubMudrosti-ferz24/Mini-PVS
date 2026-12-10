@@ -38,6 +38,6 @@ test('native bridge installs OS storage before application initialization', asyn
       accessToken: 'google-access-token',
     });
   } finally {
-    delete (globalThis as typeof globalThis & { window?: unknown }).window;
+    Reflect.deleteProperty(globalThis, 'window');
   }
 });
