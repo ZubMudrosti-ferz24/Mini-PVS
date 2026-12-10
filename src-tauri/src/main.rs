@@ -149,9 +149,18 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<String, String> {
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
+    // Google currently requires the Desktop OAuth client's generated secret
+    // during code exchange. Desktop clients are public clients: this value is
+    // embedded in the app and is not treated as a confidential server secret.
+    // PKCE remains enabled to protect each authorization-code exchange.
+    let client_secret = option_env!("GOOGLE_DESKTOP_CLIENT_SECRET")
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "Не задан GOOGLE_DESKTOP_CLIENT_SECRET для сборки Windows. Добавьте секрет в GitHub Actions.".to_string())?;
+
     let response = client.post("https://oauth2.googleapis.com/token")
         .form(&[
             ("client_id", client_id.as_str()),
+            ("client_secret", client_secret),
             ("code", code.as_str()),
             ("code_verifier", verifier.as_str()),
             ("grant_type", "authorization_code"),
