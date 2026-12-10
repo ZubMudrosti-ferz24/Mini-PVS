@@ -27,6 +27,14 @@ Replace `YOUR_ACCOUNT_ID` with the Cloudflare account ID and use a Cloudflare AP
 
 The existing chamber-level `allowExternalAi` setting still controls whether Cloudflare and other external slots can be called. If it is disabled, the router uses Gemini only.
 
+## Firebase Admin SDK (required for production)
+
+Set `FIREBASE_SERVICE_ACCOUNT` in Render Dashboard → service → Environment. Supply the service-account JSON as a single line or base64-encoded JSON. Do not commit the key to GitHub, place it in frontend variables, or send it in chat.
+
+Production startup now fails closed if the variable is missing or cannot initialize Firebase Admin. Mini-PVS uses Admin SDK for device/session records, access administration, token revocation, server-side charter reads, audit logs, and other protected server operations. Local development may still use the compatibility auth path, but production must not.
+
+After setting the variable, redeploy and verify that the service starts normally. If it fails at startup, inspect Render logs for the Firebase Admin initialization error and correct the environment variable; do not disable the production check.
+
 ## Heavy mode
 
 The new `/api/heavy-mode` endpoint performs three sequential generations:
