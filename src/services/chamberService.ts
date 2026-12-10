@@ -106,9 +106,8 @@ export function subscribeMyAccessRequest(
         if (pollingWithSession && response.status === 403
           && /заблокирован|отказано/i.test(payload.error || '')) {
           await clearOfflineUserData(user.uid).catch(() => undefined);
-          const { auth } = await import('../firebase');
-          const { signOut } = await import('firebase/auth');
-          await signOut(auth).catch(() => undefined);
+          const { signOutFromPlatform } = await import('../platform/platformAuth');
+          await signOutFromPlatform().catch(() => undefined);
         }
         throw new Error(payload.error || 'Не удалось проверить статус доступа.');
       }
