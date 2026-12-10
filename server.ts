@@ -1105,7 +1105,7 @@ function extractFollowupSpecificExcerpts(question: string, acts: LawAct[]): stri
 
 app.post('/api/analyze-stream', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1444,7 +1444,7 @@ app.post('/api/followup-stream', async (req, res) => {
   // Listen for disconnects before any authentication/cache awaits; otherwise an early Stop can be missed.
   const abortController = createResponseAbortController(res);
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1633,7 +1633,7 @@ app.post('/api/followup-stream', async (req, res) => {
 });
 
 app.get('/api/audit-logs', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization);
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.headers['x-mini-pvs-session'] });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -1657,7 +1657,7 @@ app.get('/api/audit-logs', async (req, res) => {
 
 app.post('/api/humanize', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1824,7 +1824,7 @@ ${blocksPayload}`,
 
 app.post('/api/verify-citations', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
