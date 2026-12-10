@@ -37,7 +37,8 @@
     "@capacitor/app": "8.1.2",
     "@capacitor/core": "8.6.3",
     "@capacitor/network": "8.0.1",
-    "@capacitor/splash-screen": "8.0.2"
+    "@capacitor/splash-screen": "8.0.2",
+    "@capacitor/android": "8.6.3"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -50,7 +51,6 @@
     "esbuild": "^0.28.0",
     "eslint": "^10.16.0",
     "typescript": "^7.0.2",
-    "@capacitor/android": "8.6.3",
     "@capacitor/cli": "8.6.3"
   }
 }
