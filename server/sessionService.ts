@@ -122,8 +122,19 @@ export async function verifyUserSession(uid: string, rawSessionId: unknown): Pro
   if (Number(session.sessionVersion) !== Number(security.sessionVersion || 0)) return false;
   const deviceId = safeId(session.deviceId);
   if (!deviceId) return false;
-  const deviceSnap = await db.doc(`users/${uid}/devices/${deviceId}`).get();
-  return deviceSnap.exists && deviceSnap.data()?.status === 'active';
+  const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
+  const deviceSnap = await deviceRef.get();
+  if (!deviceSnap.exists || deviceSnap.data()?.status !== 'active') return false;
+
+  // Keep the device list's activity timestamp useful without writing on every API call.
+  const now = Date.now();
+  if (now - Number(session.lastSeenAt || 0) >= 5 * 60_000) {
+    await Promise.all([
+      db.doc(`users/${uid}/sessions/${rawSessionId}`).update({ lastSeenAt: now }),
+      deviceRef.update({ lastSeenAt: now, updatedAt: FieldValue.serverTimestamp() }),
+    ]);
+  }
+  return true;
 }
 export async function getSessionDetails(uid: string, rawSessionId: unknown) {
   if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) return null;
@@ -180,8 +191,12 @@ export async function revokeAllUserSessions(uid: string): Promise<void> {
     }, { merge: true });
   });
   const activeSessions = await sessionsRef.get();
-  const batch = db.batch();
-  activeSessions.docs.forEach((doc) => batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }));
-  if (!activeSessions.empty) await batch.commit();
+  for (let offset = 0; offset < activeSessions.docs.length; offset += 450) {
+    const batch = db.batch();
+    activeSessions.docs.slice(offset, offset + 450).forEach((doc) =>
+      batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }),
+    );
+    await batch.commit();
+  }
   await authAdmin.revokeRefreshTokens(uid);
 }
