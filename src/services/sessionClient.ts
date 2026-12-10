@@ -1,4 +1,5 @@
 import { clearOfflineUserData } from './offlineCache';
+import { apiFetch } from '../platform/apiTransport';
 import type { User } from 'firebase/auth';
 
 const DEVICE_ID_KEY = 'mini_pvs_device_id_v1';
@@ -39,7 +40,7 @@ export async function ensureDeviceSession(user: User): Promise<string> {
   const idToken = await user.getIdToken();
   const savedSessionId = getStoredSessionId(user.uid);
   if (savedSessionId) {
-    const check = await fetch('/api/auth/session', {
+    const check = await apiFetch('/api/auth/session', {
       headers: {
         Authorization: `Bearer ${idToken}`,
         'X-MiniPVS-Session': savedSessionId,
@@ -84,7 +85,7 @@ export async function authenticatedApiFetch(
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${idToken}`);
   headers.set('X-MiniPVS-Session', sessionId);
-  const response = await fetch(input, { ...init, headers });
+  const response = await apiFetch(input, { ...init, headers });
   if (response.status === 401) {
     clearStoredSession(user.uid);
     await clearOfflineUserData(user.uid).catch(() => undefined);
