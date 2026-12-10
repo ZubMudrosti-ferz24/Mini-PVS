@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { auth, authPersistenceReady, googleProvider } from './firebase';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
@@ -111,11 +111,27 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-    });
-    return unsub;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    void authPersistenceReady
+      .then(() => {
+        if (cancelled) return;
+        unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+          setUser(currentUser);
+          setAuthReady(true);
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setAuthError(error instanceof Error ? error.message : 'Не удалось восстановить авторизацию.');
+        setAuthReady(true);
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, []);
 
   const loadSession = useCallback(async (currentUser: User) => {
@@ -408,6 +424,7 @@ function AppContent() {
   const handleSignIn = useCallback(async () => {
     setAuthError('');
     try {
+      await authPersistenceReady;
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       setAuthError(
