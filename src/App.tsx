@@ -363,7 +363,7 @@ function AppContent() {
   );
 
   const refreshUsage = useCallback(async () => {
-    if (!auth.currentUser || !isApprovedPortal) return;
+    if (!auth.currentUser || !isApprovedPortal || offlineMode) return;
     setUsageLoading(true);
     try {
       const res = await authenticatedApiFetch('/api/usage');
@@ -376,9 +376,10 @@ function AppContent() {
     } finally {
       setUsageLoading(false);
     }
-  }, [isApprovedPortal]);
+  }, [isApprovedPortal, offlineMode]);
 
   useEffect(() => {
+    if (offlineMode) return;
     if (!isApprovedPortal) {
       setUsageSummary(null);
       return;
@@ -388,7 +389,7 @@ function AppContent() {
       void refreshUsage();
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [isApprovedPortal, refreshUsage]);
+  }, [isApprovedPortal, refreshUsage, offlineMode]);
 
   const availableTabs = useMemo<NavTab[]>(() => {
     const tabs: NavTab[] = [];
