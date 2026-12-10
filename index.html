@@ -41,6 +41,10 @@
     .boot-note { margin: 0; color: #71717a; font-size: 11px; line-height: 1.5; }
     @keyframes boot-spin { to { transform: rotate(360deg); } }
     @keyframes boot-progress { 0% { transform: translateX(-110%); } 100% { transform: translateX(290%); } }
+    #boot-retry { margin-top: 22px; padding: 11px 22px; border: 1px solid #454550; border-radius: 10px; background: #272730; color: #f4f4f5; font: 600 13px Manrope, Arial, sans-serif; cursor: pointer; }
+    #boot-retry:hover { background: #343440; }
+    #boot-retry:focus-visible { outline: 2px solid #e11d67; outline-offset: 3px; }
+    [hidden] { display: none !important; }
     @media (prefers-reduced-motion: reduce) { .boot-spinner, .boot-track span { animation-duration: 3s; } }
     </style>
   </head>
@@ -52,7 +56,8 @@
         <h1 id="boot-title">Запускаем Mini-PVS</h1>
         <p id="boot-message">Подключаемся к серверу. Обычно это занимает несколько секунд.</p>
         <div class="boot-track"><span></span></div>
-        <p class="boot-note">Интерфейс запустится автоматически после восстановления соединения.</p>
+        <p class="boot-note" id="boot-note">Интерфейс запустится автоматически после восстановления соединения.</p>
+        <button id="boot-retry" type="button" hidden>Повторить запуск</button>
       </div>
     </div>
     <div id="root"></div>
