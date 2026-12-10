@@ -2,6 +2,7 @@ import {createRoot} from 'react-dom/client';
 import './index.css';
 import { apiFetch } from './platform/apiTransport';
 import { initializeNativePlatform } from './platform/nativeBridge';
+import { initializeNativeLifecycle, isNetworkOnline } from './platform/nativeLifecycle';
 
 declare global {
   interface Window {
@@ -21,11 +22,12 @@ function wait(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-async function waitForBackend(): Promise<void> {
+async function waitForBackend(): Promise<boolean> {
   let attempt = 0;
   let delay = 1800;
 
   while (true) {
+    if (!isNetworkOnline()) return false;
     attempt += 1;
     setBootMessage(
       attempt === 1
@@ -42,12 +44,13 @@ async function waitForBackend(): Promise<void> {
       });
       if (response.ok) {
         const payload = await response.json().catch(() => null) as { ok?: boolean } | null;
-        if (payload?.ok === true) return;
+        if (payload?.ok === true) return true;
       }
     } catch {
       // The hosting service may be waking up or restarting. Keep the boot screen visible.
     }
 
+    if (!isNetworkOnline()) return false;
     await wait(delay);
     delay = Math.min(Math.round(delay * 1.35), 12_000);
   }
@@ -56,9 +59,12 @@ async function waitForBackend(): Promise<void> {
 async function startApplication() {
   if (!rootElement) throw new Error('Не найден корневой элемент приложения.');
   initializeNativePlatform();
-  await waitForBackend();
+  await initializeNativeLifecycle();
+  const backendReady = await waitForBackend();
 
-  setBootMessage('Сервер доступен. Загружаем интерфейс Mini-PVS…');
+  setBootMessage(backendReady
+    ? 'Сервер доступен. Загружаем интерфейс Mini-PVS…'
+    : 'Нет соединения. Открываем ранее сохранённые данные…');
   const { default: App } = await import('./App.tsx');
   createRoot(rootElement).render(<App />);
 
