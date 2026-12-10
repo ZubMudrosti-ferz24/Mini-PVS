@@ -34,3 +34,43 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
+
+  windows:
+    name: Windows desktop installers
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Configure MSBuild
+        uses: microsoft/setup-msbuild@v2
+      - name: Install WiX and NSIS
+        run: choco install wixtoolset nsis -y --no-progress
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund --no-package-lock
+      - name: TypeScript check
+        run: npm run lint
+      - name: Tests
+        run: npm test
+      - name: Build Windows installers
+        run: npm run tauri:build
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: mini-pvs-windows-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
