@@ -74,6 +74,7 @@ import { splitDebateOutput } from './src/utils/debateFormat';
 import { createEmptyPermissions, createFullOwnerPermissions, normalizePermissions } from './src/utils/permissions';
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
 import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
+import { resolveAllowedCorsOrigin } from './server/cors';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
@@ -92,6 +93,27 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// Web origins are configured through APP_URL / CORS_ALLOWED_ORIGINS.
+// Capacitor and Tauri origins are explicitly allowlisted for native clients.
+app.use((req, res, next) => {
+  const origin = req.header('Origin');
+  if (!origin) {
+    if (req.method === 'OPTIONS') return res.sendStatus(403);
+    return next();
+  }
+  const allowedOrigin = resolveAllowedCorsOrigin(origin);
+  if (!allowedOrigin) return res.status(403).json({ error: 'Источник запроса не разрешён.' });
+  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+  res.vary('Origin');
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-MiniPVS-Session');
+    res.setHeader('Access-Control-Max-Age', '600');
+    return res.status(204).end();
+  }
   next();
 });
 app.use(express.json({ limit: '4mb' }));
