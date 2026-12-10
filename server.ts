@@ -757,6 +757,7 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
       });
       await batch.commit();
     }
+    invalidateChamberActsCache(chamberId);
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ act: {
       id: actId, ...metadata, fullText, articles,
