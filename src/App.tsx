@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, authPersistenceReady, googleProvider } from './firebase';
+import { authenticatedApiFetch, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
@@ -139,6 +140,9 @@ function AppContent() {
     setAuthError('');
     try {
       const session = await resolveUserAccessSession(currentUser);
+      if (session.access.status === 'approved') {
+        await ensureDeviceSession(currentUser);
+      }
       setAccessRecord(session.access);
       setChamber(session.chamber);
     } catch (err) {
@@ -258,10 +262,7 @@ function AppContent() {
     if (!auth.currentUser || !isApprovedPortal) return;
     setUsageLoading(true);
     try {
-      const idToken = await auth.currentUser.getIdToken();
-      const res = await fetch('/api/usage', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
+      const res = await authenticatedApiFetch('/api/usage');
       if (res.ok) {
         const data = (await res.json()) as UsageSummaryResponse;
         setUsageSummary(data);
@@ -435,6 +436,9 @@ function AppContent() {
 
   const handleSignOut = useCallback(async () => {
     setAuthError('');
+    if (auth.currentUser) {
+      try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
+    }
     await signOut(auth);
     setAccessModalOpen(false);
   }, []);
@@ -446,13 +450,9 @@ function AppContent() {
 
   const notifyActsCacheInvalidated = useCallback(async (chamberId: string) => {
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      await fetch('/api/chambers/invalidate-cache', {
+      await authenticatedApiFetch('/api/chambers/invalidate-cache', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chamberId }),
       });
     } catch {
