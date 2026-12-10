@@ -17,7 +17,7 @@
       "providers": [
         "google.com"
       ],
-      "skipNativeAuth": false
+      "skipNativeAuth": true
     }
   }
 }
