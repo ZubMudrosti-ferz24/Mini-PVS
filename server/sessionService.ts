@@ -122,6 +122,14 @@ export async function verifyUserSession(uid: string, rawSessionId: unknown): Pro
   const deviceSnap = await db.doc(`users/${uid}/devices/${deviceId}`).get();
   return deviceSnap.exists && deviceSnap.data()?.status === 'active';
 }
+export async function getSessionDetails(uid: string, rawSessionId: unknown) {
+  if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) return null;
+  const db = getDb();
+  const snap = await db.doc(`users/${uid}/sessions/${rawSessionId}`).get();
+  if (!snap.exists) return null;
+  const data = snap.data() || {};
+  return { sessionId: rawSessionId, deviceId: String(data.deviceId || ''), status: String(data.status || 'revoked') };
+}
 export async function revokeUserSession(uid: string, rawSessionId: unknown): Promise<void> {
   if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) {
     throw new Error('Некорректный идентификатор сессии.');
