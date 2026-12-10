@@ -12,11 +12,11 @@ function ensureGradleVariables(source) {
   const missing = required.filter(([name]) => !new RegExp('\\b' + name + '\\s*=').test(source));
   if (!missing.length) return source;
 
-  const additions = missing.map(([name, value]) => \`    \${name} = \${value}\`).join('\n');
+  const additions = missing.map(([name, value]) => \`    ${name} = ${value}\`).join('\n');
   if (/ext\s*\{/.test(source)) {
-    return source.replace(/ext\s*\{/, (match) => \`\${match}\n\${additions}\`);
+    return source.replace(/ext\s*\{/, (match) => \`${match}\n${additions}\`);
   }
-  return \`\${source.trimEnd()}\n\next {\n\${additions}\n}\n\`;
+  return \`${source.trimEnd()}\n\next {\n${additions}\n}\n\`;
 }
 
 function ensureGoogleServicesPlugin(rootGradle, appGradle) {
@@ -77,7 +77,7 @@ export function prepareAndroidProject(root = process.cwd()) {
     (client) => client.client_info?.android_client_info?.package_name === appId,
   );
   if (!registeredApp) {
-    throw new Error(\`google-services.json не содержит Android-приложение с package name \${appId}. Проверьте Firebase Console.\`);
+    throw new Error(\`google-services.json не содержит Android-приложение с package name ${appId}. Проверьте Firebase Console.\`);
   }
 
   const androidOAuthClient = registeredApp.oauth_client?.find((client) => client.client_type === 1);
@@ -107,5 +107,5 @@ const isDirectRun = process.argv[1]
   && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
   const result = prepareAndroidProject();
-  console.log(\`Android Firebase, Google Sign-In, and no-backup configuration prepared for \${result.appId}.\`);
+  console.log(\`Android Firebase, Google Sign-In, and no-backup configuration prepared for ${result.appId}.\`);
 }
