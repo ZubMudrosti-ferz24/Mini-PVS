@@ -89,7 +89,7 @@ test('verifyAnalyzeAccess caches identity and access record by uid for 90s and r
   const third = await verifyAnalyzeAccess(
     'Bearer test.token.value',
     { requireAnalyzePermission: true, requireSession: false },
-    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
+    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000, getAccessRecord: accessReader },
   );
   assert.equal(third.ok, true);
   assert.equal(fetchCalls, 2);
