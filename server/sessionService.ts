@@ -216,18 +216,26 @@ export async function removeUserDevice(uid: string, rawDeviceId: unknown): Promi
   const db = getDb();
   const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
   const securityRef = db.doc(`users/${uid}/private/security`);
-  const sessionsRef = db.collection(`users/${uid}/sessions`).where('deviceId', '==', deviceId).where('status', '==', 'active');
-  const [deviceSnap, sessionsSnap] = await Promise.all([deviceRef.get(), sessionsRef.get()]);
-  await securityRef.set({ requireFreshLoginAfterSec: Math.floor(Date.now() / 1000), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  if (deviceSnap.exists) {
-    await deviceRef.update({ status: 'removed', removedAt: Date.now() });
-  }
-  const docs = sessionsSnap.docs;
-  for (let offset = 0; offset < docs.length; offset += 450) {
-    const batch = db.batch();
-    docs.slice(offset, offset + 450).forEach((doc) => batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }));
-    await batch.commit();
-  }
+  const sessionsQuery = db.collection(`users/${uid}/sessions`)
+    .where('deviceId', '==', deviceId)
+    .where('status', '==', 'active');
+  const now = Date.now();
+  await db.runTransaction(async (tx) => {
+    const [deviceSnap, sessionsSnap] = await Promise.all([
+      tx.get(deviceRef),
+      tx.get(sessionsQuery),
+    ]);
+    tx.set(securityRef, {
+      requireFreshLoginAfterSec: Math.floor(now / 1000),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    if (deviceSnap.exists) {
+      tx.update(deviceRef, { status: 'removed', removedAt: now });
+    }
+    sessionsSnap.docs.forEach((session) => {
+      tx.update(session.ref, { status: 'revoked', revokedAt: now });
+    });
+  });
 }
 
 export async function updateUserAccessState(
