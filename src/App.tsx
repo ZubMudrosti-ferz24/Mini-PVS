@@ -418,7 +418,6 @@ function AppContent() {
     }
 
     const unsub = subscribeAllAccessRequests(
-      chamber?.id || '',
       (rows) => setAllAccessRequests(rows),
       (err) => setAuthError(err.message),
     );
@@ -555,7 +554,7 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа.');
       }
-      await updateAccessRequestPermissions(targetUid, chamber.id, status, nextPerms, user.uid);
+      await updateAccessRequestPermissions(targetUid, chamber.id, status, nextPerms);
     },
     [user, chamber],
   );
