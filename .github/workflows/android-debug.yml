@@ -2,6 +2,9 @@ name: Android debug build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/session-security
 
 permissions:
   contents: read
