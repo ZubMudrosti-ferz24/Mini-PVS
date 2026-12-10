@@ -442,26 +442,18 @@ export async function deleteAccessRequestRecord(targetUid: string): Promise<void
 
 export async function fetchChamberById(
   chamberId: string,
-  permissions: UserPermissions,
+  _permissions: UserPermissions,
 ): Promise<ChamberSummary | null> {
-  try {
-    const chamberSnap = await getDoc(doc(db, 'chambers', chamberId));
-    if (!chamberSnap.exists()) return null;
-    const d = chamberSnap.data();
-    return {
-      id: chamberId,
-      title: String(d.title),
-      serverName: String(d.serverName),
-      ownerId: String(d.ownerId),
-      myRole: permissions.fullOwner
-        ? 'owner'
-        : permissions.editLaws
-        ? 'editor'
-        : 'analyst',
-    };
-  } catch {
-    return null;
-  }
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/summary`,
+    { method: 'GET', cache: 'no-store' },
+  );
+  const payload = await response.json().catch(() => ({})) as {
+    chamber?: ChamberSummary;
+    error?: string;
+  };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить палату.');
+  return payload.chamber || null;
 }
 
 export function isChamberActsLoadedViaClientFallback(_chamberId: string): boolean {
