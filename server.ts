@@ -73,6 +73,7 @@ import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalPa
 import { splitDebateOutput } from './src/utils/debateFormat';
 import { createEmptyPermissions, createFullOwnerPermissions, normalizePermissions } from './src/utils/permissions';
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
+import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
@@ -415,13 +416,15 @@ app.put('/api/access-requests/:uid', async (req, res) => {
     if (status === 'approved' && !/^[a-zA-Z0-9_-]{1,128}$/.test(effectiveChamberId)) {
       res.status(400).json({ error: 'Не выбрана корректная палата.' }); return;
     }
-    const keys = ['fullOwner', 'analyze', 'viewLaws', 'editLaws', 'viewArchive', 'editArchive', 'viewCharter', 'editCharter', 'manageAccess'];
-    const permissions = Object.fromEntries(keys.map((key) => [key, rawPermissions[key] === true])) as Record<string, boolean>;
+    const permissions = Object.fromEntries(ACCESS_PERMISSION_KEYS.map((key) => [key, rawPermissions[key] === true])) as Record<string, boolean>;
     if (!actorFullOwner && permissions.fullOwner) {
       res.status(403).json({ error: 'Только владелец палаты может назначать полный доступ.' }); return;
     }
+    if (!canGrantAccessPermissions(actorPermissions, permissions, actorFullOwner)) {
+      res.status(403).json({ error: 'Нельзя назначить разрешения, которыми вы сами не обладаете.' }); return;
+    }
     if (status === 'rejected') {
-      for (const key of keys) permissions[key] = false;
+      for (const key of ACCESS_PERMISSION_KEYS) permissions[key] = false;
     }
     await updateUserAccessState(targetUid, {
       status,
