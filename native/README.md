@@ -39,7 +39,7 @@ The Android client uses Capacitor 8. The repository now includes:
 
 Open GitHub → Actions → **Android debug build** → **Run workflow**. The workflow installs dependencies, runs TypeScript/tests, builds the web bundle, generates the Capacitor Android project, restores the stable debug signing key, configures Firebase, syncs native plugins, builds the debug APK, and uploads it as the `mini-pvs-android-debug` artifact.
 
-The workflow intentionally stops if the Firebase file, stable debug keystore, or HTTPS API origin is missing. The preparation script also verifies that the Android Firebase project and OAuth Web Client ID match the existing web Firebase configuration. It never places Firebase Admin credentials or AI provider keys into the client.
+The workflow intentionally stops if the Firebase file, stable debug keystore, or HTTPS API origin is missing. The preparation script also verifies the Firebase project, Android OAuth client, package ID, and OAuth Web Client ID against the existing web Firebase configuration. It never places Firebase Admin credentials or AI provider keys into the client.
 
 ## Android release checklist
 
