@@ -1,5 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import './index.css';
+import { apiFetch } from './platform/apiTransport';
 
 declare global {
   interface Window {
@@ -32,10 +33,10 @@ async function waitForBackend(): Promise<void> {
     );
 
     try {
-      const response = await fetch('/api/health', {
+      const response = await apiFetch('/api/health', {
         method: 'GET',
         cache: 'no-store',
-        credentials: 'same-origin',
+        credentials: 'omit',
         headers: { Accept: 'application/json' },
       });
       if (response.ok) {
