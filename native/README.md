@@ -8,7 +8,7 @@ The Android client uses Capacitor 8. The repository now includes:
 
 - Capacitor Core / Android / CLI and native App, Network, and Splash Screen plugins.
 - Native Firebase Authentication Google provider.
-- Android Keystore-backed secure storage through `@capnative/capacitor-secure-storage`.
+- Android Keystore-backed secure storage through `@aparajita/capacitor-secure-storage`.
 - Shared bridge initialization before React and Firebase modules load.
 - Firebase JS Auth persistence through IndexedDB inside the Capacitor WebView.
 - Native Google Sign-In followed by `signInWithCredential` to establish the same Firebase JS user used by the existing API client.
