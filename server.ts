@@ -66,7 +66,6 @@ import {
   recordQuotaHit429,
   recordUsageSuccess,
 } from './server/usageTracker';
-import { parseLegislationText } from './src/utils/legalParser';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { splitDebateOutput } from './src/utils/debateFormat';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
@@ -77,6 +76,7 @@ import {
   removeUserDevice,
   revokeAllUserSessions,
   revokeUserSession,
+  updateUserAccessState,
 } from './server/sessionService';
 
 const app = express();
@@ -117,6 +117,172 @@ app.post('/api/auth/session', async (req, res) => {
     res.status(201).json(result);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось создать сессию.' });
+  }
+});
+
+app.get('/api/access-requests', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис управления доступом временно недоступен.' }); return; }
+  try {
+    const actorSnap = await db.doc(`accessRequests/${access.uid}`).get();
+    const actorData = actorSnap.data() || {};
+    const actorPermissions = actorData.permissions || {};
+    const isManager = access.isPrimaryOwner || (
+      actorData.status === 'approved'
+      && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
+    );
+    if (!isManager) { res.status(403).json({ error: 'Недостаточно прав для управления доступом.' }); return; }
+
+    const collection = db.collection('accessRequests');
+    let docs;
+    if (access.isPrimaryOwner) {
+      const snap = await collection.limit(100).get();
+      docs = snap.docs;
+    } else {
+      const chamberId = typeof actorData.chamberId === 'string' ? actorData.chamberId : '';
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) {
+        res.status(403).json({ error: 'Для управления доступом не назначена палата.' }); return;
+      }
+      const [pending, chamber] = await Promise.all([
+        collection.where('chamberId', '==', '').limit(100).get(),
+        collection.where('chamberId', '==', chamberId).limit(100).get(),
+      ]);
+      docs = [...pending.docs, ...chamber.docs];
+    }
+
+    const requests = docs.map((item) => {
+      const d = item.data();
+      const toMs = (value: unknown) => value && typeof (value as { toMillis?: unknown }).toMillis === 'function'
+        ? (value as { toMillis: () => number }).toMillis()
+        : typeof value === 'number' ? value : 0;
+      return {
+        uid: item.id,
+        email: String(d.email || ''),
+        displayName: String(d.displayName || ''),
+        status: d.status,
+        chamberId: String(d.chamberId || ''),
+        permissions: d.permissions || {},
+        reviewedBy: typeof d.reviewedBy === 'string' ? d.reviewedBy : undefined,
+        requestedAtMs: toMs(d.requestedAt),
+        updatedAtMs: toMs(d.updatedAt),
+      };
+    });
+    requests.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ requests });
+  } catch (error) {
+    console.error('Failed to load access requests:', error);
+    res.status(503).json({ error: 'Не удалось загрузить заявки на доступ.' });
+  }
+});
+
+app.put('/api/access-requests/:uid', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+
+  const targetUid = String(req.params.uid || '');
+  const { status, chamberId: requestedChamberId = '', permissions: rawPermissions } = req.body || {};
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)
+    || !['approved', 'rejected', 'blocked'].includes(status)
+    || !rawPermissions || typeof rawPermissions !== 'object' || Array.isArray(rawPermissions)) {
+    res.status(400).json({ error: 'Некорректные данные управления доступом.' }); return;
+  }
+
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис управления доступом временно недоступен.' }); return; }
+  try {
+    const [actorSnap, targetSnap] = await Promise.all([
+      db.doc(`accessRequests/${access.uid}`).get(),
+      db.doc(`accessRequests/${targetUid}`).get(),
+    ]);
+    if (!targetSnap.exists) { res.status(404).json({ error: 'Заявка пользователя не найдена.' }); return; }
+    const actor = actorSnap.data() || {};
+    const target = targetSnap.data() || {};
+    const actorPermissions = actor.permissions || {};
+    const actorFullOwner = access.isPrimaryOwner || actorPermissions.fullOwner === true;
+    const actorChamberId = typeof actor.chamberId === 'string' ? actor.chamberId : '';
+    const isManager = access.isPrimaryOwner || (
+      actor.status === 'approved'
+      && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
+    );
+    if (!isManager) { res.status(403).json({ error: 'Недостаточно прав для управления доступом.' }); return; }
+    if (target.email === 'kartashowyar777@gmail.com' || (target.permissions?.fullOwner === true && !actorFullOwner)) {
+      res.status(403).json({ error: 'Нельзя изменять учётную запись владельца.' }); return;
+    }
+    if (!access.isPrimaryOwner && (target.chamberId || '') !== '' && target.chamberId !== actorChamberId) {
+      res.status(403).json({ error: 'Нельзя управлять пользователем другой палаты.' }); return;
+    }
+    const effectiveChamberId = access.isPrimaryOwner ? String(requestedChamberId || '') : actorChamberId;
+    if (status === 'approved' && !/^[a-zA-Z0-9_-]{1,128}$/.test(effectiveChamberId)) {
+      res.status(400).json({ error: 'Не выбрана корректная палата.' }); return;
+    }
+    const keys = ['fullOwner', 'analyze', 'viewLaws', 'editLaws', 'viewArchive', 'editArchive', 'viewCharter', 'editCharter', 'manageAccess'];
+    const permissions = Object.fromEntries(keys.map((key) => [key, rawPermissions[key] === true])) as Record<string, boolean>;
+    if (!actorFullOwner && permissions.fullOwner) {
+      res.status(403).json({ error: 'Только владелец палаты может назначать полный доступ.' }); return;
+    }
+    if (status === 'rejected') {
+      for (const key of keys) permissions[key] = false;
+    }
+    await updateUserAccessState(targetUid, {
+      status,
+      chamberId: status === 'approved' ? effectiveChamberId : '',
+      permissions,
+      reviewedBy: access.uid,
+    });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to update user access:', error);
+    res.status(503).json({ error: 'Не удалось обновить доступ. Повторите попытку позже.' });
+  }
+});
+
+app.delete('/api/access-requests/:uid', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const targetUid = String(req.params.uid || '');
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid) || targetUid === access.uid) {
+    res.status(400).json({ error: 'Некорректная цель удаления.' }); return;
+  }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис управления доступом временно недоступен.' }); return; }
+  try {
+    const [actorSnap, targetSnap] = await Promise.all([
+      db.doc(`accessRequests/${access.uid}`).get(),
+      db.doc(`accessRequests/${targetUid}`).get(),
+    ]);
+    if (!targetSnap.exists) { res.status(404).json({ error: 'Заявка пользователя не найдена.' }); return; }
+    const actor = actorSnap.data() || {};
+    const target = targetSnap.data() || {};
+    const actorPermissions = actor.permissions || {};
+    const actorFullOwner = access.isPrimaryOwner || actorPermissions.fullOwner === true;
+    const actorChamberId = typeof actor.chamberId === 'string' ? actor.chamberId : '';
+    const isManager = access.isPrimaryOwner || (
+      actor.status === 'approved'
+      && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
+    );
+    if (!isManager || target.email === 'kartashowyar777@gmail.com'
+      || (target.permissions?.fullOwner === true && !actorFullOwner)
+      || (!access.isPrimaryOwner && target.chamberId && target.chamberId !== actorChamberId)) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления этой заявки.' }); return;
+    }
+    await db.doc(`accessRequests/${targetUid}`).delete();
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to delete access request:', error);
+    res.status(503).json({ error: 'Не удалось удалить заявку.' });
   }
 });
 
