@@ -58,6 +58,23 @@ import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
 import { DeviceManagementModal } from './components/DeviceManagementModal';
 
+function getSignInErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error && typeof error === 'object') {
+    const candidate = error as { message?: unknown; error?: unknown; code?: unknown };
+    if (typeof candidate.message === 'string' && candidate.message.trim()) return candidate.message;
+    if (typeof candidate.error === 'string' && candidate.error.trim()) return candidate.error;
+    if (typeof candidate.code === 'string' && candidate.code.trim()) return candidate.code;
+    try {
+      return JSON.stringify(error);
+    } catch {
+      // Fall through to the generic message.
+    }
+  }
+  return 'Неизвестная ошибка. Проверьте подключение и повторите попытку.';
+}
+
 function isTransientConnectionError(error: unknown): boolean {
   const candidate = error as { code?: unknown; message?: unknown } | null;
   const code = typeof candidate?.code === 'string' ? candidate.code.toLowerCase() : '';
@@ -577,9 +594,7 @@ function AppContent() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? `Ошибка входа: ${err.message}` : 'Не удалось выполнить вход.',
-      );
+      setAuthError(`Ошибка входа: ${getSignInErrorMessage(err)}`);
     }
   }, []);
 
