@@ -557,25 +557,8 @@ service cloud.firestore {
       }
 
       match /cases/{caseId} {
-        allow get: if isValidId(chamberId) && isValidId(caseId) && canReadArchive(chamberId);
-        allow list: if canReadArchive(chamberId);
-        allow create: if isValidId(chamberId) && isValidId(caseId)
-          && canEditArchive(chamberId)
-          && isValidLegalCase(incoming(), chamberId)
-          && incoming().authorId == request.auth.uid
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(chamberId) && isValidId(caseId)
-          && canEditArchive(chamberId)
-          && isValidLegalCase(incoming(), chamberId)
-          && incoming().chamberId == existing().chamberId
-          && incoming().authorId == existing().authorId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'mode', 'documentType', 'inputFacts', 'outputMarkdown', 'citedActs', 'updatedAt'
-          ]);
-        allow delete: if isValidId(chamberId) && isValidId(caseId) && canEditArchive(chamberId);
+        // Archive data is available only through the API after device-session validation.
+        allow read, write: if false;
       }
 
       match /settings/{settingId} {
