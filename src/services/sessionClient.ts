@@ -109,7 +109,7 @@ export async function authenticatedApiFetch(
 }
 
 export async function revokeCurrentDeviceSession(user: User): Promise<void> {
-  const sessionId = getStoredSessionId(user.uid);
+  const sessionId = await getStoredSessionId(user.uid);
   if (!sessionId) return;
   const idToken = await user.getIdToken();
   try {
@@ -142,5 +142,5 @@ export async function revokeAllDeviceSessions(user: User): Promise<void> {
   });
   const payload = await response.json().catch(() => ({})) as { error?: string };
   if (!response.ok) throw new Error(payload.error || 'Не удалось завершить все сессии.');
-  clearStoredSession(user.uid);
+  await clearStoredSession(user.uid);
 }
