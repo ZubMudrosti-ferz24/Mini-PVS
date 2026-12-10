@@ -1,8 +1,6 @@
 import type { User } from 'firebase/auth';
 import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
-import {
-} from '../utils/permissions';
 import type {
   AccessRequestRecord,
   AccessStatus,
