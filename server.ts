@@ -152,7 +152,7 @@ app.get('/api/access-requests', async (req, res) => {
         res.status(403).json({ error: 'Для управления доступом не назначена палата.' }); return;
       }
       const [pending, chamber] = await Promise.all([
-        collection.where('chamberId', '==', '').limit(100).get(),
+        collection.where('status', '==', 'pending').where('chamberId', '==', '').limit(100).get(),
         collection.where('chamberId', '==', chamberId).limit(100).get(),
       ]);
       docs = [...pending.docs, ...chamber.docs];
@@ -223,7 +223,7 @@ app.put('/api/access-requests/:uid', async (req, res) => {
     if (!access.isPrimaryOwner && (target.chamberId || '') !== '' && target.chamberId !== actorChamberId) {
       res.status(403).json({ error: 'Нельзя управлять пользователем другой палаты.' }); return;
     }
-    const effectiveChamberId = access.isPrimaryOwner ? String(requestedChamberId || '') : actorChamberId;
+    const effectiveChamberId = access.isPrimaryOwner ? String(requestedChamberId || target.chamberId || '') : actorChamberId;
     if (status === 'approved' && !/^[a-zA-Z0-9_-]{1,128}$/.test(effectiveChamberId)) {
       res.status(400).json({ error: 'Не выбрана корректная палата.' }); return;
     }
