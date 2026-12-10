@@ -584,7 +584,7 @@ function AppContent() {
       await clearStoredSession(user.uid).catch(() => undefined);
       await clearOfflineUserData(user.uid).catch(() => undefined);
     }
-    await signOut(auth);
+    await signOutFromPlatform();
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
   }, [user]);
