@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, authPersistenceReady, googleProvider } from './firebase';
-import { authenticatedApiFetch, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
+import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
@@ -447,10 +447,11 @@ function AppContent() {
   }, []);
 
   const handleGlobalSignOut = useCallback(async () => {
+    if (user) clearStoredSession(user.uid);
     await signOut(auth);
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
-  }, []);
+  }, [user]);
 
   const handleRefreshStatus = useCallback(async () => {
     if (!user) return;
