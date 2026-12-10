@@ -21,6 +21,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { authenticatedApiFetch } from './sessionClient';
 import { collectPaginatedDocs } from '../utils/pagination';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import {
@@ -581,9 +582,8 @@ async function fetchChamberActsViaClientSdk(chamberId: string): Promise<LawAct[]
 
 export async function fetchChamberActs(chamberId: string, idToken: string): Promise<LawAct[]> {
   try {
-    const response = await fetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
+    const response = await authenticatedApiFetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${idToken}` },
       cache: 'no-store',
     });
     const payload = (await response.json().catch(() => ({}))) as {
