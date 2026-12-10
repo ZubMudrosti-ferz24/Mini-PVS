@@ -811,7 +811,7 @@ app.post('/api/analyze', async (req, res) => {
     const message = err instanceof Error ? err.message : String(err);
     console.error('Analyze endpoint error:', message);
     res.status(500).json({
-      error: `Ошибка при обращении к аналитику: ${message}`,
+      error: 'Внутренняя ошибка сервера. Повторите попытку позже.',
     });
   }
 });
@@ -1037,7 +1037,7 @@ app.post('/api/heavy-mode', async (req, res) => {
     }
     const message = err instanceof Error ? err.message : String(err);
     console.error('Heavy mode endpoint error:', message);
-    res.status(500).json({ error: `Ошибка тяжёлого режима: ${message}` });
+    res.status(500).json({ error: 'Не удалось выполнить тяжёлый анализ. Повторите попытку позже.' });
   }
 });
 
@@ -1508,15 +1508,17 @@ app.post('/api/analyze-stream', async (req, res) => {
         streamErr instanceof LlmClientFatalError || streamErr instanceof LlmExhaustedError
           ? streamErr.status
           : 500;
-      const msg =
-        streamErr instanceof Error ? streamErr.message : 'Ошибка потоковой генерации.';
+      const rawMessage = streamErr instanceof Error ? streamErr.message : 'Ошибка потоковой генерации.';
+      const msg = status >= 500 ? 'Внутренняя ошибка сервера. Повторите попытку позже.' : rawMessage;
+      if (status >= 500) console.error('Analyze stream generation error:', rawMessage);
       writeSseEvent(res, 'error', { error: msg, status });
       res.end();
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (!res.headersSent) {
-      res.status(500).json({ error: `Ошибка при обращении к аналитику: ${message}` });
+      console.error('Analyze stream endpoint error:', message);
+      res.status(500).json({ error: 'Не удалось выполнить анализ. Повторите попытку позже.' });
     } else {
       writeSseEvent(res, 'error', { error: message, status: 500 });
       res.end();
@@ -1704,15 +1706,17 @@ app.post('/api/followup-stream', async (req, res) => {
         streamErr instanceof LlmClientFatalError || streamErr instanceof LlmExhaustedError
           ? streamErr.status
           : 500;
-      const msg =
-        streamErr instanceof Error ? streamErr.message : 'Ошибка уточняющего ответа.';
+      const rawMessage = streamErr instanceof Error ? streamErr.message : 'Ошибка уточняющего ответа.';
+      const msg = status >= 500 ? 'Внутренняя ошибка сервера. Повторите попытку позже.' : rawMessage;
+      if (status >= 500) console.error('Follow-up generation error:', rawMessage);
       writeSseEvent(res, 'error', { error: msg, status });
       res.end();
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (!res.headersSent) {
-      res.status(500).json({ error: `Ошибка уточнения: ${message}` });
+      console.error('Follow-up endpoint error:', message);
+      res.status(500).json({ error: 'Не удалось обработать уточнение. Повторите попытку позже.' });
     } else {
       writeSseEvent(res, 'error', { error: message, status: 500 });
       res.end();
@@ -1904,7 +1908,8 @@ ${blocksPayload}`,
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: `Ошибка редактуры стиля: ${message}` });
+    console.error('Humanize endpoint error:', message);
+    res.status(500).json({ error: 'Не удалось выполнить редактуру стиля. Повторите попытку позже.' });
   }
 });
 
@@ -2093,7 +2098,8 @@ app.post('/api/verify-citations', async (req, res) => {
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: `Ошибка перепроверки норм: ${message}` });
+    console.error('Citation verification endpoint error:', message);
+    res.status(500).json({ error: 'Не удалось выполнить сверку норм. Повторите попытку позже.' });
   }
 });
 
