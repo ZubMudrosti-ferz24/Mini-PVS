@@ -117,7 +117,7 @@ async function listFirestoreDocumentsViaAdmin(
   collectionPath: string,
 ): Promise<FirestoreRestDocument[] | null> {
   const db = getAdminFirestore();
-  if (!db) return null;
+  if (!db) throw new Error('Firebase Admin SDK is required for server-side legal corpus access.');
   try {
     const snap = await db.collection(collectionPath).get();
     return snap.docs.map((d) => {
@@ -135,10 +135,10 @@ async function listFirestoreDocumentsViaAdmin(
     });
   } catch (err) {
     console.error(
-      `Admin read of ${collectionPath} failed, falling back to user token:`,
+      `Admin read of ${collectionPath} failed:`,
       err instanceof Error ? err.message : String(err),
     );
-    return null;
+    throw new Error('Не удалось прочитать законодательную базу через серверное хранилище.');
   }
 }
 
@@ -147,9 +147,12 @@ async function listFirestoreDocumentsPaginated(
   collectionPath: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<FirestoreRestDocument[]> {
-  const viaAdmin = await listFirestoreDocumentsViaAdmin(collectionPath);
-  if (viaAdmin) return viaAdmin;
-  return listFirestoreDocumentsViaRest(idToken, collectionPath, fetchImpl);
+  void idToken;
+  void fetchImpl;
+  return listFirestoreDocumentsViaAdmin(collectionPath).then((docs) => {
+    if (!docs) throw new Error('Firebase Admin SDK is required for legal corpus access.');
+    return docs;
+  });
 }
 
 async function listFirestoreDocumentsViaRest(
