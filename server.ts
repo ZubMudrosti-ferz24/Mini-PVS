@@ -58,7 +58,6 @@ import {
 } from './server/llm';
 import {
   getAdminFirestore,
-  isAdminFirestoreConfigured,
   readAuditLogsForChamber,
   writeAuditLogEntry,
 } from './server/firebaseAdmin';
@@ -69,7 +68,6 @@ import {
 } from './server/usageTracker';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { splitDebateOutput } from './src/utils/debateFormat';
-import { parseLegislationText } from './src/utils/legalParser';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
@@ -416,80 +414,12 @@ app.post('/api/llm/test-slot', async (req, res) => {
   res.json(result);
 });
 
-function sanitizeFallbackActs(rawActs: unknown, chamberId: string): LawAct[] {
-  if (!Array.isArray(rawActs)) return [];
-  const safeActs: LawAct[] = [];
-  for (const item of rawActs.slice(0, 80)) {
-    if (!item || typeof item !== 'object') continue;
-    const raw = item as Record<string, unknown>;
-    const fullText = typeof raw.fullText === 'string' ? raw.fullText.slice(0, 1_500_000) : '';
-    const parsedArticles = fullText
-      ? parseLegislationText(fullText)
-      : Array.isArray(raw.articles)
-      ? raw.articles
-          .slice(0, 2000)
-          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-          .map((a, idx) => {
-            const content = String(a.content || '').slice(0, 100_000);
-            return {
-              id: typeof a.id === 'string' && a.id.trim() ? a.id.slice(0, 80) : `seg_${idx + 1}`,
-              articleNumber: String(a.articleNumber || '').slice(0, 40),
-              heading: typeof a.heading === 'string' ? a.heading.slice(0, 200) : '',
-              content,
-              charCount: content.length,
-            };
-          })
-          .filter((a) => a.articleNumber || a.content)
-      : [];
-    const hRaw = Number(raw.hierarchyLevel ?? 3);
-    const hierarchyLevel = (hRaw >= 1 && hRaw <= 8 ? Math.trunc(hRaw) : 3) as HierarchyLevel;
-    const statusRaw = String(raw.editionStatus || 'unverified');
-    const editionStatus: EditionStatus =
-      statusRaw === 'active' || statusRaw === 'archived' ? statusRaw : 'unverified';
-    const actId =
-      typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.id)
-        ? raw.id
-        : `act_${safeActs.length + 1}`;
-    safeActs.push({
-      id: actId,
-      chamberId,
-      title: String(raw.title || 'Без названия').slice(0, 200),
-      shortCode: String(raw.shortCode || 'НПА').slice(0, 40),
-      hierarchyLevel,
-      editionDate: String(raw.editionDate || 'Не указана').slice(0, 60),
-      editionStatus,
-      articleCount: parsedArticles.length,
-      charCount: fullText.length,
-      chunkCount: Math.max(1, Number(raw.chunkCount || 1)),
-      fullText,
-      articles: parsedArticles,
-      authorId: String(raw.authorId || '').slice(0, 128),
-      createdAtMs: Number(raw.createdAtMs || 0) || 0,
-      updatedAtMs: Number(raw.updatedAtMs || 0) || 0,
-    });
-  }
-  return safeActs.sort((a, b) =>
-    a.hierarchyLevel !== b.hierarchyLevel ? a.hierarchyLevel - b.hierarchyLevel : a.id.localeCompare(b.id),
-  );
-}
-
 async function resolveChamberActsForRequest(
   chamberId: string,
   idToken: string,
-  fallbackActs?: unknown,
 ): Promise<LawAct[]> {
-  try {
-    return await getChamberActsCached(chamberId, idToken);
-  } catch (err) {
-    if (
-      err instanceof FirestorePermissionError &&
-      !isAdminFirestoreConfigured() &&
-      Array.isArray(fallbackActs)
-    ) {
-      return sanitizeFallbackActs(fallbackActs, chamberId);
-    }
-    throw err;
-  }
+  // The legal corpus is authoritative server-side data. Client-supplied acts are never trusted.
+  return getChamberActsCached(chamberId, idToken);
 }
 
 app.get('/api/chambers/acts', async (req, res) => {
@@ -873,7 +803,6 @@ async function prepareHeavyModeContext(req: express.Request) {
     includeArchived = false,
     debateMode = false,
     charter = null,
-    fallbackActs,
   } = req.body as {
     chamberId?: string;
     query?: string;
@@ -883,7 +812,6 @@ async function prepareHeavyModeContext(req: express.Request) {
     includeArchived?: boolean;
     debateMode?: boolean;
     charter?: Partial<CharterConfig> | null;
-    fallbackActs?: unknown;
   };
 
   const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
@@ -937,7 +865,6 @@ async function prepareHeavyModeContext(req: express.Request) {
   const chamberActs = await resolveChamberActsForRequest(
     effectiveChamberId,
     accessCheck.idToken,
-    fallbackActs,
   );
   const allowExternal = await fetchChamberAllowExternalAi(accessCheck.idToken, effectiveChamberId);
   const contextResult = buildLegalContext(
