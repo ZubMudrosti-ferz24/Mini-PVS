@@ -61,3 +61,12 @@ One user request is charged to the existing daily request limit. Usage and audit
 5. Enable external AI for the intended chamber only if you want Cloudflare to be eligible.
 
 Render Free may sleep while idle. The first request after inactivity can take longer.
+
+
+## Native client foundation (Android / Windows)
+
+The shared frontend now routes API requests through `src/platform/apiTransport.ts`. Web deployments keep same-origin `/api` requests. Native builds can set the Vite build-time variable `VITE_API_BASE_URL` to the HTTPS origin of the Render API (for example, `https://your-service.onrender.com`). This variable is public configuration, not a secret.
+
+The API server allows only the configured web origin (`APP_URL`), optional comma-separated trusted web origins (`CORS_ALLOWED_ORIGINS`), and the exact Capacitor/Tauri local origins used by native shells. It does not enable wildcard origins or credentialed cookies. Native API requests must continue to send Firebase ID tokens and the Mini-PVS device-session header; CORS is not an authentication mechanism.
+
+This is the shared networking foundation, not a claim that native packages are already built. Android and Windows still require platform shells, native Google sign-in, and secure native storage adapters before release.
