@@ -78,6 +78,17 @@ service cloud.firestore {
       );
     }
 
+    function canManageExistingAccessRequest() {
+      return isAdmin() || (
+        canManageAccessRequests()
+        && (existing().chamberId == '' || existing().chamberId == accessData(request.auth.uid).chamberId)
+        && (
+          accessData(request.auth.uid).permissions.fullOwner == true ||
+          existing().permissions.fullOwner != true
+        )
+      );
+    }
+
     function canManageChamberAccess(chamberId) {
       return isAdmin() || (
         isApprovedForChamber(chamberId) && (
@@ -356,9 +367,9 @@ service cloud.firestore {
     // --- Collection Rules ---
     match /accessRequests/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser()
-        && (isOwnerUid(userId) || canManageAccessRequests());
+        && (isOwnerUid(userId) || canManageExistingAccessRequest());
       allow list: if isVerifiedUser()
-        && (isAdmin() || (canManageAccessRequests() && existing().uid is string));
+        && (isAdmin() || (canManageExistingAccessRequest() && existing().uid is string));
       allow create: if isValidId(userId) && isVerifiedUser()
         && isValidAccessRequest(incoming(), userId)
         && incoming().requestedAt == request.time
@@ -384,7 +395,7 @@ service cloud.firestore {
               'status', 'chamberId', 'permissions', 'reviewedBy', 'displayName', 'email', 'updatedAt'
             ])
           ) || (
-            canManageAccessRequests()
+            canManageExistingAccessRequest()
             && !isOwnerUid(userId)
             && existing().email != 'kartashowyar777@gmail.com'
             && (incoming().chamberId == '' || incoming().chamberId == accessData(request.auth.uid).chamberId)
@@ -410,7 +421,7 @@ service cloud.firestore {
         && !isOwnerUid(userId)
         && (
           isAdmin() || (
-            canManageAccessRequests()
+            canManageExistingAccessRequest()
             && existing().email != 'kartashowyar777@gmail.com'
           )
         );
@@ -456,16 +467,18 @@ service cloud.firestore {
           && chamberExists(chamberId)
           && isValidMember(incoming(), memberUid)
           && canManageChamberAccess(chamberId)
+          && (incoming().role != 'owner' || isAdmin() || isApprovedFullOwner(chamberId))
           && incoming().addedBy == request.auth.uid
           && incoming().createdAt == request.time;
         allow update: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
           && isValidMember(incoming(), memberUid)
           && canManageChamberAccess(chamberId)
+          && (incoming().role != 'owner' || isAdmin() || isApprovedFullOwner(chamberId))
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
         allow delete: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
-          && (isAdmin() || canManageChamberAccess(chamberId));
+          && (isAdmin() || (existing().role != 'owner' && canManageChamberAccess(chamberId)));
       }
 
       match /invites/{inviteId} {
