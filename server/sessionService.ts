@@ -110,7 +110,42 @@ export async function createUserSession(uid: string, userAgent: string, rawDevic
   return { sessionId, device };
 }
 
+export const REVOKED_SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function isRevokedSessionExpired(
+  status: unknown,
+  revokedAt: unknown,
+  now = Date.now(),
+): boolean {
+  return status === 'revoked'
+    && typeof revokedAt === 'number'
+    && Number.isFinite(revokedAt)
+    && revokedAt > 0
+    && revokedAt <= now - REVOKED_SESSION_RETENTION_MS;
+}
+
+export async function purgeExpiredRevokedSessions(uid: string, now = Date.now()): Promise<number> {
+  const db = getDb();
+  const cutoff = now - REVOKED_SESSION_RETENTION_MS;
+  let removed = 0;
+  while (true) {
+    const expired = await db.collection(`users/${uid}/sessions`)
+      .where('status', '==', 'revoked')
+      .where('revokedAt', '<=', cutoff)
+      .limit(450)
+      .get();
+    if (expired.empty) break;
+    const batch = db.batch();
+    expired.docs.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+    removed += expired.size;
+    if (expired.size < 450) break;
+  }
+  return removed;
+}
+
 export async function listUserDevices(uid: string): Promise<UserDeviceRecord[]> {
+  await purgeExpiredRevokedSessions(uid).catch(() => 0);
   const snap = await getDb().collection(`users/${uid}/devices`).where('status', '==', 'active').get();
   return snap.docs.map((item) => {
     const d = item.data();
