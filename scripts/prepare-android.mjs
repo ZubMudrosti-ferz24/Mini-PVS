@@ -14,9 +14,9 @@ function ensureGradleVariables(source) {
 
   const additions = missing.map(([name, value]) => '    ' + name + ' = ' + value).join('\n');
   if (/ext\s*\{/.test(source)) {
-    return source.replace(/ext\s*\{/, (match) => `${match}\n${additions}`);
+    return source.replace(/ext\s*\{/, (match) => match + '\n' + additions);
   }
-  return `${source.trimEnd()}\n\next {\n${additions}\n}\n`;
+  return source.trimEnd() + '\n\next {\n' + additions + '\n}\n';
 }
 
 function ensureGoogleServicesPlugin(rootGradle, appGradle) {
