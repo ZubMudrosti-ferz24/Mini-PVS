@@ -38,7 +38,7 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 - A Rust storage bridge uses the Windows-native `keyring` backend (Windows Credential Manager) for Mini-PVS device/session metadata. Keys are validated and values are size-limited.
 - The shared platform storage port selects the Tauri secure-storage adapter before React starts.
 - Firebase JS Auth is initialized with IndexedDB persistence in Tauri.
-- Google OAuth uses the system browser, a loopback-only local callback, random state validation, and PKCE S256. The authorization code is exchanged with Google in the Rust process; only the returned ID token is passed to Firebase JS Auth.
+- Google OAuth uses the system browser, a loopback-only local callback, random state validation, and PKCE S256. The authorization code is exchanged with Google in the Rust process; only the returned Google access token is passed to Firebase JS Auth.
 - The packaged Windows CI build is configured with the production API origin and the provided Google Desktop OAuth client ID.
 - Windows CI now performs TypeScript checks, tests, and installer builds. A successful installer artifact is still pending.
 - Remaining: confirm Windows compilation and installer generation; test Google OAuth against the configured Desktop client; install and test NSIS/MSI on a Windows machine; verify Firebase session persistence, device revocation, global logout, offline read-only mode, and cold-start recovery.
