@@ -93,7 +93,7 @@ export function subscribeMyAccessRequest(
       const idToken = pollingWithSession ? '' : await user.getIdToken();
       const response = pollingWithSession
         ? await authenticatedApiFetch('/api/access-request/me', { method: 'GET', cache: 'no-store' })
-        : await fetch('/api/access/status', {
+        : await apiFetch('/api/access/status', {
             method: 'GET',
             headers: { Authorization: `Bearer ${idToken}` },
             cache: 'no-store',
