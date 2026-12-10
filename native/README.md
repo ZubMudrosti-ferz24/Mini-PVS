@@ -25,7 +25,16 @@ The Android client uses Capacitor 8. The repository now includes:
 5. Base64-encode that file and save it as the GitHub Actions repository secret `GOOGLE_SERVICES_JSON_BASE64`. Do not commit the file to Git.
 6. Set the GitHub Actions repository variable `VITE_API_BASE_URL` to the HTTPS origin of the Render API, without a path (for example, `https://your-api.onrender.com`).
 
-### Build a debug APK
+### Build locally
+
+1. Run `npm install`.
+2. Set `VITE_API_BASE_URL` to the HTTPS Render API origin in the build environment.
+3. Run `npm run build`, then `npm run android:init` to generate the native project.
+4. Copy the Firebase `google-services.json` into `android/app/google-services.json`.
+5. Run `npm run android:prepare` to validate Firebase package identity, add the Google Services Gradle plugin, enable the native Google provider, and disable app backup for Keystore-bound session identifiers.
+6. Open `android/` in Android Studio or run `cd android && ./gradlew assembleDebug`.
+
+### Build a debug APK with GitHub Actions
 
 Open GitHub → Actions → **Android debug build** → **Run workflow**. The workflow installs dependencies, runs TypeScript/tests, builds the web bundle, generates the Capacitor Android project, configures Firebase, syncs native plugins, builds the debug APK, and uploads it as the `mini-pvs-android-debug` artifact.
 
