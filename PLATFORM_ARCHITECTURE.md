@@ -31,13 +31,16 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 - Test native Google Sign-In on a physical device, session persistence after force-close, device removal, access blocking, local/global logout, offline expiry, and Render cold-start recovery.
 - Configure release signing outside the repository and create a signed AAB only after device tests pass. Add Play App Signing fingerprints before publishing.
 
-## Windows: planned
+## Windows: implementation in progress
 
-- Tauri shell around the same React/Vite build and shared API.
-- Google OAuth through the system browser with a validated deep-link return flow.
-- Windows Credential Manager / OS-protected storage adapter.
-- Native connectivity, startup, and recovery integration.
-- The Windows adapter must implement the same platform storage and auth contracts without reusing Android plugins or storing credentials in WebView localStorage.
+- Tauri 2 desktop shell is scaffolded in `src-tauri/` and points to the shared Vite build.
+- Windows installer targets are configured for NSIS (`.exe`) and MSI (`.msi`).
+- A Rust storage bridge uses the Windows-native `keyring` backend (Windows Credential Manager) for Mini-PVS device/session metadata. Keys are validated and values are size-limited.
+- The shared platform storage port now selects the Tauri secure-storage adapter before React starts.
+- Firebase JS Auth is initialized with IndexedDB persistence in Tauri, not browser localStorage. This is an interim integration detail, not a claim that the full desktop OAuth/session lifecycle is complete.
+- A Windows GitHub Actions workflow performs TypeScript checks, tests, and installer builds.
+- Google OAuth through the system browser and a validated deep-link return flow is NOT implemented yet. Windows sign-in is deliberately blocked with a clear message rather than silently falling back to an embedded WebView popup.
+- Remaining: implement PKCE/system-browser OAuth callback; finish desktop lifecycle/connectivity integration; verify Firebase session persistence and logout/revocation; build and test signed installers on Windows; test cold-start recovery and offline mode.
 
 ## Security invariants
 
@@ -55,7 +58,7 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 2. Finish the shared API/session security foundation.
 3. Generate Android project and debug APK after Firebase/API configuration is supplied.
 4. Complete physical-device security, offline, and recovery tests.
-5. Build the Windows Tauri adapter and package.
+5. Finish the Windows Tauri adapter, system-browser OAuth, and package.
 6. Release only after platform-specific CI and security tests pass.
 
 Android integration and its build workflow are present, but the Android project is generated on demand and no APK has been built yet. Windows remains planned.
