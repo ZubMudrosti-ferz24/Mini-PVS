@@ -29,6 +29,10 @@ const registeredApp = firebaseConfig.client?.find(
 if (!registeredApp) {
   throw new Error(`google-services.json не содержит Android-приложение с package name ${appId}. Проверьте Firebase Console.`);
 }
+const androidOAuthClient = registeredApp.oauth_client?.find((client) => client.client_type === 1);
+if (!androidOAuthClient) {
+  throw new Error('В google-services.json нет Android OAuth Client. Добавьте SHA-1/SHA-256 debug-ключа в Firebase и скачайте файл повторно.');
+}
 const webOAuthClient = registeredApp.oauth_client?.find((client) => client.client_type === 3);
 if (webFirebaseConfig.oAuthClientId && webOAuthClient?.client_id !== webFirebaseConfig.oAuthClientId) {
   throw new Error('OAuth Web Client ID в google-services.json не совпадает с firebase-applet-config.json.');
