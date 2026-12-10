@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android local build output and Firebase app config
+android/.gradle/
+android/local.properties
+android/**/build/
+android/captures/
+android/app/google-services.json
