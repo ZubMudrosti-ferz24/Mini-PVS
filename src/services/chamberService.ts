@@ -1,28 +1,20 @@
 import type { User } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
-  documentId,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
-  startAfter,
   Timestamp,
   updateDoc,
   where,
-  writeBatch,
-  type CollectionReference,
-  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
-import { collectPaginatedDocs } from '../utils/pagination';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import {
   createEmptyPermissions,
@@ -36,18 +28,12 @@ import type {
   ChamberLlmSettings,
   ChamberRole,
   CharterConfig,
-  CharterMode,
   EditionStatus,
   HierarchyLevel,
   LawAct,
   LegalCaseRecord,
   UserPermissions,
 } from '../types/legal';
-import {
-  chunkTextForFirestore,
-  parseLegislationText,
-  reconstructTextFromChunks,
-} from '../utils/legalParser';
 
 export interface ChamberSummary {
   id: string;
