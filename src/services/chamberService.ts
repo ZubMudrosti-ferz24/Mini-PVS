@@ -594,8 +594,19 @@ export async function fetchChamberActs(chamberId: string, idToken: string): Prom
       clientFallbackChambers.delete(chamberId);
       return payload.acts;
     }
-  } catch {
-    // Fall back to the Firebase client SDK when the server endpoint is unavailable
+    // Never bypass an explicit server-side authorization/session denial via Firestore SDK.
+    if (response.status === 401 || response.status === 403) {
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      throw new Error(payload.error || 'Доступ запрещён. Повторите вход.');
+    }
+    if (response.status < 500) {
+      throw new Error(payload.error || 'Не удалось загрузить законодательную базу.');
+    }
+  } catch (error) {
+    if (error instanceof Error && /Доступ запрещён|Сессия устройства|авторизац|вход/i.test(error.message)) {
+      throw error;
+    }
+    // Network/server failures may use Firestore's local cache as an offline/read fallback.
   }
 
   const clientActs = await fetchChamberActsViaClientSdk(chamberId);
