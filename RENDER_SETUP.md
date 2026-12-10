@@ -1,72 +1,49 @@
-# Render setup: Heavy mode and Cloudflare Workers AI
+# Render deployment — session security and native clients
 
-This change is deployed from the `feature/heavy-mode-cloudflare` branch. Keep production on `main` until the pull request has been reviewed and merged.
+## Current production state
 
-## Required Render environment variables
+The existing Render production service is configured to deploy from `main`. Keep that branch unchanged while this pull request is under review. Do not switch production to a feature branch.
 
-Keep your existing Firebase and Gemini variables. Add or update:
+The session-aware backend is a candidate for a separate staging Render service. If staging is unavailable, keep the PR in Draft until a safe test environment can be used.
 
-```env
-MODEL_MAIN=gemini-3.5-flash-lite
-MODEL_FALLBACK=gemini-3.8-flash
-MODEL_CHECK=gemini-3.8-flash
+## Required server environment
 
-EXT1_NAME=Cloudflare Workers AI
-EXT1_BASE_URL=https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1
-EXT1_API_KEY=YOUR_CLOUDFLARE_WORKERS_AI_TOKEN
-EXT1_MODEL=@cf/google/gemma-4-26b-a4b-it
-EXT1_ROLE=both
-EXT1_MAX_INPUT_TOKENS=100000
+Keep the existing Gemini and Cloudflare model/provider variables. Configure these values on the staging service:
 
-LLM_PRIORITY_MAIN=cloudflare,gemini-3.5-flash-lite,gemini-3.8-flash
-LLM_PRIORITY_FALLBACK=gemini-3.8-flash,cloudflare,gemini-3.5-flash-lite
-LLM_PRIORITY_CHECK=gemini-3.8-flash,cloudflare,gemini-3.5-flash-lite
-```
+- `FIREBASE_SERVICE_ACCOUNT` — Firebase Admin service-account JSON, entered as a single-line JSON value or base64-encoded JSON. It must belong to the same Firebase project used by Mini-PVS and have the required Firebase Authentication and Firestore permissions.
+- `APP_URL` — exact public origin of the deployed web application, including scheme and host, with no path.
+- `CORS_ALLOWED_ORIGINS` — optional comma-separated list of additional trusted web origins. Only exact origins are accepted.
+- `OWNER_UID` — optional during the compatibility period. If set, this must be the primary owner's Firebase Authentication UID, not an email address.
 
-Replace `YOUR_ACCOUNT_ID` with the Cloudflare account ID and use a Cloudflare API token permitted to run Workers AI. Do not put secrets in GitHub or the frontend.
+Never commit Firebase service-account JSON, private keys, OAuth client secrets, tokens, or other credentials. Enter secrets directly in Render Environment.
 
-The existing chamber-level `allowExternalAi` setting still controls whether Cloudflare and other external slots can be called. If it is disabled, the router uses Gemini only.
+The session endpoints and server-managed access operations require Firebase Admin. Do not disable token verification or device-session checks to work around a missing or invalid service account.
 
-## Primary owner identity
+## Native client API configuration
 
-Mini-PVS now supports a server-side `OWNER_UID` environment variable. Set it in Render Dashboard → service → Environment to the Firebase Authentication UID of the primary owner (not the email address).
+Windows and Android builds use the public build-time variable `VITE_API_BASE_URL` to target the Render API origin, for example `https://mini-pvs.onrender.com`. This is not a secret. Set it in the relevant GitHub Actions build environment; it is not required by the Render server process.
 
-Find the UID in Firebase Console → Authentication → Users → select the owner account → User UID. Do not send the UID or any credentials in chat; enter it directly in Render.
+Web builds continue to use same-origin `/api` requests.
 
-When `OWNER_UID` is configured, server-side owner checks use that UID and no longer grant primary-owner status based on the legacy email. Until it is configured, the compatibility fallback remains active so the existing deployment is not locked out. Configure the UID before removing the legacy fallback in a later migration.
+The API accepts the exact configured web origins and the built-in Capacitor/Tauri local origins. Preflight requests allow `Authorization`, `Content-Type`, and `X-MiniPVS-Session`. Wildcard CORS is not permitted. CORS is not authentication: protected API routes still verify Firebase ID tokens, permissions, and active device sessions.
 
-## Firebase Admin SDK (required for production)
+## Staging validation sequence
 
-Set `FIREBASE_SERVICE_ACCOUNT` in Render Dashboard → service → Environment. Supply the service-account JSON as a single line or base64-encoded JSON. Do not commit the key to GitHub, place it in frontend variables, or send it in chat.
+1. Keep the production Render branch set to `main`.
+2. Create or use a separate staging Render service and set only that service to `feature/session-security`.
+3. Add the Firebase Admin and CORS environment values to staging. Do not copy secrets into GitHub or chat.
+4. Verify `GET /api/health`.
+5. Verify `POST /api/access/bootstrap` using a valid test account; verify that missing and invalid ID tokens are rejected.
+6. Verify `POST /api/auth/session` creates a device session and `GET /api/auth/session` returns it.
+7. Verify that a revoked session is rejected and that an untrusted Origin fails CORS.
+8. Test web login, access requests, normal analysis, Heavy Mode, streaming, audit logs, and Firestore reads/writes.
+9. Test the Windows client after Google OAuth, including bootstrap, device-session creation, app restart/session restoration, logout, and offline read-only behavior.
+10. Only after all checks pass should the PR be reviewed for production integration.
 
-Production startup now fails closed if the variable is missing or cannot initialize Firebase Admin. Mini-PVS uses Admin SDK for device/session records, access administration, token revocation, server-side charter reads, audit logs, and other protected server operations. Local development may still use the compatibility auth path, but production must not.
+Do not change the production Render branch, deploy this branch to production, or apply Firestore rules until staging and regression checks pass.
 
-After setting the variable, redeploy and verify that the service starts normally. If it fails at startup, inspect Render logs for the Firebase Admin initialization error and correct the environment variable; do not disable the production check.
+## Heavy Mode and Cloudflare
 
-## Heavy mode
+The session-aware server retains `/api/heavy-mode` and `/api/heavy-mode-stream` and the existing LLM provider router. Cloudflare remains optional and is eligible only when the chamber-level `allowExternalAi` setting permits it. Preserve the current model-priority variables unless provider behavior is intentionally being changed.
 
-The new `/api/heavy-mode` endpoint performs three sequential generations:
-1. Prosecutor receives the case and the retrieved legal-act context.
-2. Defense receives the same case and legal-act context, but does not receive the prosecutor's output.
-3. Judge receives the case, legal-act context, both independent positions, and an optional external draft.
-
-One user request is charged to the existing daily request limit. Usage and audit entries are recorded for each of the three model calls.
-
-## Deployment
-
-1. Review the feature branch and merge its pull request into `main` only after tests pass.
-2. Add the environment variables above in Render Dashboard → service → Environment.
-3. Trigger a deploy from `main`.
-4. Verify `/api/health`, then test a normal analysis before testing Heavy mode.
-5. Enable external AI for the intended chamber only if you want Cloudflare to be eligible.
-
-Render Free may sleep while idle. The first request after inactivity can take longer.
-
-
-## Native client foundation (Android / Windows)
-
-The shared frontend now routes API requests through `src/platform/apiTransport.ts`. Web deployments keep same-origin `/api` requests. Native builds can set the Vite build-time variable `VITE_API_BASE_URL` to the HTTPS origin of the Render API (for example, `https://your-service.onrender.com`). This variable is public configuration, not a secret.
-
-The API server allows only the configured web origin (`APP_URL`), optional comma-separated trusted web origins (`CORS_ALLOWED_ORIGINS`), and the exact Capacitor/Tauri local origins used by native shells. It does not enable wildcard origins or credentialed cookies. Native API requests must continue to send Firebase ID tokens and the Mini-PVS device-session header; CORS is not an authentication mechanism.
-
-This is the shared networking foundation, not a claim that native packages are already built. Android and Windows still require platform shells, native Google sign-in, and secure native storage adapters before release.
+Render Free may sleep while idle. The first request after inactivity can take longer; the client should show a reconnecting state rather than a blank screen.
