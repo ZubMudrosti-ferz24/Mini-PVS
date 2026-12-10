@@ -77,8 +77,16 @@ fn receive_oauth_code(listener: std::net::TcpListener, expected_state: String) -
             Some(request) => request,
             None => continue,
         };
+        if request.method() != &tiny_http::Method::Get {
+            let _ = request.respond(Response::from_string("Only GET is supported."));
+            continue;
+        }
         let callback = Url::parse(&format!("http://localhost{}", request.url()))
             .map_err(|_| "Некорректный ответ OAuth.".to_string())?;
+        if callback.path() != "/oauth2/callback" {
+            let _ = request.respond(Response::from_string("Unknown OAuth callback path."));
+            continue;
+        }
         let code = callback.query_pairs().find(|(k, _)| k == "code").map(|(_, v)| v.into_owned());
         let state = callback.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.into_owned());
         let error = callback.query_pairs().find(|(k, _)| k == "error").map(|(_, v)| v.into_owned());
