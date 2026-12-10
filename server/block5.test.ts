@@ -80,7 +80,7 @@ test('verifyAnalyzeAccess caches identity and access record by uid for 90s and r
   // Call 1: performs accounts:lookup + Firestore read (2 fetches)
   const first = await verifyAnalyzeAccess(
     'Bearer test.token.value',
-    { requireAnalyzePermission: true },
+    { requireAnalyzePermission: true, requireSession: false },
     { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
   );
   assert.equal(first.ok, true);
@@ -90,7 +90,7 @@ test('verifyAnalyzeAccess caches identity and access record by uid for 90s and r
   clockMs += 45_000;
   const second = await verifyAnalyzeAccess(
     'Bearer test.token.value',
-    { requireAnalyzePermission: true },
+    { requireAnalyzePermission: true, requireSession: false },
     { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
   );
   assert.equal(second.ok, true);
@@ -100,7 +100,7 @@ test('verifyAnalyzeAccess caches identity and access record by uid for 90s and r
   clockMs += 50_000;
   const third = await verifyAnalyzeAccess(
     'Bearer test.token.value',
-    { requireAnalyzePermission: true },
+    { requireAnalyzePermission: true, requireSession: false },
     { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
   );
   assert.equal(third.ok, true);
