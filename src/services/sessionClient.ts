@@ -1,3 +1,4 @@
+import { clearOfflineUserData } from './offlineCache';
 import type { User } from 'firebase/auth';
 
 const DEVICE_ID_KEY = 'mini_pvs_device_id_v1';
@@ -86,6 +87,7 @@ export async function authenticatedApiFetch(
   const response = await fetch(input, { ...init, headers });
   if (response.status === 401) {
     clearStoredSession(user.uid);
+    await clearOfflineUserData(user.uid).catch(() => undefined);
     // A server-side session denial must also clear the authenticated UI state.
     const { auth: currentAuth } = await import('../firebase');
     const { signOut } = await import('firebase/auth');
