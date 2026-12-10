@@ -18,11 +18,20 @@ if (!existsSync(googleServicesPath)) {
 }
 
 const firebaseConfig = JSON.parse(readFileSync(googleServicesPath, 'utf8'));
+const webFirebaseConfig = JSON.parse(readFileSync(resolve('firebase-applet-config.json'), 'utf8'));
+if (firebaseConfig.project_info?.project_id !== webFirebaseConfig.projectId
+  || String(firebaseConfig.project_info?.project_number) !== String(webFirebaseConfig.messagingSenderId)) {
+  throw new Error('google-services.json относится к другому Firebase-проекту, чем firebase-applet-config.json.');
+}
 const registeredApp = firebaseConfig.client?.find(
   (client) => client.client_info?.android_client_info?.package_name === appId,
 );
 if (!registeredApp) {
   throw new Error(`google-services.json не содержит Android-приложение с package name ${appId}. Проверьте Firebase Console.`);
+}
+const webOAuthClient = registeredApp.oauth_client?.find((client) => client.client_type === 3);
+if (webFirebaseConfig.oAuthClientId && webOAuthClient?.client_id !== webFirebaseConfig.oAuthClientId) {
+  throw new Error('OAuth Web Client ID в google-services.json не совпадает с firebase-applet-config.json.');
 }
 
 let variables = readFileSync(variablesPath, 'utf8');
