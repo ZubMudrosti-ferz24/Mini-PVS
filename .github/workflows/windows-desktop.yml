@@ -2,19 +2,6 @@ name: Windows desktop build
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/windows-port
-  pull_request:
-    branches:
-      - feature/session-security
-    paths:
-      - "src/**"
-      - "src-tauri/**"
-      - "package.json"
-      - "package-lock.json"
-      - "vite.config.ts"
-      - ".github/workflows/windows-desktop.yml"
 
 permissions:
   contents: read
