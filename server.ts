@@ -133,6 +133,35 @@ app.post('/api/auth/session', async (req, res) => {
   }
 });
 
+app.get('/api/access-request/me', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис проверки доступа временно недоступен.' }); return; }
+  try {
+    const snap = await db.doc(`accessRequests/${access.uid}`).get();
+    if (!snap.exists) { res.status(404).json({ error: 'Заявка доступа не найдена.' }); return; }
+    const d = snap.data() || {};
+    const status = ['pending', 'approved', 'rejected', 'blocked'].includes(String(d.status))
+      ? d.status : 'pending';
+    const requestedAt = timestampToMillis(d.requestedAt);
+    const updatedAt = timestampToMillis(d.updatedAt);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ access: {
+      uid: access.uid, email: String(d.email || access.email),
+      displayName: String(d.displayName || 'Пользователь'), status,
+      chamberId: String(d.chamberId || ''), permissions: d.permissions || {},
+      reviewedBy: typeof d.reviewedBy === 'string' ? d.reviewedBy : undefined,
+      requestedAtMs: requestedAt, updatedAtMs: updatedAt,
+    } });
+  } catch (error) {
+    console.error('Failed to load own access request:', error);
+    res.status(503).json({ error: 'Не удалось проверить статус доступа.' });
+  }
+});
+
 app.get('/api/access-requests', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
