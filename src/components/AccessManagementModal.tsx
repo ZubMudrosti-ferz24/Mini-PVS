@@ -186,6 +186,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
   const pendingList = requests.filter((r) => r.status === 'pending');
   const approvedList = requests.filter((r) => r.status === 'approved');
   const rejectedList = requests.filter((r) => r.status === 'rejected');
+  const blockedList = requests.filter((r) => r.status === 'blocked');
 
   const getDraft = (record: AccessRequestRecord): UserPermissions => {
     return drafts[record.uid] || normalizePermissions(record.permissions);
@@ -411,11 +412,21 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#D9165E] hover:bg-[#C01252] dark:bg-[#E11D67] dark:hover:bg-[#F02672] rounded-md disabled:opacity-50"
                 >
                   <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                  {isBusy ? 'Сохранение...' : 'Сохранить права'}
+                  {isBusy ? 'Сохранение...' : record.status === 'blocked' ? 'Разблокировать' : 'Сохранить права'}
                 </button>
               )}
 
-              {record.status !== 'rejected' && (
+              {record.status === 'approved' ? (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => handleApplyAccess(record, 'blocked')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-300 bg-white dark:bg-[#23232A] border border-red-300 dark:border-red-900 rounded-md hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+                >
+                  <UserX className="w-3.5 h-3.5" aria-hidden="true" />
+                  Заблокировать
+                </button>
+              ) : record.status !== 'rejected' && record.status !== 'blocked' ? (
                 <button
                   type="button"
                   disabled={isBusy}
@@ -423,9 +434,9 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#D4D4D8] bg-white dark:bg-[#23232A] border border-slate-300 dark:border-[#343440] rounded-md hover:bg-slate-50 dark:hover:bg-[#2D2D36] disabled:opacity-50"
                 >
                   <UserX className="w-3.5 h-3.5" aria-hidden="true" />
-                  {record.status === 'approved' ? 'Отозвать доступ' : 'Отклонить'}
+                  Отклонить
                 </button>
-              )}
+              ) : null}
 
               {record.uid !== user.uid && (
                 <button
@@ -586,6 +597,15 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
                         Отклонённые / отозванные ({rejectedList.length})
                       </h3>
                       <div className="space-y-3">{rejectedList.map(renderUserCard)}</div>
+                    </div>
+                  )}
+
+                  {blockedList.length > 0 && (
+                    <div className="space-y-2.5 pt-4 border-t border-slate-200 dark:border-[#2A2A33]">
+                      <h3 className="text-sm font-semibold text-red-700 dark:text-red-300">
+                        Заблокированные пользователи ({blockedList.length})
+                      </h3>
+                      <div className="space-y-3">{blockedList.map(renderUserCard)}</div>
                     </div>
                   )}
                 </div>
