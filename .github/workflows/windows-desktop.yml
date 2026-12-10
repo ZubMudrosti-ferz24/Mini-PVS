@@ -7,7 +7,7 @@ on:
       - feature/windows-port
   pull_request:
     branches:
-      - main
+      - feature/session-security
     paths:
       - "src/**"
       - "src-tauri/**"
