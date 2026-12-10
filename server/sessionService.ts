@@ -63,7 +63,8 @@ export async function createUserSession(uid: string, userAgent: string, rawDevic
       throw new Error('Доступ к учётной записи заблокирован владельцем.');
     }
     const freshLoginAfter = Number(security.requireFreshLoginAfterSec || 0);
-    if (freshLoginAfter > 0 && (!Number.isFinite(authTimeSec) || authTimeSec <= freshLoginAfter)) {
+    const lastFreshAuthUsed = Number(security.lastFreshAuthTimeUsed || 0);
+    if (!deviceSnap.exists && freshLoginAfter > 0 && (!Number.isFinite(authTimeSec) || authTimeSec <= Math.max(freshLoginAfter, lastFreshAuthUsed))) {
       throw new Error('После удаления устройства требуется повторный вход через Google.');
     }
     const sessionVersion = Number.isSafeInteger(security.sessionVersion)
@@ -75,6 +76,9 @@ export async function createUserSession(uid: string, userAgent: string, rawDevic
       accessState: 'active',
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
+    if (!deviceSnap.exists && freshLoginAfter > 0) {
+      tx.set(securityRef, { lastFreshAuthTimeUsed: authTimeSec }, { merge: true });
+    }
     tx.set(deviceRef, {
       ...device,
       firstSeenAt,
