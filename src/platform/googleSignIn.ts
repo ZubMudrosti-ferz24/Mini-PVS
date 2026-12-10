@@ -22,7 +22,7 @@ async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken: strin
     return await requestNativeGoogleTokens();
   } catch (error) {
     const message = getErrorMessage(error);
-    if (!/account reauth failed|\\[16\\]/i.test(message)) throw error;
+    if (!/account reauth failed|\[16\]/i.test(message)) throw error;
 
     // Credential Manager can retain a stale provider session after an earlier failed
     // OAuth configuration attempt. Clear that state and retry the interactive flow once.
@@ -42,7 +42,7 @@ async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken: strin
   }
 }
 
-/** Uses native Google Sign-In on Android and the existing Firebase popup on Web. */
+/** Uses native Google Sign-In on Android, system-browser OAuth on Windows, and Firebase popup on Web. */
 export async function signInWithGoogle(): Promise<void> {
   await authPersistenceReady;
   const nativeTokens = await requestNativeGoogleTokensWithRecovery();
