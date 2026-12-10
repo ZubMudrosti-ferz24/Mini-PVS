@@ -22,6 +22,7 @@ import type {
   UserPermissions,
 } from '../types/legal';
 import { auth } from '../firebase';
+import { authenticatedApiFetch } from '../services/sessionClient';
 import {
   canAccessAnyFeature,
   createEmptyPermissions,
@@ -122,7 +123,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
     try {
       const idToken = await auth.currentUser?.getIdToken();
       const qs = chamberId ? `?chamberId=${encodeURIComponent(chamberId)}` : '';
-      const res = await fetch(`/api/audit-logs${qs}`, {
+      const res = await authenticatedApiFetch(`/api/audit-logs${qs}`, {
         headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
       });
       const data = await res.json();
@@ -156,7 +157,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
     (async () => {
       try {
         const idToken = await auth.currentUser?.getIdToken();
-        const res = await fetch('/api/llm/slots', {
+        const res = await authenticatedApiFetch('/api/llm/slots', {
           headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
         });
         const data = await res.json();
@@ -279,7 +280,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({
     setTestingSlot(slot);
     try {
       const idToken = await auth.currentUser?.getIdToken();
-      const res = await fetch('/api/llm/test-slot', {
+      const res = await authenticatedApiFetch('/api/llm/test-slot', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
