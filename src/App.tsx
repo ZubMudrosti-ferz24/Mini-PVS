@@ -37,7 +37,7 @@ import type {
   UserPermissions,
 } from './types/legal';
 import { createDefaultCharterConfig } from './utils/defaultCharter';
-import { clearOfflineUserData, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
+import { clearOfflineUserData, getOfflineAccessVerification, isOfflineVerificationValid, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
 import {
   canReadCharterConfig,
   canReadLawsCorpus,
@@ -177,6 +177,7 @@ function AppContent() {
         setServiceRecovering(true);
         setAuthError('');
       } else {
+        await clearOfflineUserData(currentUser.uid).catch(() => undefined);
         setServiceRecovering(false);
         setOfflineMode(false);
         setAuthError(
@@ -199,6 +200,31 @@ function AppContent() {
     }, 7000);
     return () => window.clearTimeout(retryTimer);
   }, [serviceRecovering, user, accessLoading, loadSession]);
+
+  useEffect(() => {
+    if (!user) return;
+    const handleOffline = () => {
+      void getOfflineAccessVerification(user.uid).then((verifiedAt) => {
+        if (verifiedAt !== null && isOfflineVerificationValid(verifiedAt)) {
+          setOfflineMode(true);
+          setServiceRecovering(false);
+        } else {
+          setServiceRecovering(true);
+        }
+      }).catch(() => setServiceRecovering(true));
+    };
+    const handleOnline = () => {
+      setOfflineMode(false);
+      void loadSession(user);
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    if (!navigator.onLine) handleOffline();
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [user, loadSession]);
 
   // Resolve user access when auth state changes
   useEffect(() => {
@@ -229,7 +255,7 @@ function AppContent() {
 
   // Real-time watch of non-owner's own access request (instant unlock on approval / instant lock on revoke)
   useEffect(() => {
-    if (!authReady || !user || !accessRecord) return;
+    if (!authReady || !user || !accessRecord || offlineMode) return;
     if (isPrimaryOwnerEmail(user.email)) return;
 
     const unsub = subscribeMyAccessRequest(
@@ -271,7 +297,7 @@ function AppContent() {
     );
 
     return unsub;
-  }, [authReady, user, accessRecord?.uid, accessRecord?.status]);
+  }, [authReady, user, accessRecord?.uid, accessRecord?.status, offlineMode]);
 
   const permissions = useMemo<UserPermissions>(
     () => accessRecord?.permissions || createEmptyPermissions(),
