@@ -1,26 +1,7 @@
 import type { User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
 import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import {
-  createEmptyPermissions,
-  createFullOwnerPermissions,
-  isPrimaryOwnerEmail,
-  normalizePermissions,
 } from '../utils/permissions';
 import type {
   AccessRequestRecord,
@@ -48,306 +29,32 @@ export interface UserAccessSession {
   chamber: ChamberSummary | null;
 }
 
-function toMillis(val: unknown): number {
-  if (val instanceof Timestamp) return val.toMillis();
-  if (typeof val === 'number') return val;
-  return Date.now();
-}
-
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
   const time = Date.now().toString(36);
   return `${prefix}_${time}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-function parseAccessRequestData(uid: string, data: Record<string, unknown>): AccessRequestRecord {
-  const statusRaw = String(data.status || 'pending');
-  const status: AccessStatus =
-    statusRaw === 'approved' || statusRaw === 'rejected' || statusRaw === 'blocked' ? statusRaw : 'pending';
-  const rawPerms = (data.permissions || {}) as Partial<UserPermissions>;
-  return {
-    uid: String(data.uid || uid),
-    email: String(data.email || ''),
-    displayName: String(data.displayName || 'Пользователь'),
-    status,
-    chamberId: String(data.chamberId || ''),
-    permissions: normalizePermissions(rawPerms),
-    reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
-    requestedAtMs: toMillis(data.requestedAt),
-    updatedAtMs: toMillis(data.updatedAt),
-  };
-}
-
-async function ensureOwnerChamber(user: User, email: string, displayName: string): Promise<ChamberSummary> {
-  const uid = user.uid;
-  const profileRef = doc(db, 'users', uid, 'private', 'profile');
-  let existingActiveChamberId: string | undefined;
-
-  try {
-    const profileSnap = await getDoc(profileRef);
-    if (profileSnap.exists()) {
-      const profileData = profileSnap.data();
-      existingActiveChamberId = profileData.activeChamberId as string | undefined;
-      if (profileData.displayName !== displayName || profileData.email !== email) {
-        await updateDoc(profileRef, {
-          displayName,
-          email,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } else {
-      await setDoc(profileRef, {
-        uid,
-        email,
-        displayName,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/profile`);
-  }
-
-  if (existingActiveChamberId) {
-    try {
-      const chamberSnap = await getDoc(doc(db, 'chambers', existingActiveChamberId));
-      if (chamberSnap.exists()) {
-        const d = chamberSnap.data();
-        return {
-          id: existingActiveChamberId,
-          title: String(d.title),
-          serverName: String(d.serverName),
-          ownerId: String(d.ownerId),
-          myRole: 'owner',
-        };
-      }
-    } catch {
-      // Fall through to query or create
-    }
-  }
-
-  try {
-    const ownedQuery = query(collection(db, 'chambers'), where('ownerId', '==', uid), limit(5));
-    const ownedSnap = await getDocs(ownedQuery);
-    if (!ownedSnap.empty) {
-      const firstDoc = ownedSnap.docs[0];
-      const d = firstDoc.data();
-      await updateDoc(profileRef, {
-        activeChamberId: firstDoc.id,
-        updatedAt: serverTimestamp(),
-      });
-      return {
-        id: firstDoc.id,
-        title: String(d.title),
-        serverName: String(d.serverName),
-        ownerId: String(d.ownerId),
-        myRole: 'owner',
-      };
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'chambers');
-  }
-
-  const chamberId = `orlando_${uid.slice(0, 14).replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  try {
-    await setDoc(doc(db, 'chambers', chamberId), {
-      title: 'Верховный суд штата San Andreas',
-      serverName: 'Majestic RP · Orlando',
-      ownerId: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await setDoc(doc(db, 'chambers', chamberId, 'members', uid), {
-      uid,
-      displayName,
-      role: 'owner',
-      addedBy: uid,
-      createdAt: serverTimestamp(),
-    });
-    await updateDoc(profileRef, {
-      activeChamberId: chamberId,
-      updatedAt: serverTimestamp(),
-    });
-    return {
-      id: chamberId,
-      title: 'Верховный суд штата San Andreas',
-      serverName: 'Majestic RP · Orlando',
-      ownerId: uid,
-      myRole: 'owner',
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `chambers/${chamberId}`);
-  }
-}
-
 export async function resolveUserAccessSession(user: User): Promise<UserAccessSession> {
-  const uid = user.uid;
-  const email = (user.email || '').trim().slice(0, 160);
-  if (!email) {
-    throw new Error('Учётная запись Google не содержит подтверждённого email.');
+  const idToken = await user.getIdToken();
+  const response = await fetch('/api/access/bootstrap', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({}),
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({})) as {
+    access?: AccessRequestRecord;
+    chamber?: ChamberSummary | null;
+    error?: string;
+  };
+  if (!response.ok || !payload.access) {
+    throw new Error(payload.error || 'Не удалось проверить статус доступа.');
   }
-  const displayName = (user.displayName || email.split('@')[0] || 'Пользователь').slice(0, 100);
-  const accessRef = doc(db, 'accessRequests', uid);
-  const accessPath = `accessRequests/${uid}`;
-
-  if (isPrimaryOwnerEmail(email)) {
-    const chamber = await ensureOwnerChamber(user, email, displayName);
-    const fullPerms = createFullOwnerPermissions();
-
-    try {
-      const existingSnap = await getDoc(accessRef);
-      if (existingSnap.exists()) {
-        const existingData = existingSnap.data();
-        const permissionsChanged =
-          JSON.stringify(normalizePermissions(existingData.permissions as Partial<UserPermissions>)) !==
-          JSON.stringify(fullPerms);
-        const accessNeedsUpdate =
-          existingData.status !== 'approved' ||
-          existingData.chamberId !== chamber.id ||
-          existingData.reviewedBy !== uid ||
-          existingData.displayName !== displayName ||
-          existingData.email !== email ||
-          permissionsChanged;
-
-        if (accessNeedsUpdate) {
-          await updateDoc(accessRef, {
-            status: 'approved',
-            chamberId: chamber.id,
-            permissions: fullPerms,
-            reviewedBy: uid,
-            displayName,
-            email,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      } else {
-        await setDoc(accessRef, {
-          uid,
-          email,
-          displayName,
-          status: 'approved',
-          chamberId: chamber.id,
-          permissions: fullPerms,
-          reviewedBy: uid,
-          requestedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, accessPath);
-    }
-
-    const now = Date.now();
-    return {
-      access: {
-        uid,
-        email,
-        displayName,
-        status: 'approved',
-        chamberId: chamber.id,
-        permissions: fullPerms,
-        reviewedBy: uid,
-        requestedAtMs: now,
-        updatedAtMs: now,
-      },
-      chamber,
-    };
-  }
-
-  // Non-owner flow: isolate private profile and submit/fetch /accessRequests/{uid}
-  const profileRef = doc(db, 'users', uid, 'private', 'profile');
-  try {
-    const profileSnap = await getDoc(profileRef);
-    if (profileSnap.exists()) {
-      const profileData = profileSnap.data();
-      if (profileData.displayName !== displayName || profileData.email !== email) {
-        await updateDoc(profileRef, {
-          displayName,
-          email,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } else {
-      await setDoc(profileRef, {
-        uid,
-        email,
-        displayName,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/profile`);
-  }
-
-  let accessRecord: AccessRequestRecord;
-  try {
-    const snap = await getDoc(accessRef);
-    if (!snap.exists()) {
-      const emptyPerms = createEmptyPermissions();
-      await setDoc(accessRef, {
-        uid,
-        email,
-        displayName,
-        status: 'pending',
-        chamberId: '',
-        permissions: emptyPerms,
-        requestedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      const now = Date.now();
-      accessRecord = {
-        uid,
-        email,
-        displayName,
-        status: 'pending',
-        chamberId: '',
-        permissions: emptyPerms,
-        requestedAtMs: now,
-        updatedAtMs: now,
-      };
-    } else {
-      accessRecord = parseAccessRequestData(uid, snap.data() as Record<string, unknown>);
-      if (accessRecord.displayName !== displayName || accessRecord.email !== email) {
-        await updateDoc(accessRef, {
-          displayName,
-          email,
-          updatedAt: serverTimestamp(),
-        });
-        accessRecord = { ...accessRecord, displayName, email };
-      }
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, accessPath);
-  }
-
-  if (accessRecord.status !== 'approved' || !accessRecord.chamberId) {
-    return { access: accessRecord, chamber: null };
-  }
-
-  try {
-    const chamberSnap = await getDoc(doc(db, 'chambers', accessRecord.chamberId));
-    if (!chamberSnap.exists()) {
-      return { access: accessRecord, chamber: null };
-    }
-    const d = chamberSnap.data();
-    return {
-      access: accessRecord,
-      chamber: {
-        id: accessRecord.chamberId,
-        title: String(d.title),
-        serverName: String(d.serverName),
-        ownerId: String(d.ownerId),
-        myRole: accessRecord.permissions.fullOwner
-          ? 'owner'
-          : accessRecord.permissions.editLaws
-          ? 'editor'
-          : 'analyst',
-      },
-    };
-  } catch {
-    return { access: accessRecord, chamber: null };
-  }
+  return { access: payload.access, chamber: payload.chamber || null };
 }
 
 export function subscribeMyAccessRequest(
@@ -357,80 +64,55 @@ export function subscribeMyAccessRequest(
   onError?: (err: Error) => void,
 ): () => void {
   let stopped = false;
-  let polling = false;
-  let pollTimer: number | undefined;
-  let unsubscribeSnapshot: (() => void) | undefined;
+  let pollingWithSession = initialStatus === 'approved';
+  let pollInFlight = false;
 
   const poll = async () => {
-    if (stopped || !polling) return;
+    if (stopped || pollInFlight) return;
+    pollInFlight = true;
     try {
-      const response = await authenticatedApiFetch('/api/access-request/me', {
-        method: 'GET',
-        cache: 'no-store',
-      });
+      const idToken = pollingWithSession ? '' : await user.getIdToken();
+      const response = pollingWithSession
+        ? await authenticatedApiFetch('/api/access-request/me', { method: 'GET', cache: 'no-store' })
+        : await fetch('/api/access/status', {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${idToken}` },
+            cache: 'no-store',
+          });
       const payload = await response.json().catch(() => ({})) as {
         access?: AccessRequestRecord;
         error?: string;
       };
       if (!response.ok || !payload.access) {
+        if (pollingWithSession && response.status === 403
+          && /заблокирован|отказано/i.test(payload.error || '')) {
+          const { auth } = await import('../firebase');
+          const { signOut } = await import('firebase/auth');
+          await signOut(auth).catch(() => undefined);
+        }
         throw new Error(payload.error || 'Не удалось проверить статус доступа.');
       }
-      if (!stopped) onUpdate(payload.access);
+      if (stopped) return;
+      if (!pollingWithSession && payload.access.status === 'approved') {
+        await ensureDeviceSession(user);
+        if (stopped) return;
+        pollingWithSession = true;
+      }
+      onUpdate(payload.access);
     } catch (error) {
       if (!stopped && onError) {
         onError(error instanceof Error ? error : new Error('Ошибка проверки доступа.'));
       }
+    } finally {
+      pollInFlight = false;
     }
   };
 
-  const startPolling = () => {
-    if (stopped || polling) return;
-    polling = true;
-    unsubscribeSnapshot?.();
-    unsubscribeSnapshot = undefined;
-    void poll();
-    pollTimer = window.setInterval(() => { void poll(); }, 15_000);
-  };
-
-  if (initialStatus === 'approved') {
-    startPolling();
-  } else {
-    const ref = doc(db, 'accessRequests', user.uid);
-    unsubscribeSnapshot = onSnapshot(
-      ref,
-      (snap) => {
-        if (!snap.exists() || stopped) return;
-        const record = parseAccessRequestData(user.uid, snap.data() as Record<string, unknown>);
-        if (record.status === 'approved') {
-          void ensureDeviceSession(user)
-            .then(() => {
-              if (stopped) return;
-              onUpdate(record);
-              startPolling();
-            })
-            .catch((error) => {
-              if (!stopped && onError) {
-                onError(error instanceof Error ? error : new Error('Не удалось создать сессию устройства.'));
-              }
-            });
-        } else {
-          onUpdate(record);
-        }
-      },
-      (error) => {
-        try {
-          handleFirestoreError(error, OperationType.GET, `accessRequests/${user.uid}`);
-        } catch (wrapped) {
-          if (onError && wrapped instanceof Error) onError(wrapped);
-        }
-      },
-    );
-  }
-
+  void poll();
+  const timer = window.setInterval(() => { void poll(); }, 12_000);
   return () => {
     stopped = true;
-    unsubscribeSnapshot?.();
-    if (pollTimer !== undefined) window.clearInterval(pollTimer);
+    window.clearInterval(timer);
   };
 }
 
