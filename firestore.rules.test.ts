@@ -56,7 +56,7 @@ test('granular permission helpers gate acts, archive, charter, and access manage
   assert.match(rulesText, /function canManageAccessRequests\(\)/);
   assert.match(rulesText, /data\.hierarchyLevel <= 8/);
   assert.match(rulesText, /function isValidChamberLlmSettings\(data, chamberId\)/);
-  assert.match(rulesText, /Chamber settings are accessed only through the API/);
+  assert.match(rulesText, /Chamber settings are accessed only through the server API/);
   assert.match(rulesText, /match \/auditLogs\/\{logId\}/);
   assert.match(rulesText, /allow create, update, delete: if false;/);
   assert.match(rulesText, /match \/usage\/\{dateKey\}/);
