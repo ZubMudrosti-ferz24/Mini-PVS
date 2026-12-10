@@ -580,7 +580,7 @@ function AppContent() {
 
   const handleGlobalSignOut = useCallback(async () => {
     if (user) {
-      clearStoredSession(user.uid);
+      await clearStoredSession(user.uid);
       await clearOfflineUserData(user.uid).catch(() => undefined);
     }
     await signOut(auth);
