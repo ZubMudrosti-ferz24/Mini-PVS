@@ -196,7 +196,7 @@ function AppContent() {
         setApiReachable(false);
         setOfflineMode(false);
         setServiceRecovering(true);
-        setAuthError('');
+        setAuthError(err instanceof Error ? err.message : 'Сетевая ошибка при проверке доступа.');
       } else {
         await clearOfflineUserData(currentUser.uid).catch(() => undefined);
         setServiceRecovering(false);
@@ -756,6 +756,12 @@ function AppContent() {
           <div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-[3px] border-[#383842] border-t-[#E11D67]" />
           <h1 className="mb-2 text-xl font-bold">Восстанавливаем соединение</h1>
           <p className="text-sm leading-6 text-[#A1A1AA]">Сервер временно недоступен или перезапускается. Mini-PVS автоматически повторит подключение, не закрывайте страницу.</p>
+          {authError && (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-left text-xs leading-5 text-amber-100 break-words">
+              <div className="mb-1 font-semibold">Диагностика подключения</div>
+              {authError}
+            </div>
+          )}
           <div className="mt-7 h-1 overflow-hidden rounded-full bg-[#30303A]">
             <div className="h-full w-2/5 animate-pulse rounded-full bg-[#E11D67]" />
           </div>
