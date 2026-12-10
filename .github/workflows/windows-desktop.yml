@@ -38,7 +38,7 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Install WebView2
+      - name: Configure MSBuild environment
         uses: microsoft/setup-msbuild@v2
 
       - name: Install JavaScript dependencies
