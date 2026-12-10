@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, authPersistenceReady, googleProvider } from './firebase';
-import { authenticatedApiFetch, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
+import { authenticatedApiFetch, ensureDeviceSession, revokeAllDeviceSessions, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
@@ -52,6 +52,7 @@ import { LegislationRegistry } from './components/LegislationRegistry';
 import { CaseArchive } from './components/CaseArchive';
 import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
+import { DeviceManagementModal } from './components/DeviceManagementModal';
 
 const THEME_STORAGE_KEY = 'vs_orlando_theme_v1';
 
@@ -82,6 +83,7 @@ function AppContent() {
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [deviceModalOpen, setDeviceModalOpen] = useState(false);
 
   const [allAccessRequests, setAllAccessRequests] = useState<AccessRequestRecord[]>([]);
   const [acts, setActs] = useState<LawAct[]>([]);
@@ -441,6 +443,13 @@ function AppContent() {
     }
     await signOut(auth);
     setAccessModalOpen(false);
+    setDeviceModalOpen(false);
+  }, []);
+
+  const handleGlobalSignOut = useCallback(async () => {
+    await signOut(auth);
+    setAccessModalOpen(false);
+    setDeviceModalOpen(false);
   }, []);
 
   const handleRefreshStatus = useCallback(async () => {
@@ -590,6 +599,7 @@ function AppContent() {
         availableTabs={availableTabs}
         onSelectTab={setActiveTab}
         onOpenAccessModal={() => setAccessModalOpen(true)}
+        onOpenDevices={() => setDeviceModalOpen(true)}
         canManageAccess={canManageAccess}
         isOwner={isOwner}
         pendingCount={pendingCount}
@@ -687,6 +697,13 @@ function AppContent() {
           <span>Материалы для ролевой игры</span>
         </div>
       </footer>
+
+      <DeviceManagementModal
+        isOpen={deviceModalOpen}
+        onClose={() => setDeviceModalOpen(false)}
+        user={user}
+        onGlobalSignOut={handleGlobalSignOut}
+      />
 
       <AccessManagementModal
         isOpen={accessModalOpen}
