@@ -55,7 +55,7 @@ export async function ensureDeviceSession(user: User): Promise<string> {
     clearStoredSession(user.uid);
   }
 
-  const create = await fetch('/api/auth/session', {
+  const create = await apiFetch('/api/auth/session', {
     method: 'POST',
     headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ deviceId: getDeviceId() }),
@@ -102,7 +102,7 @@ export async function revokeCurrentDeviceSession(user: User): Promise<void> {
   if (!sessionId) return;
   const idToken = await user.getIdToken();
   try {
-    await fetch('/api/auth/logout', {
+    await apiFetch('/api/auth/logout', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${idToken}`,
@@ -121,7 +121,7 @@ export async function revokeAllDeviceSessions(user: User): Promise<void> {
   const sessionId = getStoredSessionId(user.uid);
   if (!sessionId) throw new Error('Сессия устройства не найдена.');
   const idToken = await user.getIdToken();
-  const response = await fetch('/api/auth/logout-all', {
+  const response = await apiFetch('/api/auth/logout-all', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${idToken}`,
