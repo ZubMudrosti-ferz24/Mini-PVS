@@ -64,6 +64,15 @@ jobs:
         run: npm run lint
       - name: Tests
         run: npm test
+      - name: Validate desktop OAuth secret
+        shell: pwsh
+        env:
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_SECRET)) {
+            throw "Repository secret GOOGLE_DESKTOP_CLIENT_SECRET is missing or empty."
+          }
+          Write-Host "Desktop OAuth secret is configured."
       - name: Build Windows installers
         run: npm run tauri:build
         env:
