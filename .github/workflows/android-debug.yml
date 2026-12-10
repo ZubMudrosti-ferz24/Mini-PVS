@@ -13,6 +13,7 @@ jobs:
     env:
       VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
       GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+      ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,6 +44,18 @@ jobs:
             echo "::error::Set the GitHub Actions secret GOOGLE_SERVICES_JSON_BASE64 to the base64-encoded Firebase google-services.json."
             exit 1
           fi
+          if [[ -z "${ANDROID_DEBUG_KEYSTORE_BASE64}" ]]; then
+            echo "::error::Set ANDROID_DEBUG_KEYSTORE_BASE64 to a persistent debug.keystore; Firebase SHA fingerprints must match the signing key used for every build."
+            exit 1
+          fi
+
+      - name: Restore stable debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          printf '%s' "${ANDROID_DEBUG_KEYSTORE_BASE64}" | base64 --decode > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund --no-package-lock
