@@ -1,7 +1,7 @@
 import type { User } from 'firebase/auth';
 import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
-import { getOfflineAccessVerification, isOfflineVerificationValid, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './offlineCache';
+import { getOfflineAccessVerification, isOfflineVerificationValid, readOfflineSnapshot } from './offlineCache';
 import type {
   AccessRequestRecord,
   AccessStatus,
@@ -53,13 +53,6 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
     };
     if (!response.ok || !payload.access) {
       throw new Error(payload.error || 'Не удалось проверить статус доступа.');
-    }
-    if (payload.access.status === 'approved' && payload.chamber) {
-      await markOfflineAccessVerified(user.uid).catch(() => undefined);
-      await saveOfflineSnapshot(user.uid, 'bootstrap', 'chamber', {
-        access: payload.access,
-        chamber: payload.chamber,
-      }).catch(() => undefined);
     }
     return { access: payload.access, chamber: payload.chamber || null, offline: false };
   } catch (error) {
