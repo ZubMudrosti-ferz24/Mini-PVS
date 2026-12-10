@@ -495,14 +495,31 @@ app.post('/api/chambers/invalidate-cache', async (req, res) => {
     return;
   }
 
-  const { chamberId = '' } = req.body as { chamberId?: string };
-  const targetChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner && typeof chamberId === 'string' ? chamberId : '');
-
-  if (targetChamberId && (!chamberId || targetChamberId === chamberId || accessCheck.isPrimaryOwner)) {
-    invalidateChamberActsCache(chamberId || targetChamberId);
+  const requestedChamberId = typeof req.body?.chamberId === 'string' ? req.body.chamberId : '';
+  const targetChamberId = accessCheck.isPrimaryOwner ? requestedChamberId : accessCheck.chamberId;
+  if (!targetChamberId || !/^[a-zA-Z0-9_-]{1,128}$/.test(targetChamberId)) {
+    res.status(400).json({ error: 'Некорректный идентификатор палаты.' });
+    return;
   }
+  if (!accessCheck.isPrimaryOwner && requestedChamberId && requestedChamberId !== targetChamberId) {
+    res.status(403).json({ error: 'Нельзя сбрасывать кэш другой палаты.' });
+    return;
+  }
+  if (!accessCheck.isPrimaryOwner) {
+    const db = getAdminFirestore();
+    if (!db) {
+      res.status(503).json({ error: 'Проверка прав временно недоступна.' });
+      return;
+    }
+    const actorSnap = await db.doc(`accessRequests/${accessCheck.uid}`).get();
+    const actorPermissions = actorSnap.data()?.permissions || {};
+    if (actorPermissions.fullOwner !== true && actorPermissions.editLaws !== true) {
+      res.status(403).json({ error: 'Сбрасывать кэш НПА может только редактор законодательства.' });
+      return;
+    }
+  }
+
+  invalidateChamberActsCache(targetChamberId);
   res.json({ ok: true });
 });
 
