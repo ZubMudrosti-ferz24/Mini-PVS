@@ -2100,6 +2100,10 @@ app.post('/api/verify-citations', async (req, res) => {
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
+  if (isProd && (!isAdminFirestoreConfigured() || !getAdminFirestore())) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT обязателен и должен быть корректно настроен для production.');
+  }
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2124,4 +2128,7 @@ async function startServer() {
   });
 }
 
-startServer();
+void startServer().catch((error) => {
+  console.error('Mini-PVS startup failed:', error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
