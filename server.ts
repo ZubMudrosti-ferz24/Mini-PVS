@@ -68,6 +68,7 @@ import {
   recordUsageSuccess,
 } from './server/usageTracker';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
+import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalParser';
 import { splitDebateOutput } from './src/utils/debateFormat';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
@@ -676,6 +677,123 @@ app.put('/api/chambers/:chamberId/settings/:settingId', async (req, res) => {
   } catch (error) {
     console.error('Failed to update chamber settings:', error);
     res.status(503).json({ error: 'Не удалось сохранить настройки палаты.' });
+  }
+});
+
+app.post('/api/chambers/:chamberId/acts', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище НПА недоступно.' }); return; }
+  const body = req.body || {};
+  const actId = typeof body.id === 'string' && body.id
+    ? body.id : `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const fullText = typeof body.fullText === 'string' ? body.fullText.trim() : '';
+  const hierarchyLevel = Number(body.hierarchyLevel);
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(actId)
+    || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200
+    || typeof body.shortCode !== 'string' || body.shortCode.length > 40
+    || typeof body.editionDate !== 'string' || body.editionDate.length > 60
+    || !Number.isInteger(hierarchyLevel) || hierarchyLevel < 1 || hierarchyLevel > 8
+    || !['active', 'archived', 'unverified'].includes(body.editionStatus)
+    || !fullText || fullText.length > 3_000_000) {
+    res.status(400).json({ error: 'Некорректные данные нормативного акта.' }); return;
+  }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editLaws', permissions);
+    if (!chamberId || (!access.isPrimaryOwner && permissions?.permissions
+      && (permissions.permissions as Record<string, unknown>).editLaws !== true
+      && (permissions.permissions as Record<string, unknown>).fullOwner !== true)) {
+      res.status(403).json({ error: 'Нет прав на изменение законодательной базы этой палаты.' }); return;
+    }
+    const ref = db.collection('chambers').doc(chamberId).collection('acts').doc(actId);
+    const existing = await ref.get();
+    if (body.id && !existing.exists) { res.status(404).json({ error: 'Нормативный акт не найден.' }); return; }
+    const previous = existing.data() || {};
+    const articles = parseLegislationText(fullText);
+    const chunks = chunkTextForFirestore(fullText, 300000);
+    if (!chunks.length || chunks.length > 400) {
+      res.status(413).json({ error: 'Документ превышает допустимый размер.' }); return;
+    }
+    const now = new Date();
+    const metadata = {
+      chamberId,
+      title: body.title.trim().slice(0, 200),
+      shortCode: body.shortCode.trim().slice(0, 40),
+      hierarchyLevel,
+      editionDate: (body.editionDate.trim() || 'Не указана').slice(0, 60),
+      editionStatus: body.editionStatus,
+      articleCount: articles.length,
+      charCount: fullText.length,
+      chunkCount: chunks.length,
+      authorId: existing.exists ? String(previous.authorId || access.uid) : access.uid,
+      createdAt: existing.exists ? previous.createdAt : now,
+      updatedAt: now,
+    };
+    const oldChunks = existing.exists
+      ? await ref.collection('chunks').get()
+      : null;
+    if (oldChunks && !oldChunks.empty) {
+      for (let offset = 0; offset < oldChunks.docs.length; offset += 400) {
+        const batch = db.batch();
+        oldChunks.docs.slice(offset, offset + 400).forEach((item) => batch.delete(item.ref));
+        await batch.commit();
+      }
+    }
+    await ref.set(metadata);
+    for (let offset = 0; offset < chunks.length; offset += 400) {
+      const batch = db.batch();
+      chunks.slice(offset, offset + 400).forEach((content, index) => {
+        const chunkIndex = offset + index;
+        batch.set(ref.collection('chunks').doc(`chunk_${chunkIndex}`), {
+          chamberId, actId, chunkIndex, content, authorId: access.uid, createdAt: now,
+        });
+      });
+      await batch.commit();
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ act: {
+      id: actId, chamberId, ...metadata, fullText, articles,
+      createdAtMs: timestampToMillis(metadata.createdAt), updatedAtMs: now.getTime(),
+    } });
+  } catch (error) {
+    console.error('Failed to save chamber act:', error);
+    res.status(503).json({ error: 'Не удалось сохранить нормативный акт.' });
+  }
+});
+
+app.delete('/api/chambers/:chamberId/acts/:actId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище НПА недоступно.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editLaws', permissions);
+    if (!chamberId || (!access.isPrimaryOwner && permissions?.permissions
+      && (permissions.permissions as Record<string, unknown>).editLaws !== true
+      && (permissions.permissions as Record<string, unknown>).fullOwner !== true)
+      || !/^[a-zA-Z0-9_-]{1,128}$/.test(req.params.actId)) {
+      res.status(403).json({ error: 'Нет прав на удаление нормативного акта.' }); return;
+    }
+    const ref = db.collection('chambers').doc(chamberId).collection('acts').doc(req.params.actId);
+    const chunks = await ref.collection('chunks').get();
+    for (let offset = 0; offset < chunks.docs.length; offset += 400) {
+      const batch = db.batch();
+      chunks.docs.slice(offset, offset + 400).forEach((item) => batch.delete(item.ref));
+      await batch.commit();
+    }
+    await ref.delete();
+    invalidateChamberActsCache(chamberId);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to delete chamber act:', error);
+    res.status(503).json({ error: 'Не удалось удалить нормативный акт.' });
   }
 });
 
