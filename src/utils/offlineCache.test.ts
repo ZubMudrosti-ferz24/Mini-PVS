@@ -1,19 +1,19 @@
-import { describe, it } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isOfflineVerificationValid, OFFLINE_CACHE_TTL_MS } from './offlineCache';
+import { isOfflineVerificationValid, OFFLINE_CACHE_TTL_MS } from '../services/offlineCache';
 
-describe('offline access verification window', () => {
-  it('accepts a successful access check up to exactly 24 hours old', () => {
+test('offline access verification window', async (t) => {
+  await t.test('accepts a successful access check up to exactly 24 hours old', () => {
     const now = 2_000_000_000_000;
     assert.equal(isOfflineVerificationValid(now - OFFLINE_CACHE_TTL_MS, now), true);
   });
 
-  it('rejects an access check older than 24 hours', () => {
+  await t.test('rejects an access check older than 24 hours', () => {
     const now = 2_000_000_000_000;
     assert.equal(isOfflineVerificationValid(now - OFFLINE_CACHE_TTL_MS - 1, now), false);
   });
 
-  it('rejects missing, invalid, and future verification timestamps', () => {
+  await t.test('rejects missing, invalid, and future verification timestamps', () => {
     const now = 2_000_000_000_000;
     assert.equal(isOfflineVerificationValid(0, now), false);
     assert.equal(isOfflineVerificationValid(Number.NaN, now), false);
