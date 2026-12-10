@@ -1,0 +1,17 @@
+{
+  "appId": "com.minipvs.portal",
+  "appName": "Mini-PVS",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "launchAutoHide": true,
+      "backgroundColor": "#101014",
+      "showSpinner": false
+    }
+  }
+}
