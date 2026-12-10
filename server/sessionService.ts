@@ -1,0 +1,154 @@
+import crypto from 'node:crypto';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { getAdminAuth, getAdminFirestore } from './firebaseAdmin';
+
+export interface SessionDeviceInfo {
+  deviceId: string;
+  deviceName: string;
+  platform: 'web' | 'android' | 'windows';
+  browser: string;
+}
+
+export interface UserDeviceRecord extends SessionDeviceInfo {
+  firstSeenAt: number;
+  lastSeenAt: number;
+  status: 'active' | 'removed';
+}
+
+function getDb(): Firestore {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin Firestore не настроен.');
+  return db;
+}
+
+function safeId(value: unknown): string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{8,128}$/.test(value) ? value : '';
+}
+
+export function detectDevice(userAgent: string, deviceId: string): SessionDeviceInfo {
+  const ua = userAgent.slice(0, 1000);
+  const platform: SessionDeviceInfo['platform'] =
+    /Android/i.test(ua) ? 'android' : /Windows/i.test(ua) ? 'windows' : 'web';
+  const browser =
+    /Edg\//i.test(ua) ? 'Edge' :
+    /Firefox\//i.test(ua) ? 'Firefox' :
+    /Chrome\//i.test(ua) ? 'Chrome' :
+    /Safari\//i.test(ua) && !/Chrome\//i.test(ua) ? 'Safari' : 'Browser';
+  const os = platform === 'android' ? 'Android' : platform === 'windows' ? 'Windows' : 'Web';
+  return { deviceId, deviceName: `${os} · ${browser}`, platform, browser };
+}
+
+export async function createUserSession(uid: string, userAgent: string, rawDeviceId: unknown) {
+  const deviceId = safeId(rawDeviceId);
+  if (!deviceId) throw new Error('Некорректный идентификатор устройства.');
+
+  const db = getDb();
+  const now = Date.now();
+  const sessionId = crypto.randomUUID();
+  const device = detectDevice(userAgent, deviceId);
+  const securityRef = db.doc(`users/${uid}/private/security`);
+  const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
+  const sessionRef = db.doc(`users/${uid}/sessions/${sessionId}`);
+
+  await db.runTransaction(async (tx) => {
+    const [securitySnap, deviceSnap] = await Promise.all([
+      tx.get(securityRef),
+      tx.get(deviceRef),
+    ]);
+    const security = securitySnap.data() || {};
+    if (security.accessState === 'blocked') {
+      throw new Error('Доступ к учётной записи заблокирован владельцем.');
+    }
+    const sessionVersion = Number.isSafeInteger(security.sessionVersion)
+      ? Number(security.sessionVersion)
+      : 0;
+    const firstSeenAt = Number(deviceSnap.data()?.firstSeenAt || now);
+    tx.set(securityRef, {
+      sessionVersion,
+      accessState: 'active',
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    tx.set(deviceRef, {
+      ...device,
+      firstSeenAt,
+      lastSeenAt: now,
+      status: 'active',
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    tx.create(sessionRef, {
+      sessionId,
+      deviceId,
+      sessionVersion,
+      status: 'active',
+      createdAt: now,
+      lastSeenAt: now,
+      revokedAt: null,
+    });
+  });
+
+  return { sessionId, device };
+}
+
+export async function listUserDevices(uid: string): Promise<UserDeviceRecord[]> {
+  const snap = await getDb().collection(`users/${uid}/devices`).where('status', '==', 'active').get();
+  return snap.docs.map((item) => {
+    const d = item.data();
+    return {
+      deviceId: item.id,
+      deviceName: String(d.deviceName || 'Unknown device'),
+      platform: d.platform === 'android' || d.platform === 'windows' ? d.platform : 'web',
+      browser: String(d.browser || 'Browser'),
+      firstSeenAt: Number(d.firstSeenAt || 0),
+      lastSeenAt: Number(d.lastSeenAt || 0),
+      status: 'active',
+    };
+  }).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+}
+
+export async function revokeUserSession(uid: string, rawSessionId: unknown): Promise<void> {
+  if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) {
+    throw new Error('Некорректный идентификатор сессии.');
+  }
+  const db = getDb();
+  const sessionRef = db.doc(`users/${uid}/sessions/${rawSessionId}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(sessionRef);
+    if (!snap.exists) return;
+    tx.update(sessionRef, { status: 'revoked', revokedAt: Date.now() });
+  });
+}
+
+export async function removeUserDevice(uid: string, rawDeviceId: unknown): Promise<void> {
+  const deviceId = safeId(rawDeviceId);
+  if (!deviceId) throw new Error('Некорректный идентификатор устройства.');
+  const db = getDb();
+  const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
+  const sessionsRef = db.collection(`users/${uid}/sessions`).where('deviceId', '==', deviceId).where('status', '==', 'active');
+  const [deviceSnap, sessionsSnap] = await Promise.all([deviceRef.get(), sessionsRef.get()]);
+  const batch = db.batch();
+  if (deviceSnap.exists) batch.update(deviceRef, { status: 'removed', removedAt: Date.now() });
+  sessionsSnap.docs.forEach((doc) => batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }));
+  await batch.commit();
+}
+
+export async function revokeAllUserSessions(uid: string): Promise<void> {
+  const db = getDb();
+  const authAdmin = getAdminAuth();
+  if (!authAdmin) throw new Error('Firebase Admin Auth не настроен.');
+  const securityRef = db.doc(`users/${uid}/private/security`);
+  const sessionsRef = db.collection(`users/${uid}/sessions`).where('status', '==', 'active');
+  await db.runTransaction(async (tx) => {
+    const securitySnap = await tx.get(securityRef);
+    const version = Number(securitySnap.data()?.sessionVersion || 0) + 1;
+    tx.set(securityRef, {
+      sessionVersion: version,
+      accessState: securitySnap.data()?.accessState || 'active',
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+  const activeSessions = await sessionsRef.get();
+  const batch = db.batch();
+  activeSessions.docs.forEach((doc) => batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }));
+  if (!activeSessions.empty) await batch.commit();
+  await authAdmin.revokeRefreshTokens(uid);
+}
