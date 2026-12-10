@@ -14,8 +14,9 @@
     "cap:sync": "cap sync android",
     "android:open": "cap open android",
     "android:build": "npm run build && cap sync android",
-    "android:init": "cap add android && node scripts/prepare-android.mjs && cap sync android",
-    "android:sync": "cap sync android"
+    "android:init": "cap add android",
+    "android:sync": "cap sync android",
+    "android:prepare": "node scripts/prepare-android.mjs && cap sync android"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
