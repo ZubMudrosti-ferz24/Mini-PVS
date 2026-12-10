@@ -11,15 +11,15 @@ test('secure storage adapter maps native plugin calls to platform storage', asyn
   const values = new Map<string, string>();
   const calls: string[] = [];
   const adapter = createSecureStorageAdapter({
-    async get({ key }) {
+    async getItem(key) {
       calls.push(`get:${key}`);
-      return { value: values.get(key) ?? null };
+      return values.get(key) ?? null;
     },
-    async set({ key, value }) {
+    async setItem(key, value) {
       calls.push(`set:${key}`);
       values.set(key, value);
     },
-    async remove({ key }) {
+    async removeItem(key) {
       calls.push(`remove:${key}`);
       values.delete(key);
     },
