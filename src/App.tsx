@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, authPersistenceReady, googleProvider } from './firebase';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { auth } from './firebase';
+import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
   deleteAccessRequestRecord,
@@ -558,8 +559,7 @@ function AppContent() {
   const handleSignIn = useCallback(async () => {
     setAuthError('');
     try {
-      await authPersistenceReady;
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogle();
     } catch (err) {
       setAuthError(
         err instanceof Error ? `Ошибка входа: ${err.message}` : 'Не удалось выполнить вход.',
