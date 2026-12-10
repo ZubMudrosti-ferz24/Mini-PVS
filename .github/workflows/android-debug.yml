@@ -83,6 +83,33 @@ jobs:
           printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | base64 --decode > android/app/google-services.json
           node scripts/prepare-android.mjs
 
+      - name: Verify Firebase OAuth signing fingerprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_sha1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk -F': ' '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          if [[ -z "$key_sha1" ]]; then
+            echo "::error::Could not read SHA-1 from the configured Android debug keystore."
+            exit 1
+          fi
+          node --input-type=module - "$key_sha1" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const sha1 = process.argv[2];
+          const config = JSON.parse(readFileSync('android/app/google-services.json', 'utf8'));
+          const matches = config.client?.some((client) =>
+            client.client_info?.android_client_info?.package_name === 'com.minipvs.portal'
+            && client.oauth_client?.some((oauth) =>
+              oauth.client_type === 1
+              && oauth.android_info?.certificate_hash?.replaceAll(':', '').toUpperCase() === sha1
+            )
+          );
+          if (!matches) {
+            console.error('Firebase Android OAuth SHA-1 does not match the persistent debug keystore used for this APK.');
+            process.exit(1);
+          }
+          console.log('Firebase Android OAuth SHA-1 matches the APK signing key.');
+          NODE
+
       - name: Sync Capacitor plugins
         run: npx cap sync android
 
