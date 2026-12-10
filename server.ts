@@ -124,7 +124,7 @@ async function requireCurrentSession(
 }
 
 app.post('/api/auth/session', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false, requireSession: false , sessionId: req.headers['x-mini-pvs-session']});
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false, requireSession: false });
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   try {
     const result = await createUserSession(access.uid, req.headers['user-agent'] || '', req.body?.deviceId);
@@ -181,7 +181,8 @@ app.post('/api/auth/logout-all', async (req, res) => {
 app.get('/api/usage', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-  , sessionId: req.headers['x-mini-pvs-session']});
+    sessionId: req.headers['x-mini-pvs-session'],
+  });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -231,7 +232,7 @@ app.get('/api/llm/slots', async (req, res) => {
 });
 
 app.post('/api/llm/test-slot', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization);
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.headers['x-mini-pvs-session'] });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -333,7 +334,8 @@ async function resolveChamberActsForRequest(
 app.get('/api/chambers/acts', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-  , sessionId: req.headers['x-mini-pvs-session']});
+    sessionId: req.headers['x-mini-pvs-session'],
+  });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -377,7 +379,8 @@ app.get('/api/chambers/acts', async (req, res) => {
 app.post('/api/chambers/invalidate-cache', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-  , sessionId: req.headers['x-mini-pvs-session']});
+    sessionId: req.headers['x-mini-pvs-session'],
+  });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -698,7 +701,7 @@ app.post('/api/analyze', async (req, res) => {
 
 
 async function prepareHeavyModeContext(req: express.Request) {
-  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
   if (!accessCheck.ok) {
     return { ok: false as const, status: accessCheck.status, error: accessCheck.error };
   }
