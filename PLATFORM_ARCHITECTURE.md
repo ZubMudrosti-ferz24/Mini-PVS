@@ -1,0 +1,59 @@
+# Mini-PVS Platform Architecture
+
+## Goal
+
+Web, Android, and Windows clients share one application core, one Firebase identity model, one server API, and one device/session security model. Platform-specific code is isolated behind small adapters; do not fork authorization logic per client.
+
+## Layers
+
+1. **Application UI** — React screens and workflows. UI components must not call Firebase Admin or access Firestore directly.
+2. **Domain services** — chamber, legislation, archive, access-management, and AI workflows. These call the authenticated API client.
+3. **Platform ports** — API transport, persistent key/value storage, network status, native sign-in, and lifecycle/splash integration.
+4. **Backend** — Express API, Firebase Admin verification, Firestore authorization, device records, session versioning, revocation, and AI provider routing.
+
+## Implemented foundations
+
+- `src/platform/apiTransport.ts` resolves `/api/*` requests against optional `VITE_API_BASE_URL`. Web stays same-origin; packaged clients can point to the Render API.
+- `server/cors.ts` provides an explicit origin allowlist. `APP_URL` and `CORS_ALLOWED_ORIGINS` add trusted web origins; known Capacitor and Tauri origins are exact-match entries. Wildcard CORS and credentialed cookies are not enabled.
+- `src/platform/storage.ts` defines an asynchronous storage port. The current web adapter uses localStorage. Device ID and Mini-PVS session ID now use this port, so native secure-storage adapters can be registered before auth initialization.
+- The device/session API remains shared. Firebase ID tokens are sent as bearer tokens and the Mini-PVS session ID is sent in `X-MiniPVS-Session`.
+- The web offline cache remains IndexedDB-based and read-only when offline.
+
+## Platform adapters still required before native release
+
+### Android
+
+- Capacitor shell around the existing React/Vite build.
+- Native Google Sign-In through Firebase Authentication; do not rely on browser popup login inside the native shell.
+- Register a secure storage adapter backed by Android Keystore for device/session identifiers.
+- Native network status and splash-screen lifecycle adapters.
+- Verify IndexedDB persistence and 24-hour offline expiry in Android WebView.
+
+### Windows
+
+- Tauri shell around the same React/Vite build.
+- Google OAuth through the system browser and a validated deep-link return flow.
+- Register secure storage backed by Windows Credential Manager / OS-protected storage.
+- Native connectivity and startup/recovery integration.
+- Use the same `VITE_API_BASE_URL` and server CORS policy.
+
+## Security invariants
+
+- Never store Firebase refresh tokens in Firestore or application-managed storage.
+- Never put service-account credentials or AI provider keys in a client build.
+- The server derives UID from a verified Firebase ID token; never trust a client-supplied UID for authorization.
+- Every protected API call must carry the Firebase bearer token and the device session header.
+- Device removal, access blocking, and global logout must revoke server-side sessions; clearing local storage alone is not sufficient.
+- Offline access is a temporary read-only allowance, not proof that a remote account remains unblocked. Revalidate immediately after connectivity returns.
+- CORS is browser transport policy, not authentication or authorization.
+
+## Release sequence
+
+1. Keep the current Web application as the reference implementation.
+2. Complete and pass the shared API/session foundation tests.
+3. Add Android shell and native Google sign-in + secure-storage adapters.
+4. Run device-level tests for multi-device login, device removal, global logout, offline expiry, and cold-start recovery.
+5. Add Windows Tauri shell and its OAuth/storage adapters.
+6. Release only after platform-specific CI and security tests pass.
+
+Native packages are not yet implemented by this foundation commit; this document separates completed shared infrastructure from the remaining platform work.
