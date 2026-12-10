@@ -34,6 +34,7 @@ import {
 } from './server/citationCheckAi';
 import {
   fetchChamberAllowExternalAi,
+  extractBearerToken,
   verifyAnalyzeAccess,
   verifyOwnerAccess,
 } from './server/authGuard';
@@ -143,8 +144,7 @@ function getRetrievalMaxChars(): number {
 }
 
 app.get('/api/access/status', async (req, res) => {
-  const tokenMatch = /^Bearer\\s+(.+)$/i.exec(req.headers.authorization || '');
-  const idToken = tokenMatch?.[1]?.trim();
+  const idToken = extractBearerToken(req.headers.authorization);
   if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
   const adminAuth = getAdminAuth();
   const db = getAdminFirestore();
@@ -172,8 +172,7 @@ app.get('/api/access/status', async (req, res) => {
 
 app.post('/api/access/bootstrap', async (req, res) => {
   const authHeader = req.headers.authorization || '';
-  const tokenMatch = /^Bearer\\s+(.+)$/i.exec(authHeader);
-  const idToken = tokenMatch?.[1]?.trim();
+  const idToken = extractBearerToken(authHeader);
   if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
   const adminAuth = getAdminAuth();
   const db = getAdminFirestore();
