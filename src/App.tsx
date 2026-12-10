@@ -209,13 +209,16 @@ function AppContent() {
     if (!user) return;
     const handleOffline = () => {
       void getOfflineAccessVerification(user.uid).then((verifiedAt) => {
+        if (isNetworkOnline()) return;
         if (verifiedAt !== null && isOfflineVerificationValid(verifiedAt)) {
           setOfflineMode(true);
           setServiceRecovering(false);
         } else {
           setServiceRecovering(true);
         }
-      }).catch(() => setServiceRecovering(true));
+      }).catch(() => {
+        if (!isNetworkOnline()) setServiceRecovering(true);
+      });
     };
     const handleOnline = () => {
       if (!isNetworkOnline()) {
