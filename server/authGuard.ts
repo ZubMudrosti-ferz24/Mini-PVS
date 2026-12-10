@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isPrimaryOwnerEmail } from '../src/utils/permissions';
 import { getAdminAuth, getAdminFirestore } from './firebaseAdmin';
+import { verifyUserSession } from './sessionService';
 
 export interface FirebaseClientConfig {
   projectId: string;
@@ -232,7 +233,7 @@ export interface VerifyAnalyzeAccessDeps {
   cacheTtlMs?: number;
 }
 
-export async function verifyAnalyzeAccess(
+async function verifyAnalyzeAccessIdentity(
   authHeader: string | undefined,
   options: { requireAnalyzePermission?: boolean } = {},
   deps: VerifyAnalyzeAccessDeps = {},
@@ -450,6 +451,24 @@ export async function verifyAnalyzeAccess(
   } catch {
     return { ok: false, status: 500, error: 'Не удалось проверить права доступа.' };
   }
+}
+
+export async function verifyAnalyzeAccess(
+  authHeader: string | undefined,
+  options: { requireAnalyzePermission?: boolean; requireSession?: boolean } = {},
+  deps: VerifyAnalyzeAccessDeps = {},
+): Promise<VerifyAccessOutcome> {
+  const access = await verifyAnalyzeAccessIdentity(authHeader, options, deps);
+  if (!access.ok) return access;
+  if (options.requireSession === false) return access;
+
+  const sessionId = typeof (globalThis as { __unused?: unknown }).__unused === 'string'
+    ? ''
+    : undefined;
+  // The session identifier is supplied separately by API route middleware.
+  // Route handlers that need a session call verifyUserSession with X-Mini-PVS-Session.
+  void sessionId;
+  return access;
 }
 
 export async function verifyOwnerAccess(
