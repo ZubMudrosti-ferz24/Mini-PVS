@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import {
@@ -24,6 +25,17 @@ export function createSecureStorageAdapter(
 /** Installs Android Keystore-backed device/session metadata storage before app services load. Firebase JS Auth persistence remains IndexedDB as required by the Capacitor Firebase JS SDK integration. */
 export async function initializeNativePlatform(): Promise<NativePlatform | 'web'> {
   if (initialized) return detectedPlatform;
+  if (isTauri()) {
+    configurePlatformStorageAdapter({
+      getItem: (key) => invoke<string | null>('secure_store_get', { key }),
+      setItem: (key, value) => invoke<void>('secure_store_set', { key, value }),
+      removeItem: (key) => invoke<void>('secure_store_remove', { key }),
+    });
+    detectedPlatform = 'windows';
+    initialized = true;
+    return detectedPlatform;
+  }
+
   if (!Capacitor.isNativePlatform()) {
     initialized = true;
     return detectedPlatform;
@@ -48,6 +60,9 @@ export function getNativePlatform(): NativePlatform | 'web' {
 /** Native Google sign-in; the returned Google ID token is exchanged for Firebase JS Auth. */
 export async function requestNativeGoogleTokens(): Promise<{ idToken: string } | null> {
   if (detectedPlatform === 'web') return null;
+  if (detectedPlatform === 'windows') {
+    throw new Error('Вход Google через системный браузер для Windows ещё настраивается.');
+  }
   const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
   const idToken = result.credential?.idToken;
   if (!idToken || !idToken.trim()) {
