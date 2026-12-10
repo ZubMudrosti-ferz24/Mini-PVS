@@ -1,47 +1,42 @@
-# Render setup: Heavy mode and Cloudflare Workers AI
+# Render deployment — Windows session API integration
 
-This change is deployed from the `feature/heavy-mode-cloudflare` branch. Keep production on `main` until the pull request has been reviewed and merged.
+## Current production state
 
-## Required Render environment variables
+The existing Render service is configured to deploy from `main`. Keep that setting unchanged while this integration branch is being validated. This branch is a candidate for staging only; do not point the production service at it until the checks below pass.
 
-Keep your existing Firebase and Gemini variables. Add or update:
+## Required environment configuration for the candidate
 
-```env
-MODEL_MAIN=gemini-3.5-flash-lite
-MODEL_FALLBACK=gemini-3.8-flash
-MODEL_CHECK=gemini-3.8-flash
+Keep the existing Gemini and Cloudflare environment variables. The following server-side values are required for device sessions and server-managed access:
 
-EXT1_NAME=Cloudflare Workers AI
-EXT1_BASE_URL=https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1
-EXT1_API_KEY=YOUR_CLOUDFLARE_WORKERS_AI_TOKEN
-EXT1_MODEL=@cf/google/gemma-4-26b-a4b-it
-EXT1_ROLE=both
-EXT1_MAX_INPUT_TOKENS=100000
+- `FIREBASE_SERVICE_ACCOUNT`: Firebase Admin service-account JSON, entered as a single-line JSON value or base64-encoded JSON in Render Environment. Never commit it or expose it to the frontend.
+- `APP_URL`: the exact public web origin for the deployed Mini-PVS frontend.
+- `CORS_ALLOWED_ORIGINS`: optional comma-separated list of additional trusted web origins. Native Capacitor and Tauri origins are explicitly allowlisted by the server; do not use wildcard CORS.
+- `OWNER_UID`: optional during the compatibility period. When configured, it must be the primary owner's Firebase Authentication UID, not an email address. Enter it directly in Render; do not send it in chat.
 
-LLM_PRIORITY_MAIN=cloudflare,gemini-3.5-flash-lite,gemini-3.8-flash
-LLM_PRIORITY_FALLBACK=gemini-3.8-flash,cloudflare,gemini-3.5-flash-lite
-LLM_PRIORITY_CHECK=gemini-3.8-flash,cloudflare,gemini-3.5-flash-lite
-```
+The Firebase Admin service account must belong to the same Firebase project used by Mini-PVS and have the required Authentication and Firestore permissions. Do not disable token verification or session checks if Admin initialization fails.
 
-Replace `YOUR_ACCOUNT_ID` with the Cloudflare account ID and use a Cloudflare API token permitted to run Workers AI. Do not put secrets in GitHub or the frontend.
+## Native API origin
 
-The existing chamber-level `allowExternalAi` setting still controls whether Cloudflare and other external slots can be called. If it is disabled, the router uses Gemini only.
+Windows and Android builds use the public build-time variable `VITE_API_BASE_URL` to target the Render API origin, for example `https://mini-pvs.onrender.com`. It is not a secret. Web deployments continue to use same-origin API requests.
 
-## Heavy mode
+The server accepts only exact configured web origins plus the built-in Capacitor/Tauri origins. Preflight requests allow the Firebase `Authorization` header, JSON content type, and `X-MiniPVS-Session` header. CORS is not an authentication mechanism: Firebase ID-token verification and device-session validation remain mandatory.
 
-The new `/api/heavy-mode` endpoint performs three sequential generations:
-1. Prosecutor receives the case and the retrieved legal-act context.
-2. Defense receives the same case and legal-act context, but does not receive the prosecutor's output.
-3. Judge receives the case, legal-act context, both independent positions, and an optional external draft.
+## Validation before production
 
-One user request is charged to the existing daily request limit. Usage and audit entries are recorded for each of the three model calls.
+1. Keep the production Render branch on `main`.
+2. If a separate Render staging service is available, point only that service at `integration/windows-session-api`.
+3. Add the required Firebase Admin and CORS environment values to staging without copying secrets into GitHub.
+4. Verify `GET /api/health`.
+5. Verify that `POST /api/access/bootstrap` returns an access record for a valid test account and rejects missing/invalid tokens.
+6. Verify that `POST /api/auth/session` creates a device session, `GET /api/auth/session` reads it, and revoked sessions are rejected.
+7. Verify CORS preflight for the actual Tauri origin and reject an untrusted origin.
+8. Test web login, normal analysis, Heavy Mode, streaming, audit logs, and the Windows desktop login flow.
+9. Only after all checks pass, review the pull request and schedule a production deployment.
 
-## Deployment
+Do not change the production Render branch, deploy this candidate, or apply Firestore rules until the staging and regression checks pass.
 
-1. Review the feature branch and merge its pull request into `main` only after tests pass.
-2. Add the environment variables above in Render Dashboard → service → Environment.
-3. Trigger a deploy from `main`.
-4. Verify `/api/health`, then test a normal analysis before testing Heavy mode.
-5. Enable external AI for the intended chamber only if you want Cloudflare to be eligible.
+## Heavy Mode and Cloudflare
 
-Render Free may sleep while idle. The first request after inactivity can take longer.
+This integration retains the existing `/api/heavy-mode` and `/api/heavy-mode-stream` endpoints and the existing LLM provider router. Cloudflare remains optional and subject to the chamber-level `allowExternalAi` setting. Preserve the current model-priority variables unless intentionally changing provider behavior.
+
+Render Free may sleep while idle; the first request after inactivity can take longer. The client should continue showing its reconnecting state while the server wakes.
