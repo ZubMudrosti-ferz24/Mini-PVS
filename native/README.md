@@ -23,7 +23,8 @@ The Android client uses Capacitor 8. The repository now includes:
 3. Add the SHA-1 and SHA-256 fingerprints for the debug signing certificate to the Android app in Firebase. When publishing to Google Play, add the Play App Signing fingerprints too.
 4. Download the Android `google-services.json` for package `com.minipvs.portal`.
 5. Base64-encode that file and save it as the GitHub Actions repository secret `GOOGLE_SERVICES_JSON_BASE64`. Do not commit the file to Git.
-6. Set the GitHub Actions repository variable `VITE_API_BASE_URL` to the HTTPS origin of the Render API, without a path (for example, `https://your-api.onrender.com`).
+6. Create one persistent debug signing key (or use the local Android debug keystore), register its SHA-1/SHA-256 fingerprints in Firebase, base64-encode the keystore, and save it as the GitHub Actions secret `ANDROID_DEBUG_KEYSTORE_BASE64`. The workflow reuses this exact key so Google Sign-In does not break when a new runner starts.
+7. Set the GitHub Actions repository variable `VITE_API_BASE_URL` to the HTTPS origin of the Render API, without a path (for example, `https://your-api.onrender.com`).
 
 ### Build locally
 
@@ -36,7 +37,7 @@ The Android client uses Capacitor 8. The repository now includes:
 
 ### Build a debug APK with GitHub Actions
 
-Open GitHub → Actions → **Android debug build** → **Run workflow**. The workflow installs dependencies, runs TypeScript/tests, builds the web bundle, generates the Capacitor Android project, configures Firebase, syncs native plugins, builds the debug APK, and uploads it as the `mini-pvs-android-debug` artifact.
+Open GitHub → Actions → **Android debug build** → **Run workflow**. The workflow installs dependencies, runs TypeScript/tests, builds the web bundle, generates the Capacitor Android project, restores the stable debug signing key, configures Firebase, syncs native plugins, builds the debug APK, and uploads it as the `mini-pvs-android-debug` artifact.
 
 The workflow intentionally stops if the Firebase file or HTTPS API origin is missing. It never places Firebase Admin credentials or AI provider keys into the client.
 
