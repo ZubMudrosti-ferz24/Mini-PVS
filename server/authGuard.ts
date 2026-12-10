@@ -16,6 +16,7 @@ export interface AccessVerificationResult {
   uid: string;
   email: string;
   idToken: string;
+  authTime: number;
   chamberId: string;
   isPrimaryOwner: boolean;
   isFullOwner: boolean;
@@ -37,6 +38,7 @@ export const AUTH_GUARD_CACHE_TTL_MS = 0;
 interface CachedTokenIdentity {
   uid: string;
   email: string;
+  authTime: number;
   expiresAtMs: number;
 }
 
@@ -259,11 +261,13 @@ async function verifyAnalyzeAccessIdentity(
     const tokenHash = hashIdToken(idToken);
     let uid = '';
     let email = '';
+    let authTime = 0;
 
     const cachedIdentity = tokenIdentityCache.get(tokenHash);
     if (cachedIdentity && cachedIdentity.expiresAtMs > nowMs) {
       uid = cachedIdentity.uid;
       email = cachedIdentity.email;
+      authTime = cachedIdentity.authTime;
     } else {
       const adminAuth = getAdminAuth();
       if (adminAuth) {
@@ -277,6 +281,7 @@ async function verifyAnalyzeAccessIdentity(
           }
           uid = decoded.uid;
           email = decoded.email;
+          authTime = Number(decoded.auth_time || 0);
         } catch {
           return { ok: false, status: 401, error: 'Сессия авторизации недействительна или отозвана.' };
         }
@@ -325,6 +330,7 @@ async function verifyAnalyzeAccessIdentity(
         tokenIdentityCache.set(tokenHash, {
           uid,
           email,
+          authTime,
           expiresAtMs: tokenCacheExpiry,
         });
       }
@@ -385,6 +391,7 @@ async function verifyAnalyzeAccessIdentity(
         uid,
         email,
         idToken,
+        authTime,
         chamberId: ownerChamberId,
         isPrimaryOwner: true,
         isFullOwner: true,
@@ -443,6 +450,7 @@ async function verifyAnalyzeAccessIdentity(
       uid,
       email,
       idToken,
+      authTime,
       chamberId: evaluation.chamberId,
       isPrimaryOwner: false,
       isFullOwner: evaluation.isFullOwner,
