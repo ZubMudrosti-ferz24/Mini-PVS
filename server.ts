@@ -91,6 +91,17 @@ app.use((_req, res, next) => {
 app.use(express.json({ limit: '4mb' }));
 
 const PORT = Number(process.env.PORT) || 3000;
+function resolveTargetChamberId(
+  access: { chamberId: string; isPrimaryOwner: boolean },
+  requested: unknown,
+): string {
+  const requestedId = typeof requested === 'string' ? requested.trim() : '';
+  const target = access.isPrimaryOwner ? (requestedId || access.chamberId) : access.chamberId;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(target)) return '';
+  if (!access.isPrimaryOwner && requestedId && requestedId !== target) return '';
+  return target;
+}
+
 const MAX_QUERY_CHARS = 30_000;
 const MAX_IMPORTED_DOCUMENT_CHARS = 100_000;
 const MAX_EXTRA_NOTES_CHARS = 30_000;
@@ -455,9 +466,7 @@ app.get('/api/chambers/acts', async (req, res) => {
   }
 
   const requestedChamberId = typeof req.query.chamberId === 'string' ? req.query.chamberId : '';
-  const effectiveChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner ? requestedChamberId : '');
+  const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
   if (
     !effectiveChamberId ||
     !/^[a-zA-Z0-9_-]{1,128}$/.test(effectiveChamberId) ||
@@ -571,11 +580,7 @@ app.post('/api/analyze', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
 
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата для загрузки базы НПА.' });
@@ -859,9 +864,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     };
   }
 
-  const effectiveChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string' ? requestedChamberId : '');
+  const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
   if (!effectiveChamberId) {
     return {
       ok: false as const,
@@ -1248,11 +1251,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата для загрузки базы НПА.' });
       return;
@@ -1569,11 +1568,7 @@ app.post('/api/followup-stream', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата.' });
       return;
@@ -1804,11 +1799,7 @@ app.post('/api/humanize', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
 
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1945,11 +1936,7 @@ app.post('/api/verify-citations', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
 
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата для сверки статей.' });
