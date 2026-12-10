@@ -65,14 +65,11 @@ export async function requestNativeGoogleTokens(): Promise<{ idToken?: string; a
     if (!clientId) {
       throw new Error('Не настроен OAuth-клиент Google для Windows. Требуется VITE_GOOGLE_DESKTOP_CLIENT_ID.');
     }
-    const tokens = await invoke<{ idToken?: string | null; accessToken?: string }>('google_oauth_sign_in', { clientId });
+    const tokens = await invoke<{ accessToken?: string }>('google_oauth_sign_in', { clientId });
     if (!tokens?.accessToken || !tokens.accessToken.trim()) {
       throw new Error('Системный браузер не вернул Google Access Token.');
     }
-    return {
-      idToken: tokens.idToken || undefined,
-      accessToken: tokens.accessToken,
-    };
+    return { accessToken: tokens.accessToken };
   }
   const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
   const idToken = result.credential?.idToken;
