@@ -58,7 +58,7 @@ async function waitForBackend(): Promise<boolean> {
 
 async function startApplication() {
   if (!rootElement) throw new Error('Не найден корневой элемент приложения.');
-  initializeNativePlatform();
+  await initializeNativePlatform();
   await initializeNativeLifecycle();
   const backendReady = await waitForBackend();
 
