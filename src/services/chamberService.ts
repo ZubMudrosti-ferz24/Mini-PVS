@@ -587,8 +587,10 @@ export async function fetchChamberActs(chamberId: string, idToken: string): Prom
       method: 'GET',
       cache: 'no-store',
     });
-  } catch {
-    // A network failure may use Firestore's local cache as an offline/read fallback.
+  } catch (error) {
+    // Only a real fetch/network failure may use the Firestore cache fallback.
+    // Missing authentication or a missing session is an authorization failure, not offline mode.
+    if (!(error instanceof TypeError)) throw error;
   }
 
   if (response) {
