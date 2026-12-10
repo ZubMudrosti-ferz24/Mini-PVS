@@ -85,6 +85,17 @@ export function isOfflineVerificationValid(
     && now - lastVerifiedAt <= OFFLINE_CACHE_TTL_MS;
 }
 
+export function isOfflineSnapshotAvailable(
+  lastVerifiedAt: number,
+  savedAt: number,
+  now = Date.now(),
+): boolean {
+  return isOfflineVerificationValid(lastVerifiedAt, now)
+    && Number.isFinite(savedAt)
+    && savedAt > 0
+    && savedAt <= now;
+}
+
 export async function markOfflineAccessVerified(uid: string, verifiedAt = Date.now()): Promise<void> {
   if (!uid || !Number.isFinite(verifiedAt)) return;
   await runTransaction(ACCESS_STORE, 'readwrite', (store) =>
@@ -136,7 +147,7 @@ export async function readOfflineSnapshot<T>(
   const record = await runTransaction(SNAPSHOT_STORE, 'readonly', (store) =>
     store.get(snapshotKey(uid, chamberId, kind)) as IDBRequest<SnapshotRecord | undefined>,
   );
-  if (!record || !isOfflineVerificationValid(record.savedAt)) return null;
+  if (!record || !isOfflineSnapshotAvailable(verifiedAt, record.savedAt)) return null;
   return record.value as T;
 }
 
