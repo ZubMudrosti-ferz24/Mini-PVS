@@ -67,9 +67,7 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
       || (error instanceof Error && /failed to fetch|network|соединени|offline/i.test(error.message));
     if (!isNetworkFailure) throw error;
     const cached = await readOfflineSnapshot<{ access: AccessRequestRecord; chamber: ChamberSummary }>(
-      user.uid,
-      (await readOfflineSnapshot<{ access: AccessRequestRecord; chamber: ChamberSummary }>(user.uid, 'bootstrap', 'chamber'))?.chamber?.id || 'bootstrap',
-      'chamber',
+      user.uid, 'bootstrap', 'chamber',
     ).catch(() => null);
     if (cached?.access?.status === 'approved' && cached.chamber?.id) {
       const verifiedAt = await getOfflineAccessVerification(user.uid).catch(() => null);
