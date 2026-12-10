@@ -38,7 +38,7 @@ export function detectDevice(userAgent: string, deviceId: string): SessionDevice
   return { deviceId, deviceName: `${os} · ${browser}`, platform, browser };
 }
 
-export async function createUserSession(uid: string, userAgent: string, rawDeviceId: unknown) {
+export async function createUserSession(uid: string, userAgent: string, rawDeviceId: unknown, authTimeSec = 0) {
   const deviceId = safeId(rawDeviceId);
   if (!deviceId) throw new Error('Некорректный идентификатор устройства.');
 
@@ -61,6 +61,10 @@ export async function createUserSession(uid: string, userAgent: string, rawDevic
     }
     if (security.accessState === 'blocked') {
       throw new Error('Доступ к учётной записи заблокирован владельцем.');
+    }
+    const freshLoginAfter = Number(security.requireFreshLoginAfterSec || 0);
+    if (freshLoginAfter > 0 && (!Number.isFinite(authTimeSec) || authTimeSec <= freshLoginAfter)) {
+      throw new Error('После удаления устройства требуется повторный вход через Google.');
     }
     const sessionVersion = Number.isSafeInteger(security.sessionVersion)
       ? Number(security.sessionVersion)
@@ -162,8 +166,10 @@ export async function removeUserDevice(uid: string, rawDeviceId: unknown): Promi
   if (!deviceId) throw new Error('Некорректный идентификатор устройства.');
   const db = getDb();
   const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
+  const securityRef = db.doc(`users/${uid}/private/security`);
   const sessionsRef = db.collection(`users/${uid}/sessions`).where('deviceId', '==', deviceId).where('status', '==', 'active');
   const [deviceSnap, sessionsSnap] = await Promise.all([deviceRef.get(), sessionsRef.get()]);
+  await securityRef.set({ requireFreshLoginAfterSec: Math.floor(Date.now() / 1000), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   if (deviceSnap.exists) {
     await deviceRef.update({ status: 'removed', removedAt: Date.now() });
   }
