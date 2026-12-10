@@ -110,6 +110,10 @@ export function setApiReachable(available: boolean): void {
   if (changed) dispatchConnectivityChange();
 }
 
+export function combineConnectivity(physicalConnected: boolean, apiAvailable: boolean | null): boolean {
+  return physicalConnected && apiAvailable !== false;
+}
+
 export function isNetworkOnline(): boolean {
-  return isDeviceNetworkConnected() && apiReachable !== false;
+  return combineConnectivity(isDeviceNetworkConnected(), apiReachable);
 }
