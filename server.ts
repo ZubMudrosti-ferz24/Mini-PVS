@@ -124,7 +124,7 @@ async function requireCurrentSession(
 }
 
 app.post('/api/auth/session', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false, requireSession: false , sessionId: req.headers['x-mini-pvs-session']});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   try {
     const result = await createUserSession(access.uid, req.headers['user-agent'] || '', req.body?.deviceId);
@@ -136,7 +136,7 @@ app.post('/api/auth/session', async (req, res) => {
 });
 
 app.get('/api/auth/session', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   const session = await getSessionDetails(access.uid, req.headers['x-mini-pvs-session']);
@@ -145,7 +145,7 @@ app.get('/api/auth/session', async (req, res) => {
   res.json({ ok: true, session });
 });
 app.get('/api/auth/devices', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   try {
@@ -155,7 +155,7 @@ app.get('/api/auth/devices', async (req, res) => {
 });
 
 app.delete('/api/auth/devices/:deviceId', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   try { await removeUserDevice(access.uid, req.params.deviceId); res.json({ ok: true }); }
@@ -163,7 +163,7 @@ app.delete('/api/auth/devices/:deviceId', async (req, res) => {
 });
 
 app.post('/api/auth/logout', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   try { await revokeUserSession(access.uid, req.headers['x-mini-pvs-session']); res.json({ ok: true }); }
@@ -171,7 +171,7 @@ app.post('/api/auth/logout', async (req, res) => {
 });
 
 app.post('/api/auth/logout-all', async (req, res) => {
-  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false });
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.headers['x-mini-pvs-session']});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
   if (!(await requireCurrentSession(access.uid, req.headers['x-mini-pvs-session'], res))) return;
   try { await revokeAllUserSessions(access.uid); res.json({ ok: true }); }
@@ -181,7 +181,7 @@ app.post('/api/auth/logout-all', async (req, res) => {
 app.get('/api/usage', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-  });
+  , sessionId: req.headers['x-mini-pvs-session']});
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -222,7 +222,7 @@ async function checkGlobalDailyBudgetGate(
 }
 
 app.get('/api/llm/slots', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization);
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.headers['x-mini-pvs-session'] });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -333,7 +333,7 @@ async function resolveChamberActsForRequest(
 app.get('/api/chambers/acts', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-  });
+  , sessionId: req.headers['x-mini-pvs-session']});
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -377,7 +377,7 @@ app.get('/api/chambers/acts', async (req, res) => {
 app.post('/api/chambers/invalidate-cache', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
-  });
+  , sessionId: req.headers['x-mini-pvs-session']});
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -396,7 +396,7 @@ app.post('/api/chambers/invalidate-cache', async (req, res) => {
 
 app.post('/api/analyze', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.headers['x-mini-pvs-session'] });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
