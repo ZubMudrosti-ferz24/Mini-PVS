@@ -46,7 +46,9 @@ export const DeviceManagementModal: React.FC<DeviceManagementModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    void getDeviceId().then((id) => { if (active) setCurrentDeviceId(id); });
+    void getDeviceId().then((id) => { if (active) setCurrentDeviceId(id); }).catch((err) => {
+      if (active) setError(err instanceof Error ? err.message : 'Не удалось определить устройство.');
+    });
     void loadDevices();
     return () => { active = false; };
   }, [isOpen, loadDevices]);
