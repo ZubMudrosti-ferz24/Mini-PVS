@@ -280,6 +280,16 @@ app.delete('/api/access-requests/:uid', async (req, res) => {
       || (!access.isPrimaryOwner && target.chamberId && target.chamberId !== actorChamberId)) {
       res.status(403).json({ error: 'Недостаточно прав для удаления этой заявки.' }); return;
     }
+    const revokedPermissions = Object.fromEntries(
+      ['fullOwner', 'analyze', 'viewLaws', 'editLaws', 'viewArchive', 'editArchive', 'viewCharter', 'editCharter', 'manageAccess']
+        .map((key) => [key, false]),
+    );
+    await updateUserAccessState(targetUid, {
+      status: 'rejected',
+      chamberId: typeof target.chamberId === 'string' ? target.chamberId : actorChamberId,
+      permissions: revokedPermissions,
+      reviewedBy: access.uid,
+    });
     await db.doc(`accessRequests/${targetUid}`).delete();
     res.json({ ok: true });
   } catch (error) {
