@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { auth } from './firebase';
+import { auth, authPersistenceReady } from './firebase';
 import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
