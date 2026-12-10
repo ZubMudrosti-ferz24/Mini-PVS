@@ -581,11 +581,17 @@ async function fetchChamberActsViaClientSdk(chamberId: string): Promise<LawAct[]
 }
 
 export async function fetchChamberActs(chamberId: string, idToken: string): Promise<LawAct[]> {
+  let response: Response | null = null;
   try {
-    const response = await authenticatedApiFetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
+    response = await authenticatedApiFetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
       method: 'GET',
       cache: 'no-store',
     });
+  } catch {
+    // A network failure may use Firestore's local cache as an offline/read fallback.
+  }
+
+  if (response) {
     const payload = (await response.json().catch(() => ({}))) as {
       acts?: LawAct[];
       error?: string;
@@ -594,19 +600,12 @@ export async function fetchChamberActs(chamberId: string, idToken: string): Prom
       clientFallbackChambers.delete(chamberId);
       return payload.acts;
     }
-    // Never bypass an explicit server-side authorization/session denial via Firestore SDK.
-    if (response.status === 401 || response.status === 403) {
-      const payload = await response.json().catch(() => ({})) as { error?: string };
-      throw new Error(payload.error || 'Доступ запрещён. Повторите вход.');
-    }
+    // Never bypass a server-side authorization/session denial via Firestore SDK.
     if (response.status < 500) {
-      throw new Error(payload.error || 'Не удалось загрузить законодательную базу.');
+      throw new Error(payload.error || (response.status === 401 || response.status === 403
+        ? 'Доступ запрещён. Сессия устройства недействительна или завершена.'
+        : 'Не удалось загрузить законодательную базу.'));
     }
-  } catch (error) {
-    if (error instanceof Error && /Доступ запрещён|Сессия устройства|авторизац|вход/i.test(error.message)) {
-      throw error;
-    }
-    // Network/server failures may use Firestore's local cache as an offline/read fallback.
   }
 
   const clientActs = await fetchChamberActsViaClientSdk(chamberId);
