@@ -71,7 +71,7 @@ async function startApplication() {
 
   setBootMessage(backendReady
     ? 'Сервер доступен. Загружаем интерфейс Mini-PVS…'
-    : 'Нет соединения. Открываем ранее сохранённые данные…');
+    : 'Сервер временно недоступен. Открываем ранее сохранённые данные…');
   const { default: App } = await import('./App.tsx');
   createRoot(rootElement).render(<App />);
 
