@@ -55,7 +55,7 @@ let manifest = readFileSync(manifestPath, 'utf8');
 if (/<application[^>]*android:allowBackup="true"/.test(manifest)) {
   manifest = manifest.replace(/android:allowBackup="true"/, 'android:allowBackup="false"');
 } else if (!/<application[^>]*android:allowBackup=/.test(manifest)) {
-  manifest = manifest.replace(/<application\\b/, '<application android:allowBackup="false"');
+  manifest = manifest.replace(/<application\b/, '<application android:allowBackup="false"');
 }
 writeFileSync(manifestPath, manifest);
 
