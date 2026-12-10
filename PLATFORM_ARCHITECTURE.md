@@ -58,7 +58,7 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 2. Finish the shared API/session security foundation.
 3. Generate Android project and debug APK after Firebase/API configuration is supplied.
 4. Complete physical-device security, offline, and recovery tests.
-5. Finish the Windows Tauri adapter, system-browser OAuth, and package.
+5. Complete Windows OAuth configuration and validate the Tauri adapter, system-browser sign-in, and installers on Windows.
 6. Release only after platform-specific CI and security tests pass.
 
 Android integration and its build workflow are present, but the Android project is generated on demand and no APK has been built yet. Windows remains planned.
