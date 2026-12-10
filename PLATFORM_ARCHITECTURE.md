@@ -20,6 +20,7 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 - `src/platform/googleSignIn.ts` selects native Google sign-in in packaged clients and keeps the existing Firebase popup flow on Web. Native Google ID/access tokens are exchanged for a Firebase JS Auth credential; the native shell must use the official Google sign-in SDK and never expose client secrets.
 - The device/session API remains shared. Firebase ID tokens are sent as bearer tokens and the Mini-PVS session ID is sent in `X-MiniPVS-Session`.
 - The web offline cache remains IndexedDB-based and read-only when offline.
+- Android startup initializes Capacitor secure storage before Firebase Auth, then initializes native network/foreground listeners before mounting React. If the device reports no network, the app mounts directly into its cached read-only recovery path rather than waiting forever on the API health check.
 
 ## Platform adapters still required before native release
 
