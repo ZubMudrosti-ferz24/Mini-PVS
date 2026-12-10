@@ -26,6 +26,7 @@ export const DeviceManagementModal: React.FC<DeviceManagementModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
+  const [currentDeviceId, setCurrentDeviceId] = useState('');
 
   const loadDevices = useCallback(async () => {
     setLoading(true);
@@ -43,7 +44,11 @@ export const DeviceManagementModal: React.FC<DeviceManagementModalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (isOpen) void loadDevices();
+    if (!isOpen) return;
+    let active = true;
+    void getDeviceId().then((id) => { if (active) setCurrentDeviceId(id); });
+    void loadDevices();
+    return () => { active = false; };
   }, [isOpen, loadDevices]);
 
   const removeDevice = async (deviceId: string) => {
@@ -53,7 +58,7 @@ export const DeviceManagementModal: React.FC<DeviceManagementModalProps> = ({
       const response = await authenticatedApiFetch(`/api/auth/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
       const payload = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(payload.error || 'Не удалось удалить устройство.');
-      if (deviceId === getDeviceId()) {
+      if (deviceId === await getDeviceId()) {
         await onGlobalSignOut();
         return;
       }
@@ -107,7 +112,7 @@ export const DeviceManagementModal: React.FC<DeviceManagementModalProps> = ({
           ) : (
             <div className="space-y-2">
               {devices.map((device) => {
-                const isCurrent = device.deviceId === getDeviceId();
+                const isCurrent = device.deviceId === currentDeviceId;
                 const Icon = device.platform === 'android' ? Smartphone : Monitor;
                 return (
                   <div key={device.deviceId} className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-[#34343E] p-3">
