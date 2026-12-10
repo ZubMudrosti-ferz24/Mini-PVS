@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { signOutFromPlatform } from './platform/platformAuth';
 import { auth, authPersistenceReady } from './firebase';
 import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
@@ -573,7 +574,7 @@ function AppContent() {
       try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
     }
     if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
-    await signOut(auth);
+    await signOutFromPlatform();
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
   }, []);
