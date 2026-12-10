@@ -27,6 +27,14 @@ Replace `YOUR_ACCOUNT_ID` with the Cloudflare account ID and use a Cloudflare AP
 
 The existing chamber-level `allowExternalAi` setting still controls whether Cloudflare and other external slots can be called. If it is disabled, the router uses Gemini only.
 
+## Primary owner identity
+
+Mini-PVS now supports a server-side `OWNER_UID` environment variable. Set it in Render Dashboard → service → Environment to the Firebase Authentication UID of the primary owner (not the email address).
+
+Find the UID in Firebase Console → Authentication → Users → select the owner account → User UID. Do not send the UID or any credentials in chat; enter it directly in Render.
+
+When `OWNER_UID` is configured, server-side owner checks use that UID and no longer grant primary-owner status based on the legacy email. Until it is configured, the compatibility fallback remains active so the existing deployment is not locked out. Configure the UID before removing the legacy fallback in a later migration.
+
 ## Firebase Admin SDK (required for production)
 
 Set `FIREBASE_SERVICE_ACCOUNT` in Render Dashboard → service → Environment. Supply the service-account JSON as a single line or base64-encoded JSON. Do not commit the key to GitHub, place it in frontend variables, or send it in chat.
