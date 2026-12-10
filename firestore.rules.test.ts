@@ -30,20 +30,25 @@ test('every collection path in firebase-blueprint.json has a matching rule block
   assert.match(rulesText, /match \/settings\/\{settingId\}/);
 });
 
-test('rules enforce email verification, path ID validation, and strict keys', () => {
+test('rules retain identity validation and default-deny client access', () => {
   assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
   assert.match(rulesText, /function isValidId\(id\)/);
-  assert.match(rulesText, /data\.keys\(\)\.hasAll\(/);
-  assert.match(rulesText, /data\.keys\(\)\.hasOnly\(/);
-  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(/);
+  assert.match(rulesText, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
 });
 
-test('accessRequests strictly locks self-creation to pending with empty permissions and protects primary owner', () => {
-  assert.match(rulesText, /function isValidPermissions\(perms\)/);
-  assert.match(rulesText, /function isAllFalsePermissions\(perms\)/);
-  assert.match(rulesText, /incoming\(\)\.status == 'pending'/);
-  assert.match(rulesText, /incoming\(\)\.chamberId == ''/);
-  assert.match(rulesText, /kartashowyar777@gmail\.com/);
+test('access requests and private profiles are server-only', () => {
+  assert.match(rulesText, /match \/accessRequests\/\{userId\} \{\s*\/\/ Access records[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/users\/\{userId\}\/private\/profile \{\s*\/\/ Private profiles[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/chambers\/\{chamberId\} \{\s*\/\/ Chamber metadata[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/members\/\{memberUid\} \{\s*allow read, write: if false;/);
+  assert.match(rulesText, /match \/invites\/\{inviteId\} \{\s*allow read, write: if false;/);
+});
+
+test('sensitive chamber data cannot be read or written directly from client SDK', () => {
+  assert.match(rulesText, /match \/acts\/\{actId\} \{\s*\/\/ Legal corpus access[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/chunks\/\{chunkId\} \{\s*allow read, write: if false;/);
+  assert.match(rulesText, /match \/cases\/\{caseId\} \{\s*\/\/ Archive data[\s\S]*?allow read, write: if false;/);
+  assert.match(rulesText, /match \/settings\/\{settingId\} \{\s*\/\/ Chamber settings[\s\S]*?allow read, write: if false;/);
 });
 
 test('granular permission helpers gate acts, archive, charter, and access management', () => {
@@ -56,8 +61,8 @@ test('granular permission helpers gate acts, archive, charter, and access manage
   assert.match(rulesText, /function canManageAccessRequests\(\)/);
   assert.match(rulesText, /data\.hierarchyLevel <= 8/);
   assert.match(rulesText, /function isValidChamberLlmSettings\(data, chamberId\)/);
-  assert.match(rulesText, /settingId == 'llm'/);
+  assert.match(rulesText, /Chamber settings are accessed only through the server API/);
   assert.match(rulesText, /match \/auditLogs\/\{logId\}/);
-  assert.match(rulesText, /allow create, update, delete: if false;/);
+  assert.match(rulesText, /match \/auditLogs\/\{logId\} \{\s*allow read, write: if false;/);
   assert.match(rulesText, /match \/usage\/\{dateKey\}/);
 });
