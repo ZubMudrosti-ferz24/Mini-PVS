@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cert, getApp, getApps, initializeApp, type App, type ServiceAccount } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 
 export interface AuditLogInput {
   uid: string;
@@ -135,6 +136,14 @@ export function getAdminFirestore(
     adminDbCache = null;
     return null;
   }
+}
+
+export function getAdminAuth(env: NodeJS.ProcessEnv = process.env): Auth | null {
+  // Initialize the shared Admin app through the same validated service-account path.
+  const db = getAdminFirestore(env);
+  if (!db) return null;
+  const app = getApps().find((candidate) => candidate.name === 'mini-pvs-admin');
+  return app ? getAuth(app) : null;
 }
 
 export function isAdminFirestoreConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
