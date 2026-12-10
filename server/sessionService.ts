@@ -105,6 +105,23 @@ export async function listUserDevices(uid: string): Promise<UserDeviceRecord[]> 
   }).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
 }
 
+export async function verifyUserSession(uid: string, rawSessionId: unknown): Promise<boolean> {
+  if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) return false;
+  const db = getDb();
+  const [securitySnap, sessionSnap] = await Promise.all([
+    db.doc(`users/${uid}/private/security`).get(),
+    db.doc(`users/${uid}/sessions/${rawSessionId}`).get(),
+  ]);
+  if (!sessionSnap.exists) return false;
+  const security = securitySnap.data() || {};
+  const session = sessionSnap.data() || {};
+  if (security.accessState === 'blocked' || session.status !== 'active') return false;
+  if (Number(session.sessionVersion) !== Number(security.sessionVersion || 0)) return false;
+  const deviceId = safeId(session.deviceId);
+  if (!deviceId) return false;
+  const deviceSnap = await db.doc(`users/${uid}/devices/${deviceId}`).get();
+  return deviceSnap.exists && deviceSnap.data()?.status === 'active';
+}
 export async function revokeUserSession(uid: string, rawSessionId: unknown): Promise<void> {
   if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) {
     throw new Error('Некорректный идентификатор сессии.');
