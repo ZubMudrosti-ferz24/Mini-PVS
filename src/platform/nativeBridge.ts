@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import { SecureStorage } from '@capnative/capacitor-secure-storage';
 import {
   configurePlatformStorageAdapter,
   type PlatformStorageAdapter,
@@ -5,57 +8,46 @@ import {
 
 export type NativePlatform = 'android' | 'windows';
 
-export interface NativeGoogleTokens {
-  idToken: string;
-  accessToken?: string;
-}
-
-export interface MiniPVSNativeBridge {
-  platform: NativePlatform;
-  secureStorage: PlatformStorageAdapter;
-  auth: {
-    signInWithGoogle(): Promise<NativeGoogleTokens>;
-  };
-}
-
-declare global {
-  interface Window {
-    __MINIPVS_NATIVE__?: MiniPVSNativeBridge;
-  }
-}
-
 let initialized = false;
 let detectedPlatform: NativePlatform | 'web' = 'web';
 
-/** Detects the packaged shell and installs its OS-backed storage before React/auth starts. */
+export function createSecureStorageAdapter(
+  storage: {
+    get(options: { key: string }): Promise<{ value: string | null }>;
+    set(options: { key: string; value: string }): Promise<void>;
+    remove(options: { key: string }): Promise<void>;
+  },
+): PlatformStorageAdapter {
+  return {
+    async getItem(key) {
+      const result = await storage.get({ key });
+      return result.value;
+    },
+    setItem(key, value) {
+      return storage.set({ key, value });
+    },
+    removeItem(key) {
+      return storage.remove({ key });
+    },
+  };
+}
+
+/** Installs Android Keystore-backed storage before Firebase Auth or React is loaded. */
 export function initializeNativePlatform(): NativePlatform | 'web' {
   if (initialized) return detectedPlatform;
-  initialized = true;
-
-  if (typeof window === 'undefined') return detectedPlatform;
-  const bridge = window.__MINIPVS_NATIVE__;
-  if (!bridge || !['android', 'windows'].includes(bridge.platform)) return detectedPlatform;
-
-  const storage = bridge.secureStorage;
-  const auth = bridge.auth;
-  if (
-    !storage
-    || typeof storage.getItem !== 'function'
-    || typeof storage.setItem !== 'function'
-    || typeof storage.removeItem !== 'function'
-    || !auth
-    || typeof auth.signInWithGoogle !== 'function'
-  ) {
-    throw new Error('Нативный мост Mini-PVS установлен некорректно.');
+  if (!Capacitor.isNativePlatform()) {
+    initialized = true;
+    return detectedPlatform;
   }
 
-  const adapter: PlatformStorageAdapter = {
-    getItem: (key) => storage.getItem(key),
-    setItem: (key, value) => storage.setItem(key, value),
-    removeItem: (key) => storage.removeItem(key),
-  };
-  configurePlatformStorageAdapter(adapter);
-  detectedPlatform = bridge.platform;
+  const platform = Capacitor.getPlatform();
+  if (platform !== 'android') {
+    throw new Error(`Платформа "${platform}" пока не поддерживается Mini-PVS.`);
+  }
+
+  configurePlatformStorageAdapter(createSecureStorageAdapter(SecureStorage));
+  detectedPlatform = 'android';
+  initialized = true;
   return detectedPlatform;
 }
 
@@ -63,11 +55,18 @@ export function getNativePlatform(): NativePlatform | 'web' {
   return detectedPlatform;
 }
 
-export async function requestNativeGoogleTokens(): Promise<NativeGoogleTokens | null> {
-  if (detectedPlatform === 'web' || typeof window === 'undefined') return null;
-  const result = await window.__MINIPVS_NATIVE__?.auth.signInWithGoogle();
-  if (!result || typeof result.idToken !== 'string' || !result.idToken.trim()) {
-    throw new Error('Нативная авторизация Google не вернула ID-токен.');
+/** Native Google sign-in; the returned Google ID token is exchanged for Firebase JS Auth. */
+export async function requestNativeGoogleTokens(): Promise<{ idToken: string } | null> {
+  if (detectedPlatform === 'web') return null;
+  const result = await FirebaseAuthentication.signInWithGoogle();
+  const idToken = result.credential?.idToken;
+  if (!idToken || !idToken.trim()) {
+    throw new Error('Google Sign-In не вернул ID-токен. Проверьте Android OAuth SHA-1/SHA-256.');
   }
-  return result;
+  return { idToken };
+}
+
+export async function signOutNativeAuth(): Promise<void> {
+  if (detectedPlatform !== 'android') return;
+  await FirebaseAuthentication.signOut();
 }
