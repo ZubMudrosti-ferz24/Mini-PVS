@@ -6,15 +6,12 @@ import {
 import { auth, authPersistenceReady, googleProvider } from '../firebase';
 import { requestNativeGoogleTokens } from './nativeBridge';
 
-/** Uses OS-native Google sign-in in packaged clients and the existing popup on web. */
+/** Uses native Google Sign-In on Android and the existing Firebase popup on Web. */
 export async function signInWithGoogle(): Promise<void> {
   await authPersistenceReady;
   const nativeTokens = await requestNativeGoogleTokens();
   if (nativeTokens) {
-    const credential = GoogleAuthProvider.credential(
-      nativeTokens.idToken,
-      nativeTokens.accessToken,
-    );
+    const credential = GoogleAuthProvider.credential(nativeTokens.idToken);
     await signInWithCredential(auth, credential);
     return;
   }
