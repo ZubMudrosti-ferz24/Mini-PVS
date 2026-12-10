@@ -10,6 +10,7 @@ test('CORS allowlist includes configured web and supported native origins', () =
   assert.equal(allowed.has('https://mini-pvs.example.com'), true);
   assert.equal(allowed.has('https://admin.example.com'), true);
   assert.equal(allowed.has('capacitor://localhost'), true);
+  assert.equal(allowed.has('https://localhost'), true);
   assert.equal(allowed.has('http://tauri.localhost'), true);
 });
 
@@ -17,6 +18,7 @@ test('CORS rejects unlisted, malformed, and credential-bearing origins', () => {
   const allowed = new Set(['https://mini-pvs.example.com']);
   assert.equal(resolveAllowedCorsOrigin('https://mini-pvs.example.com', allowed), 'https://mini-pvs.example.com');
   assert.equal(resolveAllowedCorsOrigin('capacitor://localhost'), 'capacitor://localhost');
+  assert.equal(resolveAllowedCorsOrigin('https://localhost'), 'https://localhost');
   assert.equal(resolveAllowedCorsOrigin('http://tauri.localhost'), 'http://tauri.localhost');
   assert.equal(resolveAllowedCorsOrigin('capacitor://attacker'), null);
   assert.equal(resolveAllowedCorsOrigin('https://attacker.example', allowed), null);
