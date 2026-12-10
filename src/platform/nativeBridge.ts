@@ -57,19 +57,22 @@ export function getNativePlatform(): NativePlatform | 'web' {
   return detectedPlatform;
 }
 
-/** Native Google sign-in; the returned Google ID token is exchanged for Firebase JS Auth. */
-export async function requestNativeGoogleTokens(): Promise<{ idToken: string } | null> {
+/** Native Google sign-in; Windows prefers an access token while Android uses its ID token. */
+export async function requestNativeGoogleTokens(): Promise<{ idToken?: string; accessToken?: string } | null> {
   if (detectedPlatform === 'web') return null;
   if (detectedPlatform === 'windows') {
     const clientId = import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_ID;
     if (!clientId) {
       throw new Error('Не настроен OAuth-клиент Google для Windows. Требуется VITE_GOOGLE_DESKTOP_CLIENT_ID.');
     }
-    const idToken = await invoke<string>('google_oauth_sign_in', { clientId });
-    if (!idToken || !idToken.trim()) {
-      throw new Error('Системный браузер не вернул Google ID-токен.');
+    const tokens = await invoke<{ idToken?: string | null; accessToken?: string }>('google_oauth_sign_in', { clientId });
+    if (!tokens?.accessToken || !tokens.accessToken.trim()) {
+      throw new Error('Системный браузер не вернул Google Access Token.');
     }
-    return { idToken };
+    return {
+      idToken: tokens.idToken || undefined,
+      accessToken: tokens.accessToken,
+    };
   }
   const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
   const idToken = result.credential?.idToken;
