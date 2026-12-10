@@ -5,7 +5,6 @@ import { initializeNativePlatform } from './platform/nativeBridge';
 import {
   initializeNativeLifecycle,
   isDeviceNetworkConnected,
-  isNetworkOnline,
   setApiReachable,
 } from './platform/nativeLifecycle';
 
@@ -68,39 +67,6 @@ async function waitForBackend(): Promise<boolean> {
   return false;
 }
 
-function startBackendHealthMonitor(): void {
-  let checking = false;
-  const check = async () => {
-    if (checking) return;
-    if (!isDeviceNetworkConnected()) {
-      setApiReachable(false);
-      return;
-    }
-    checking = true;
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 7000);
-    try {
-      const response = await apiFetch('/api/health', {
-        method: 'GET',
-        cache: 'no-store',
-        credentials: 'omit',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      const payload = await response.json().catch(() => null) as { ok?: boolean } | null;
-      setApiReachable(response.ok && payload?.ok === true);
-    } catch {
-      setApiReachable(false);
-    } finally {
-      window.clearTimeout(timeout);
-      checking = false;
-    }
-  };
-
-  void check();
-  window.setInterval(() => { void check(); }, 15_000);
-}
-
 async function startApplication() {
   if (!rootElement) throw new Error('Не найден корневой элемент приложения.');
   await initializeNativePlatform();
@@ -116,7 +82,6 @@ async function startApplication() {
 
   window.__MINIPVS_BOOTED__ = true;
   bootScreen?.remove();
-  startBackendHealthMonitor();
 }
 
 void startApplication().catch(() => {
