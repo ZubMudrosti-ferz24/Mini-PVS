@@ -101,9 +101,8 @@ export async function authenticatedApiFetch(
     await clearStoredSession(user.uid).catch(() => undefined);
     await clearOfflineUserData(user.uid).catch(() => undefined);
     // A server-side session denial must also clear the authenticated UI state.
-    const { auth: currentAuth } = await import('../firebase');
-    const { signOut } = await import('firebase/auth');
-    await signOut(currentAuth).catch(() => undefined);
+    const { signOutFromPlatform } = await import('../platform/platformAuth');
+    await signOutFromPlatform().catch(() => undefined);
   }
   return response;
 }
