@@ -1,5 +1,6 @@
 import { clearOfflineUserData } from './offlineCache';
 import { apiFetch } from '../platform/apiTransport';
+import { isNetworkOnline } from '../platform/nativeLifecycle';
 import { platformStorageGet, platformStorageRemove, platformStorageSet } from '../platform/storage';
 import type { User } from 'firebase/auth';
 
@@ -85,7 +86,7 @@ export async function authenticatedApiFetch(
   init: RequestInit = {},
 ): Promise<Response> {
   const method = (init.method || 'GET').toUpperCase();
-  if (typeof navigator !== 'undefined' && !navigator.onLine && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+  if (!isNetworkOnline() && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     throw new Error('В офлайн-режиме изменения и запросы к ИИ запрещены.');
   }
   const user = (await import('../firebase')).auth.currentUser;
