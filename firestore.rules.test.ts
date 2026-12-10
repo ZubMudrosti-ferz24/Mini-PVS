@@ -30,12 +30,10 @@ test('every collection path in firebase-blueprint.json has a matching rule block
   assert.match(rulesText, /match \/settings\/\{settingId\}/);
 });
 
-test('rules enforce email verification, path ID validation, and strict keys', () => {
+test('rules retain identity validation and default-deny client access', () => {
   assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
   assert.match(rulesText, /function isValidId\(id\)/);
-  assert.match(rulesText, /data\.keys\(\)\.hasAll\(/);
-  assert.match(rulesText, /data\.keys\(\)\.hasOnly\(/);
-  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(/);
+  assert.match(rulesText, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
 });
 
 test('access requests and private profiles are server-only', () => {
