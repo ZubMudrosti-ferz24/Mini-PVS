@@ -175,6 +175,48 @@ export async function removeUserDevice(uid: string, rawDeviceId: unknown): Promi
   }
 }
 
+export async function updateUserAccessState(
+  uid: string,
+  input: { status: 'approved' | 'rejected' | 'blocked'; chamberId: string; permissions: Record<string, boolean>; reviewedBy: string },
+): Promise<void> {
+  const db = getDb();
+  const authAdmin = getAdminAuth();
+  if (!authAdmin) throw new Error('Firebase Admin Auth не настроен.');
+  const accessRef = db.doc(`accessRequests/${uid}`);
+  const securityRef = db.doc(`users/${uid}/private/security`);
+  const revokeAccess = input.status === 'blocked' || input.status === 'rejected';
+
+  await db.runTransaction(async (tx) => {
+    const [accessSnap, securitySnap] = await Promise.all([tx.get(accessRef), tx.get(securityRef)]);
+    if (!accessSnap.exists) throw new Error('Заявка пользователя не найдена.');
+    const currentVersion = Number(securitySnap.data()?.sessionVersion || 0);
+    tx.update(accessRef, {
+      status: input.status,
+      chamberId: input.status === 'approved' ? input.chamberId : '',
+      permissions: input.permissions,
+      reviewedBy: input.reviewedBy,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    tx.set(securityRef, {
+      sessionVersion: revokeAccess ? currentVersion + 1 : currentVersion,
+      accessState: revokeAccess ? 'blocked' : 'active',
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+
+  if (revokeAccess) {
+    const active = await db.collection(`users/${uid}/sessions`).where('status', '==', 'active').get();
+    for (let offset = 0; offset < active.docs.length; offset += 450) {
+      const batch = db.batch();
+      active.docs.slice(offset, offset + 450).forEach((item) =>
+        batch.update(item.ref, { status: 'revoked', revokedAt: Date.now() }),
+      );
+      await batch.commit();
+    }
+    await authAdmin.revokeRefreshTokens(uid);
+  }
+}
+
 export async function revokeAllUserSessions(uid: string): Promise<void> {
   const db = getDb();
   const authAdmin = getAdminAuth();
