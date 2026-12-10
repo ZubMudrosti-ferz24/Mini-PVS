@@ -71,7 +71,8 @@ import {
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalParser';
 import { splitDebateOutput } from './src/utils/debateFormat';
-import { createEmptyPermissions, createFullOwnerPermissions, isPrimaryOwnerEmail, normalizePermissions } from './src/utils/permissions';
+import { createEmptyPermissions, createFullOwnerPermissions, normalizePermissions } from './src/utils/permissions';
+import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
@@ -179,7 +180,7 @@ app.post('/api/access/bootstrap', async (req, res) => {
 
     let chamber: { id: string; title: string; serverName: string; ownerId: string; myRole: 'owner' | 'editor' | 'analyst' } | null = null;
     let accessData: Record<string, unknown>;
-    if (isPrimaryOwnerEmail(email)) {
+    if (isPrimaryOwnerIdentity(uid, email)) {
       let chamberId = typeof profile.activeChamberId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(profile.activeChamberId) ? profile.activeChamberId : '';
       let chamberSnap = chamberId ? await db.doc(`chambers/${chamberId}`).get() : null;
       if (chamberSnap?.exists && chamberSnap.data()?.ownerId !== uid) { chamberSnap = null; chamberId = ''; }
@@ -404,7 +405,7 @@ app.put('/api/access-requests/:uid', async (req, res) => {
       && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
     );
     if (!isManager) { res.status(403).json({ error: 'Недостаточно прав для управления доступом.' }); return; }
-    if (target.email === 'kartashowyar777@gmail.com' || (target.permissions?.fullOwner === true && !actorFullOwner)) {
+    if (isPrimaryOwnerIdentity(targetUid, target.email) || (target.permissions?.fullOwner === true && !actorFullOwner)) {
       res.status(403).json({ error: 'Нельзя изменять учётную запись владельца.' }); return;
     }
     if (!access.isPrimaryOwner && (target.chamberId || '') !== '' && target.chamberId !== actorChamberId) {
