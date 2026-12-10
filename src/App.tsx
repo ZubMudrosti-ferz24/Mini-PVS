@@ -418,11 +418,12 @@ function AppContent() {
     }
 
     const unsub = subscribeAllAccessRequests(
+      chamber?.id || '',
       (rows) => setAllAccessRequests(rows),
       (err) => setAuthError(err.message),
     );
     return unsub;
-  }, [isApprovedPortal, canManageAccess, accessModalOpen]);
+  }, [isApprovedPortal, canManageAccess, accessModalOpen, chamber?.id]);
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');
