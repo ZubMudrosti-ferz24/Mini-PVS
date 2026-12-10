@@ -202,7 +202,7 @@ export async function updateUserAccessState(
     const currentVersion = Number(securitySnap.data()?.sessionVersion || 0);
     tx.update(accessRef, {
       status: input.status,
-      chamberId: input.status === 'approved' ? input.chamberId : '',
+      chamberId: input.chamberId,
       permissions: input.permissions,
       reviewedBy: input.reviewedBy,
       updatedAt: FieldValue.serverTimestamp(),
