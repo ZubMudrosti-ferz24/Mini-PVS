@@ -6,10 +6,11 @@ const variablesPath = resolve('android/variables.gradle');
 const rootGradlePath = resolve('android/build.gradle');
 const appGradlePath = resolve('android/app/build.gradle');
 const appPath = resolve('android/app');
+const manifestPath = resolve('android/app/src/main/AndroidManifest.xml');
 const googleServicesPath = resolve(appPath, 'google-services.json');
 
 if (!existsSync(variablesPath) || !existsSync(rootGradlePath)
-  || !existsSync(appGradlePath) || !existsSync(appPath)) {
+  || !existsSync(appGradlePath) || !existsSync(appPath) || !existsSync(manifestPath)) {
   throw new Error('Android-проект не найден. Сначала выполните npx cap add android.');
 }
 if (!existsSync(googleServicesPath)) {
@@ -50,4 +51,12 @@ if (!appGradle.includes('com.google.gms.google-services')) {
   writeFileSync(appGradlePath, appGradle);
 }
 
-console.log('Android Firebase Google Sign-In configuration prepared.');
+let manifest = readFileSync(manifestPath, 'utf8');
+if (/<application[^>]*android:allowBackup="true"/.test(manifest)) {
+  manifest = manifest.replace(/android:allowBackup="true"/, 'android:allowBackup="false"');
+} else if (!/<application[^>]*android:allowBackup=/.test(manifest)) {
+  manifest = manifest.replace(/<application\\b/, '<application android:allowBackup="false"');
+}
+writeFileSync(manifestPath, manifest);
+
+console.log('Android Firebase, Google Sign-In, and no-backup configuration prepared.');
