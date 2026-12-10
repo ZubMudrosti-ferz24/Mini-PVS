@@ -11,10 +11,17 @@ function normalizeApiBaseUrl(rawValue: string): string {
   } catch {
     throw new Error('VITE_API_BASE_URL должен содержать абсолютный URL API.');
   }
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-    throw new Error('VITE_API_BASE_URL должен использовать HTTP(S) без учётных данных.');
+  const isLocalHttp = parsed.protocol === 'http:'
+    && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  if (
+    (!['http:', 'https:'].includes(parsed.protocol))
+    || (parsed.protocol === 'http:' && !isLocalHttp)
+    || parsed.username || parsed.password
+    || parsed.pathname !== '/' || parsed.search || parsed.hash
+  ) {
+    throw new Error('VITE_API_BASE_URL должен быть HTTPS-адресом API без пути и учётных данных (HTTP разрешён только для localhost).');
   }
-  return parsed.toString().replace(/\/$/, '');
+  return parsed.origin;
 }
 
 function configuredApiBaseUrl(): string {
