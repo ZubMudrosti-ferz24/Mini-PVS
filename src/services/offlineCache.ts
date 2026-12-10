@@ -39,7 +39,13 @@ function openDatabase(): Promise<IDBDatabase> {
         db.createObjectStore(SNAPSHOT_STORE, { keyPath: 'key' });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => {
+        request.result.close();
+        databasePromise = null;
+      };
+      resolve(request.result);
+    };
     request.onerror = () => {
       databasePromise = null;
       reject(request.error || new Error('Не удалось открыть локальное хранилище.'));
@@ -60,8 +66,11 @@ function runTransaction<T>(
   return openDatabase().then((db) => new Promise<T>((resolve, reject) => {
     const transaction = db.transaction(storeName, mode);
     const request = operation(transaction.objectStore(storeName));
-    request.onsuccess = () => resolve(request.result);
+    let result: T;
+    request.onsuccess = () => { result = request.result; };
     request.onerror = () => reject(request.error || new Error('Ошибка локального хранилища.'));
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () => reject(transaction.error || new Error('Ошибка локального хранилища.'));
     transaction.onabort = () => reject(transaction.error || new Error('Операция локального хранилища отменена.'));
   }));
 }
