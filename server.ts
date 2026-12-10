@@ -596,6 +596,41 @@ app.delete('/api/chambers/:chamberId/cases/:caseId', async (req, res) => {
   }
 });
 
+app.get('/api/chambers/:chamberId/summary', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище палаты недоступно.' }); return; }
+  const chamberId = req.params.chamberId;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)
+    || (!access.isPrimaryOwner && chamberId !== access.chamberId)) {
+    res.status(403).json({ error: 'Нет доступа к этой палате.' }); return;
+  }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    if (!access.isPrimaryOwner && !permissions) {
+      res.status(403).json({ error: 'Доступ к палате не подтверждён.' }); return;
+    }
+    const snap = await db.doc(`chambers/${chamberId}`).get();
+    if (!snap.exists) { res.status(404).json({ error: 'Палата не найдена.' }); return; }
+    const data = snap.data() || {};
+    const granted = permissions?.permissions && typeof permissions.permissions === 'object'
+      ? permissions.permissions as Record<string, unknown> : {};
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ chamber: {
+      id: chamberId, title: String(data.title || ''), serverName: String(data.serverName || ''),
+      ownerId: String(data.ownerId || ''),
+      myRole: access.isPrimaryOwner || granted.fullOwner === true ? 'owner'
+        : granted.editLaws === true ? 'editor' : 'analyst',
+    } });
+  } catch (error) {
+    console.error('Failed to load chamber summary:', error);
+    res.status(503).json({ error: 'Не удалось загрузить палату.' });
+  }
+});
+
 app.get('/api/chambers/:chamberId/settings/:settingId', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
