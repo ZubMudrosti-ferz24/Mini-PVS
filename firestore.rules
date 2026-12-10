@@ -562,57 +562,8 @@ service cloud.firestore {
       }
 
       match /settings/{settingId} {
-        allow get: if isValidId(chamberId) && (
-          (settingId == 'charter' && canReadCharter(chamberId)) ||
-          (settingId == 'llm' && canReadChamber(chamberId))
-        );
-        allow list: if false;
-        allow create: if isValidId(chamberId) && (
-          (
-            settingId == 'charter'
-            && canEditCharter(chamberId)
-            && isValidChamberCharter(incoming(), chamberId)
-            && incoming().authorId == request.auth.uid
-            && incoming().createdAt == request.time
-            && incoming().updatedAt == request.time
-          ) || (
-            settingId == 'llm'
-            && (isAdmin() || isApprovedFullOwner(chamberId))
-            && isValidChamberLlmSettings(incoming(), chamberId)
-            && incoming().authorId == request.auth.uid
-            && incoming().createdAt == request.time
-            && incoming().updatedAt == request.time
-          )
-        );
-        allow update: if isValidId(chamberId) && (
-          (
-            settingId == 'charter'
-            && canEditCharter(chamberId)
-            && isValidChamberCharter(incoming(), chamberId)
-            && incoming().chamberId == existing().chamberId
-            && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
-            && incoming().authorId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'mode', 'title', 'content', 'authorId', 'updatedAt'
-            ])
-          ) || (
-            settingId == 'llm'
-            && (isAdmin() || isApprovedFullOwner(chamberId))
-            && isValidChamberLlmSettings(incoming(), chamberId)
-            && incoming().chamberId == existing().chamberId
-            && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
-            && incoming().authorId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'allowExternalAi', 'authorId', 'updatedAt'
-            ])
-          )
-        );
-        allow delete: if isValidId(chamberId) && (
-          (settingId == 'charter' && canEditCharter(chamberId)) ||
-          (settingId == 'llm' && (isAdmin() || isApprovedFullOwner(chamberId)))
-        );
+        // Chamber settings are accessed only through the server API after device-session validation.
+        allow read, write: if false;
       }
 
       match /auditLogs/{logId} {
