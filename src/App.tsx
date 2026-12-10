@@ -217,6 +217,10 @@ function AppContent() {
       }).catch(() => setServiceRecovering(true));
     };
     const handleOnline = () => {
+      if (!isNetworkOnline()) {
+        handleOffline();
+        return;
+      }
       setOfflineMode(false);
       void loadSession(user);
     };
