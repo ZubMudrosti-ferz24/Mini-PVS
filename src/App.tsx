@@ -226,6 +226,40 @@ function AppContent() {
     };
   }, [user, loadSession]);
 
+  useEffect(() => {
+    if (!offlineMode || !user) return;
+    let cancelled = false;
+    let expiryTimer = 0;
+    void getOfflineAccessVerification(user.uid).then((verifiedAt) => {
+      if (cancelled) return;
+      if (verifiedAt === null || !isOfflineVerificationValid(verifiedAt)) {
+        setOfflineMode(false);
+        setServiceRecovering(true);
+        void clearOfflineUserData(user.uid);
+        return;
+      }
+      const remaining = Math.max(0, verifiedAt + 24 * 60 * 60 * 1000 - Date.now());
+      expiryTimer = window.setTimeout(() => {
+        setOfflineMode(false);
+        setServiceRecovering(true);
+        setActs([]);
+        setCases([]);
+        setCharter(createDefaultCharterConfig());
+        actsLoadedForChamberRef.current = null;
+        casesLoadedForChamberRef.current = null;
+        charterLoadedForChamberRef.current = null;
+        void clearOfflineUserData(user.uid);
+      }, remaining);
+    }).catch(() => {
+      setOfflineMode(false);
+      setServiceRecovering(true);
+    });
+    return () => {
+      cancelled = true;
+      if (expiryTimer) window.clearTimeout(expiryTimer);
+    };
+  }, [offlineMode, user]);
+
   // Resolve user access when auth state changes
   useEffect(() => {
     if (!authReady) return;
