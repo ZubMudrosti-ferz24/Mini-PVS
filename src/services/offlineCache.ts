@@ -119,10 +119,16 @@ export async function readOfflineSnapshot<T>(
   kind: OfflineSnapshotKind,
 ): Promise<T | null> {
   if (!uid || !chamberId) return null;
+  const verifiedAt = await getOfflineAccessVerification(uid);
+  if (verifiedAt === null || !isOfflineVerificationValid(verifiedAt)) {
+    await clearOfflineUserData(uid).catch(() => undefined);
+    return null;
+  }
   const record = await runTransaction(SNAPSHOT_STORE, 'readonly', (store) =>
     store.get(snapshotKey(uid, chamberId, kind)) as IDBRequest<SnapshotRecord | undefined>,
   );
-  return record ? record.value as T : null;
+  if (!record || !isOfflineVerificationValid(record.savedAt)) return null;
+  return record.value as T;
 }
 
 export async function clearOfflineUserData(uid: string): Promise<void> {
