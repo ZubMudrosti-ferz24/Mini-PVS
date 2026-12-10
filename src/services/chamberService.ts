@@ -390,45 +390,31 @@ export function subscribeMyAccessRequest(
 }
 
 export function subscribeAllAccessRequests(
-  chamberId: string,
   onUpdate: (records: AccessRequestRecord[]) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  const base = collection(db, 'accessRequests');
-  const isPrimaryOwner = isPrimaryOwnerEmail(auth.currentUser?.email);
-  const q = isPrimaryOwner
-    ? query(base, limit(100))
-    : query(base, where('chamberId', 'in', ['', chamberId]), limit(100));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const rows = snap.docs.map((d) =>
-        parseAccessRequestData(d.id, d.data() as Record<string, unknown>),
-      );
-      const priority: Record<AccessStatus, number> = {
-        pending: 0,
-        approved: 1,
-        rejected: 2,
-        blocked: 3,
-      };
-      rows.sort((a, b) => {
-        if (priority[a.status] !== priority[b.status]) {
-          return priority[a.status] - priority[b.status];
-        }
-        return b.updatedAtMs - a.updatedAtMs;
-      });
-      onUpdate(rows);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'accessRequests');
-      } catch (wrapped) {
-        if (onError && wrapped instanceof Error) {
-          onError(wrapped);
-        }
-      }
-    },
-  );
+  let stopped = false;
+  let loading = false;
+  const load = async () => {
+    if (stopped || loading) return;
+    loading = true;
+    try {
+      const response = await authenticatedApiFetch('/api/access-requests', { cache: 'no-store' });
+      const payload = await response.json() as { requests?: AccessRequestRecord[]; error?: string };
+      if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить заявки.');
+      if (!stopped) onUpdate(Array.isArray(payload.requests) ? payload.requests : []);
+    } catch (error) {
+      if (!stopped && onError) onError(error instanceof Error ? error : new Error('Ошибка загрузки заявок.'));
+    } finally {
+      loading = false;
+    }
+  };
+  void load();
+  const timer = window.setInterval(() => { void load(); }, 20_000);
+  return () => {
+    stopped = true;
+    window.clearInterval(timer);
+  };
 }
 
 export async function updateAccessRequestPermissions(
@@ -436,32 +422,22 @@ export async function updateAccessRequestPermissions(
   chamberId: string,
   status: AccessStatus,
   permissions: UserPermissions,
-  reviewerUid: string,
 ): Promise<void> {
-  const path = `accessRequests/${targetUid}`;
-  const finalPermissions =
-    status === 'rejected' || status === 'blocked' ? createEmptyPermissions() : normalizePermissions(permissions);
-
-  try {
-    await updateDoc(doc(db, 'accessRequests', targetUid), {
-      status,
-      chamberId: status === 'approved' ? chamberId : '',
-      permissions: finalPermissions,
-      reviewedBy: reviewerUid,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  const response = await authenticatedApiFetch(`/api/access-requests/${encodeURIComponent(targetUid)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status, chamberId, permissions }),
+  });
+  const payload = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось обновить права доступа.');
 }
 
 export async function deleteAccessRequestRecord(targetUid: string): Promise<void> {
-  const path = `accessRequests/${targetUid}`;
-  try {
-    await deleteDoc(doc(db, 'accessRequests', targetUid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const response = await authenticatedApiFetch(`/api/access-requests/${encodeURIComponent(targetUid)}`, {
+    method: 'DELETE',
+  });
+  const payload = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось удалить заявку.');
 }
 
 export async function fetchChamberById(
