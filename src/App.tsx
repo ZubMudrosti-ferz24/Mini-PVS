@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { signOutFromPlatform } from './platform/platformAuth';
+import { isNetworkOnline } from './platform/nativeLifecycle';
 import { auth, authPersistenceReady } from './firebase';
 import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
@@ -219,12 +220,18 @@ function AppContent() {
       setOfflineMode(false);
       void loadSession(user);
     };
+    const handleForeground = () => {
+      if (isNetworkOnline()) void loadSession(user);
+      else handleOffline();
+    };
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
-    if (!navigator.onLine) handleOffline();
+    window.addEventListener('focus', handleForeground);
+    if (!isNetworkOnline()) handleOffline();
     return () => {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleForeground);
     };
   }, [user, loadSession]);
 
