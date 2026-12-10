@@ -98,7 +98,7 @@ export async function authenticatedApiFetch(
   headers.set('X-MiniPVS-Session', sessionId);
   const response = await apiFetch(input, { ...init, headers });
   if (response.status === 401) {
-    await clearStoredSession(user.uid);
+    await clearStoredSession(user.uid).catch(() => undefined);
     await clearOfflineUserData(user.uid).catch(() => undefined);
     // A server-side session denial must also clear the authenticated UI state.
     const { auth: currentAuth } = await import('../firebase');
@@ -129,7 +129,7 @@ export async function revokeCurrentDeviceSession(user: User): Promise<void> {
 }
 
 export async function revokeAllDeviceSessions(user: User): Promise<void> {
-  const sessionId = getStoredSessionId(user.uid);
+  const sessionId = await getStoredSessionId(user.uid);
   if (!sessionId) throw new Error('Сессия устройства не найдена.');
   const idToken = await user.getIdToken();
   const response = await apiFetch('/api/auth/logout-all', {
