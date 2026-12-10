@@ -3,10 +3,13 @@ import { resolve } from 'node:path';
 
 const appId = 'com.minipvs.portal';
 const variablesPath = resolve('android/variables.gradle');
+const rootGradlePath = resolve('android/build.gradle');
+const appGradlePath = resolve('android/app/build.gradle');
 const appPath = resolve('android/app');
 const googleServicesPath = resolve(appPath, 'google-services.json');
 
-if (!existsSync(variablesPath) || !existsSync(appPath)) {
+if (!existsSync(variablesPath) || !existsSync(rootGradlePath)
+  || !existsSync(appGradlePath) || !existsSync(appPath)) {
   throw new Error('Android-проект не найден. Сначала выполните npx cap add android.');
 }
 if (!existsSync(googleServicesPath)) {
@@ -33,6 +36,25 @@ if (!/rgcfaIncludeGoogle/.test(variables)) {
     variables += '\next { rgcfaIncludeGoogle = true }\n';
   }
   writeFileSync(variablesPath, variables);
+}
+
+let rootGradle = readFileSync(rootGradlePath, 'utf8');
+if (!rootGradle.includes('com.google.gms:google-services')) {
+  const dependencyBlock = /dependencies\\s*\\{/;
+  if (!dependencyBlock.test(rootGradle)) {
+    throw new Error('Не найден dependencies-блок в android/build.gradle для Google Services Gradle Plugin.');
+  }
+  rootGradle = rootGradle.replace(
+    dependencyBlock,
+    (match) => `${match}\\n        classpath 'com.google.gms:google-services:4.4.4'`,
+  );
+  writeFileSync(rootGradlePath, rootGradle);
+}
+
+let appGradle = readFileSync(appGradlePath, 'utf8');
+if (!appGradle.includes('com.google.gms.google-services')) {
+  appGradle += `\\n\\napply plugin: 'com.google.gms.google-services'\\n`;
+  writeFileSync(appGradlePath, appGradle);
 }
 
 console.log('Android Firebase Google Sign-In configuration prepared.');
