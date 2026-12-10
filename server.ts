@@ -172,7 +172,7 @@ app.post('/api/access/bootstrap', async (req, res) => {
     const profile = profileSnap.data() || {};
     await profileRef.set({
       uid, email, displayName,
-      createdAt: profileSnap.exists ? profile.createdAt : now,
+      createdAt: profile.createdAt || now,
       updatedAt: now,
       ...(typeof profile.activeChamberId === 'string' ? { activeChamberId: profile.activeChamberId } : {}),
     });
@@ -180,8 +180,9 @@ app.post('/api/access/bootstrap', async (req, res) => {
     let chamber: { id: string; title: string; serverName: string; ownerId: string; myRole: 'owner' | 'editor' | 'analyst' } | null = null;
     let accessData: Record<string, unknown>;
     if (isPrimaryOwnerEmail(email)) {
-      let chamberId = typeof profile.activeChamberId === 'string' ? profile.activeChamberId : '';
+      let chamberId = typeof profile.activeChamberId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(profile.activeChamberId) ? profile.activeChamberId : '';
       let chamberSnap = chamberId ? await db.doc(`chambers/${chamberId}`).get() : null;
+      if (chamberSnap?.exists && chamberSnap.data()?.ownerId !== uid) { chamberSnap = null; chamberId = ''; }
       if (!chamberSnap?.exists) {
         const owned = await db.collection('chambers').where('ownerId', '==', uid).limit(5).get();
         if (!owned.empty) {
