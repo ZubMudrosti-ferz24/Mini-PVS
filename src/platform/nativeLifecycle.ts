@@ -1,20 +1,68 @@
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
+import { apiFetch } from './apiTransport';
 
 let nativeOnline: boolean | null = null;
 let apiReachable: boolean | null = null;
 let initialized = false;
+let healthMonitorTimer: number | null = null;
+let healthCheckInProgress = false;
 
 function dispatchConnectivityChange(): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new Event(isNetworkOnline() ? 'online' : 'offline'));
 }
 
+async function checkApiHealth(): Promise<void> {
+  if (healthCheckInProgress || !isDeviceNetworkConnected()) return;
+  healthCheckInProgress = true;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 7000);
+  try {
+    const response = await apiFetch('/api/health', {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    const payload = await response.json().catch(() => null) as { ok?: boolean } | null;
+    setApiReachable(response.ok && payload?.ok === true);
+  } catch {
+    setApiReachable(false);
+  } finally {
+    window.clearTimeout(timeout);
+    healthCheckInProgress = false;
+  }
+}
+
+function startBackendHealthMonitor(): void {
+  if (typeof window === 'undefined' || healthMonitorTimer !== null) return;
+  void checkApiHealth();
+  healthMonitorTimer = window.setInterval(() => {
+    void checkApiHealth();
+  }, 15_000);
+}
+
+function stopBackendHealthMonitor(): void {
+  if (healthMonitorTimer === null || typeof window === 'undefined') return;
+  window.clearInterval(healthMonitorTimer);
+  healthMonitorTimer = null;
+}
+
 /** Initializes native connectivity and foreground events before the React app mounts. */
 export async function initializeNativeLifecycle(): Promise<void> {
   if (initialized) return;
   initialized = true;
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('offline', () => setApiReachable(false));
+    window.addEventListener('online', () => {
+      if (apiReachable === false) startBackendHealthMonitor();
+    });
+  }
+
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
 
   try {
@@ -27,6 +75,8 @@ export async function initializeNativeLifecycle(): Promise<void> {
   try {
     await Network.addListener('networkStatusChange', (status) => {
       nativeOnline = status.connected;
+      if (!status.connected) setApiReachable(false);
+      else if (apiReachable === false) startBackendHealthMonitor();
       dispatchConnectivityChange();
     });
   } catch {
@@ -37,6 +87,7 @@ export async function initializeNativeLifecycle(): Promise<void> {
     await App.addListener('appStateChange', ({ isActive }) => {
       if (isActive && typeof window !== 'undefined') {
         window.dispatchEvent(new Event('focus'));
+        if (apiReachable === false) startBackendHealthMonitor();
       }
     });
   } catch {
@@ -50,11 +101,13 @@ export function isDeviceNetworkConnected(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine;
 }
 
-/** Records API reachability so a connected Wi-Fi network without internet stays read-only. */
+/** Records API reachability so connected Wi-Fi without internet stays read-only. */
 export function setApiReachable(available: boolean): void {
-  if (apiReachable === available) return;
+  const changed = apiReachable !== available;
   apiReachable = available;
-  dispatchConnectivityChange();
+  if (available) stopBackendHealthMonitor();
+  else startBackendHealthMonitor();
+  if (changed) dispatchConnectivityChange();
 }
 
 export function isNetworkOnline(): boolean {
