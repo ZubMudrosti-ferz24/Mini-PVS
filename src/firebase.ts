@@ -1,9 +1,25 @@
+import { Capacitor } from '@capacitor/core';
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  setPersistence,
+  browserLocalPersistence,
+} from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-// Keep the Google session on this browser/device until the user signs out.
-export const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
+const isNative = Capacitor.isNativePlatform();
+
+// Capacitor WebViews need IndexedDB persistence; ordinary browsers keep local persistence.
+export const auth = isNative
+  ? initializeAuth(app, { persistence: indexedDBLocalPersistence })
+  : getAuth(app);
+
+export const authPersistenceReady = isNative
+  ? Promise.resolve()
+  : setPersistence(auth, browserLocalPersistence);
+
 export const googleProvider = new GoogleAuthProvider();
