@@ -514,45 +514,11 @@ service cloud.firestore {
       }
 
       match /acts/{actId} {
-        allow get: if isValidId(chamberId) && isValidId(actId) && canReadActs(chamberId);
-        allow list: if canReadActs(chamberId);
-        allow create: if isValidId(chamberId) && isValidId(actId)
-          && canEditActs(chamberId)
-          && isValidLawAct(incoming(), chamberId)
-          && incoming().authorId == request.auth.uid
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(chamberId) && isValidId(actId)
-          && canEditActs(chamberId)
-          && isValidLawAct(incoming(), chamberId)
-          && incoming().chamberId == existing().chamberId
-          && incoming().authorId == existing().authorId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'shortCode', 'hierarchyLevel', 'editionDate',
-            'editionStatus', 'articleCount', 'charCount', 'chunkCount', 'updatedAt'
-          ]);
-        allow delete: if isValidId(chamberId) && isValidId(actId) && canEditActs(chamberId);
+        // Legal corpus access is mediated by the API and its device-session guard.
+        allow read, write: if false;
 
         match /chunks/{chunkId} {
-          allow get: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && canReadActs(chamberId);
-          allow list: if canReadActs(chamberId);
-          allow create: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId)
-            && canEditActs(chamberId)
-            && exists(/databases/$(database)/documents/chambers/$(chamberId)/acts/$(actId))
-            && isValidLawActChunk(incoming(), chamberId, actId)
-            && incoming().authorId == request.auth.uid
-            && incoming().createdAt == request.time;
-          allow update: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId)
-            && canEditActs(chamberId)
-            && isValidLawActChunk(incoming(), chamberId, actId)
-            && incoming().chamberId == existing().chamberId
-            && incoming().actId == existing().actId
-            && incoming().authorId == existing().authorId
-            && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'content']);
-          allow delete: if isValidId(chamberId) && isValidId(actId) && isValidId(chunkId) && canEditActs(chamberId);
+          allow read, write: if false;
         }
       }
 
