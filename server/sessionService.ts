@@ -103,7 +103,7 @@ export async function listUserDevices(uid: string): Promise<UserDeviceRecord[]> 
       browser: String(d.browser || 'Browser'),
       firstSeenAt: Number(d.firstSeenAt || 0),
       lastSeenAt: Number(d.lastSeenAt || 0),
-      status: 'active',
+      status: 'active' as const,
     };
   }).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
 }
