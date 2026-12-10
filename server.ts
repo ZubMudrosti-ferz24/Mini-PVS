@@ -248,7 +248,7 @@ app.put('/api/access-requests/:uid', async (req, res) => {
     }
     await updateUserAccessState(targetUid, {
       status,
-      chamberId: status === 'approved' ? effectiveChamberId : '',
+      chamberId: status === 'approved' ? effectiveChamberId : (typeof target.chamberId === 'string' ? target.chamberId : ''),
       permissions,
       reviewedBy: access.uid,
     });
@@ -835,7 +835,7 @@ app.get('/api/chambers/acts', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (err instanceof FirestorePermissionError) {
-      console.warn('Chamber acts REST read denied (403); client fallback may be used:', message);
+      console.warn('Server-side chamber acts read denied (403):', message);
       res.status(403).json({ error: message, code: 'FIRESTORE_REST_DENIED' });
       return;
     }
