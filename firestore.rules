@@ -368,8 +368,8 @@ service cloud.firestore {
     match /accessRequests/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser()
         && (isOwnerUid(userId) || canManageExistingAccessRequest());
-      allow list: if isVerifiedUser()
-        && (isAdmin() || (canManageExistingAccessRequest() && existing().uid is string));
+      // Collection listing is served by the authenticated Admin SDK endpoint, not the client SDK.
+      allow list: if isVerifiedUser() && isAdmin();
       allow create: if isValidId(userId) && isVerifiedUser()
         && isValidAccessRequest(incoming(), userId)
         && incoming().requestedAt == request.time
