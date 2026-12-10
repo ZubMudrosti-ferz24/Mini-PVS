@@ -305,12 +305,17 @@ async function verifyAnalyzeAccessIdentity(
             localId?: string;
             email?: string;
             emailVerified?: boolean;
+            disabled?: boolean;
           }>;
         };
 
         const user = lookupData.users?.[0];
         if (!user?.localId || !user?.email) {
           return { ok: false, status: 401, error: 'Учётная запись не найдена.' };
+        }
+
+        if (user.disabled === true) {
+          return { ok: false, status: 403, error: 'Учётная запись отключена.' };
         }
 
         if (!user.emailVerified) {
