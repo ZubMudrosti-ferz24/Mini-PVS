@@ -37,7 +37,7 @@ import type {
   UserPermissions,
 } from './types/legal';
 import { createDefaultCharterConfig } from './utils/defaultCharter';
-import { clearOfflineUserData, getOfflineAccessVerification, isOfflineVerificationValid, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
+import { clearOfflineUserData, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
 import {
   canReadCharterConfig,
   canReadLawsCorpus,
@@ -511,7 +511,6 @@ function AppContent() {
     if (auth.currentUser) {
       try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
     }
-    if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
     if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
     await signOut(auth);
     setAccessModalOpen(false);
