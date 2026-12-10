@@ -463,7 +463,7 @@ app.delete('/api/access-requests/:uid', async (req, res) => {
       actor.status === 'approved'
       && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
     );
-    if (!isManager || target.email === 'kartashowyar777@gmail.com'
+    if (!isManager || isPrimaryOwnerIdentity(targetUid, target.email)
       || (target.permissions?.fullOwner === true && !actorFullOwner)
       || (!access.isPrimaryOwner && target.chamberId && target.chamberId !== actorChamberId)) {
       res.status(403).json({ error: 'Недостаточно прав для удаления этой заявки.' }); return;
