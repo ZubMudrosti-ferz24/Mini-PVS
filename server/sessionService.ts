@@ -126,22 +126,18 @@ export function isRevokedSessionExpired(
 
 export async function purgeExpiredRevokedSessions(uid: string, now = Date.now()): Promise<number> {
   const db = getDb();
-  const cutoff = now - REVOKED_SESSION_RETENTION_MS;
-  let removed = 0;
-  while (true) {
-    const expired = await db.collection(`users/${uid}/sessions`)
-      .where('status', '==', 'revoked')
-      .where('revokedAt', '<=', cutoff)
-      .limit(450)
-      .get();
-    if (expired.empty) break;
+  const revoked = await db.collection(`users/${uid}/sessions`)
+    .where('status', '==', 'revoked')
+    .get();
+  const expiredDocs = revoked.docs.filter((doc) =>
+    isRevokedSessionExpired(doc.data().status, doc.data().revokedAt, now),
+  );
+  for (let offset = 0; offset < expiredDocs.length; offset += 450) {
     const batch = db.batch();
-    expired.docs.forEach((doc) => batch.delete(doc.ref));
+    expiredDocs.slice(offset, offset + 450).forEach((doc) => batch.delete(doc.ref));
     await batch.commit();
-    removed += expired.size;
-    if (expired.size < 450) break;
   }
-  return removed;
+  return expiredDocs.length;
 }
 
 export async function listUserDevices(uid: string): Promise<UserDeviceRecord[]> {
