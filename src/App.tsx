@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { signOutFromPlatform } from './platform/platformAuth';
-import { isNetworkOnline } from './platform/nativeLifecycle';
+import { isNetworkOnline, setApiReachable } from './platform/nativeLifecycle';
 import { auth, authPersistenceReady } from './firebase';
 import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
@@ -176,6 +176,7 @@ function AppContent() {
       setServiceRecovering(false);
     } catch (err) {
       if (isTransientConnectionError(err)) {
+        setApiReachable(false);
         setOfflineMode(false);
         setServiceRecovering(true);
         setAuthError('');
