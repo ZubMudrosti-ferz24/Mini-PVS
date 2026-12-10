@@ -20,7 +20,7 @@ import {
   type CollectionReference,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import { authenticatedApiFetch } from './sessionClient';
 import { collectPaginatedDocs } from '../utils/pagination';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
