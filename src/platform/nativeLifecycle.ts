@@ -38,11 +38,13 @@ async function checkApiHealth(): Promise<void> {
 }
 
 function startBackendHealthMonitor(): void {
-  if (typeof window === 'undefined' || healthMonitorTimer !== null) return;
+  if (typeof window === 'undefined') return;
+  if (healthMonitorTimer === null) {
+    healthMonitorTimer = window.setInterval(() => {
+      void checkApiHealth();
+    }, 15_000);
+  }
   void checkApiHealth();
-  healthMonitorTimer = window.setInterval(() => {
-    void checkApiHealth();
-  }, 15_000);
 }
 
 function stopBackendHealthMonitor(): void {
