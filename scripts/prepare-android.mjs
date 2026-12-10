@@ -13,9 +13,7 @@ if (!existsSync(variablesPath) || !existsSync(rootGradlePath)
   throw new Error('Android-проект не найден. Сначала выполните npx cap add android.');
 }
 if (!existsSync(googleServicesPath)) {
-  throw new Error(
-    'Не найден android/app/google-services.json. Скачайте конфигурацию Android-приложения из Firebase Console.',
-  );
+  throw new Error('Не найден android/app/google-services.json. Скачайте конфигурацию Android-приложения из Firebase Console.');
 }
 
 const firebaseConfig = JSON.parse(readFileSync(googleServicesPath, 'utf8'));
@@ -23,9 +21,7 @@ const registeredApp = firebaseConfig.client?.find(
   (client) => client.client_info?.android_client_info?.package_name === appId,
 );
 if (!registeredApp) {
-  throw new Error(
-    `google-services.json не содержит Android-приложение с package name ${appId}. Проверьте Firebase Console.`,
-  );
+  throw new Error(`google-services.json не содержит Android-приложение с package name ${appId}. Проверьте Firebase Console.`);
 }
 
 let variables = readFileSync(variablesPath, 'utf8');
@@ -40,20 +36,17 @@ if (!/rgcfaIncludeGoogle/.test(variables)) {
 
 let rootGradle = readFileSync(rootGradlePath, 'utf8');
 if (!rootGradle.includes('com.google.gms:google-services')) {
-  const dependencyBlock = /dependencies\\s*\\{/;
+  const dependencyBlock = /dependencies\s*\{/;
   if (!dependencyBlock.test(rootGradle)) {
     throw new Error('Не найден dependencies-блок в android/build.gradle для Google Services Gradle Plugin.');
   }
-  rootGradle = rootGradle.replace(
-    dependencyBlock,
-    (match) => `${match}\\n        classpath 'com.google.gms:google-services:4.4.4'`,
-  );
+  rootGradle = rootGradle.replace(dependencyBlock, (match) => match + '\n        classpath \'com.google.gms:google-services:4.4.4\'');
   writeFileSync(rootGradlePath, rootGradle);
 }
 
 let appGradle = readFileSync(appGradlePath, 'utf8');
 if (!appGradle.includes('com.google.gms.google-services')) {
-  appGradle += `\\n\\napply plugin: 'com.google.gms.google-services'\\n`;
+  appGradle += '\n\napply plugin: \'com.google.gms.google-services\'\n';
   writeFileSync(appGradlePath, appGradle);
 }
 
