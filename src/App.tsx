@@ -246,7 +246,7 @@ function AppContent() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('focus', handleForeground);
     };
-  }, [user, loadSession]);
+  }, [user, loadSession, serviceRecovering]);
 
   useEffect(() => {
     if (!offlineMode || !user) return;
