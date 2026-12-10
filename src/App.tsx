@@ -642,8 +642,7 @@ function AppContent() {
               <LegalWorkbench
                 chamberId={chamber.id}
                 acts={acts}
-                fallbackActs={actsFallbackMode ? acts : undefined}
-                actsReady={authReady && !syncLoading}
+                      actsReady={authReady && !syncLoading}
                 charter={charter}
                 selectedCase={selectedCase}
                 canEditLaws={canEditLaws}
