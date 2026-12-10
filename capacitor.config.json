@@ -12,6 +12,12 @@
       "launchAutoHide": true,
       "backgroundColor": "#101014",
       "showSpinner": false
+    },
+    "FirebaseAuthentication": {
+      "providers": [
+        "google.com"
+      ],
+      "skipNativeAuth": false
     }
   }
 }
