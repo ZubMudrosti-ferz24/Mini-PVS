@@ -379,138 +379,25 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /accessRequests/{userId} {
-      allow get: if isValidId(userId) && isVerifiedUser()
-        && (isOwnerUid(userId) || canManageExistingAccessRequest());
-      // Collection listing is served by the authenticated Admin SDK endpoint, not the client SDK.
-      allow list: if isVerifiedUser() && isAdmin();
-      allow create: if isValidId(userId) && isVerifiedUser()
-        && isValidAccessRequest(incoming(), userId)
-        && incoming().requestedAt == request.time
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() || (
-            isOwnerUid(userId)
-            && incoming().email == request.auth.token.email
-            && incoming().status == 'pending'
-            && incoming().chamberId == ''
-            && isAllFalsePermissions(incoming().permissions)
-          )
-        );
-      allow update: if isValidId(userId) && isVerifiedUser()
-        && isValidAccessRequest(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().requestedAt == existing().requestedAt
-        && incoming().updatedAt == request.time
-        && (
-          (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'chamberId', 'permissions', 'reviewedBy', 'displayName', 'email', 'updatedAt'
-            ])
-          ) || (
-            canManageExistingAccessRequest()
-            && !isOwnerUid(userId)
-            && existing().email != 'kartashowyar777@gmail.com'
-            && (incoming().chamberId == '' || incoming().chamberId == accessData(request.auth.uid).chamberId)
-            && (
-              accessData(request.auth.uid).permissions.fullOwner == true ||
-              incoming().permissions.fullOwner == false
-            )
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'chamberId', 'permissions', 'reviewedBy', 'updatedAt'
-            ])
-          ) || (
-            isOwnerUid(userId)
-            && incoming().email == request.auth.token.email
-            && incoming().status == existing().status
-            && incoming().chamberId == existing().chamberId
-            && incoming().permissions == existing().permissions
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'email', 'updatedAt'
-            ])
-          )
-        );
-      allow delete: if isValidId(userId) && isVerifiedUser()
-        && !isOwnerUid(userId)
-        && (
-          isAdmin() || (
-            canManageExistingAccessRequest()
-            && existing().email != 'kartashowyar777@gmail.com'
-          )
-        );
+      // Access records are created and managed only by the authenticated server API.
+      allow read, write: if false;
     }
 
     match /users/{userId}/private/profile {
-      allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
-      allow create: if isValidId(userId) && isVerifiedUser() && isOwnerUid(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(userId) && isVerifiedUser() && isOwnerUid(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeChamberId', 'updatedAt']);
-      allow delete: if false;
+      // Private profiles are maintained by the server-side bootstrap API.
+      allow read, write: if false;
     }
 
     match /chambers/{chamberId} {
-      allow get: if isValidId(chamberId) && canReadChamber(chamberId);
-      allow list: if isVerifiedUser() && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow create: if isValidId(chamberId) && isAdmin()
-        && isValidChamber(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(chamberId) && isVerifiedUser()
-        && isValidChamber(incoming())
-        && (isAdmin() || isApprovedFullOwner(chamberId))
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'serverName', 'updatedAt']);
-      allow delete: if isValidId(chamberId) && isAdmin();
+      // Chamber metadata is read and changed only through the server API.
+      allow read, write: if false;
 
       match /members/{memberUid} {
-        allow get: if isValidId(chamberId) && isValidId(memberUid)
-          && (canManageChamberAccess(chamberId) || (isOwnerUid(memberUid) && isApprovedForChamber(chamberId)));
-        allow list: if canManageChamberAccess(chamberId);
-        allow create: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
-          && chamberExists(chamberId)
-          && isValidMember(incoming(), memberUid)
-          && canManageChamberAccess(chamberId)
-          && (incoming().role != 'owner' || isAdmin() || isApprovedFullOwner(chamberId))
-          && incoming().addedBy == request.auth.uid
-          && incoming().createdAt == request.time;
-        allow update: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
-          && isValidMember(incoming(), memberUid)
-          && canManageChamberAccess(chamberId)
-          && (incoming().role != 'owner' || isAdmin() || isApprovedFullOwner(chamberId))
-          && incoming().uid == existing().uid
-          && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
-        allow delete: if isValidId(chamberId) && isValidId(memberUid) && isVerifiedUser()
-          && (isAdmin() || (existing().role != 'owner' && canManageChamberAccess(chamberId)));
+        allow read, write: if false;
       }
 
       match /invites/{inviteId} {
-        allow get: if isValidId(chamberId) && isValidId(inviteId) && canManageChamberAccess(chamberId);
-        allow list: if canManageChamberAccess(chamberId);
-        allow create: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
-          && (isAdmin() || isApprovedFullOwner(chamberId))
-          && isValidInvite(incoming(), chamberId)
-          && incoming().createdBy == request.auth.uid
-          && incoming().createdAt == request.time;
-        allow update: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
-          && (isAdmin() || isApprovedFullOwner(chamberId))
-          && isValidInvite(incoming(), chamberId)
-          && incoming().chamberId == existing().chamberId
-          && incoming().createdBy == existing().createdBy
-          && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'invitedEmail']);
-        allow delete: if isValidId(chamberId) && isValidId(inviteId) && isVerifiedUser()
-          && (isAdmin() || isApprovedFullOwner(chamberId));
+        allow read, write: if false;
       }
 
       match /acts/{actId} {
@@ -533,8 +420,7 @@ service cloud.firestore {
       }
 
       match /auditLogs/{logId} {
-        allow get, list: if isValidId(chamberId) && (isAdmin() || isApprovedFullOwner(chamberId));
-        allow create, update, delete: if false;
+        allow read, write: if false;
       }
     }
 
