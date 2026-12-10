@@ -25,8 +25,12 @@ Web, Android, and Windows clients share one application core, one Firebase ident
 
 ### Android
 
-- Capacitor shell around the existing React/Vite build.
-- Implement the `window.__MINIPVS_NATIVE__` bridge using Android native Google Sign-In and Android Keystore-backed storage.
+- Capacitor 8 dependencies and Android shell configuration are now in the repository.
+- `src/platform/nativeBridge.ts` connects the native Firebase Authentication plugin and Android Keystore-backed secure storage.
+- Firebase JS Auth uses IndexedDB persistence in the Capacitor WebView. Native Google Sign-In is exchanged for a Firebase JS credential so the existing authenticated API client remains authoritative.
+- `src/platform/nativeLifecycle.ts` forwards native network and foreground events into the shared application lifecycle.
+- `.github/workflows/android-debug.yml` generates a clean Capacitor Android project in CI and uploads a debug APK when the Firebase Android config and HTTPS API origin are configured.
+- A Firebase Android app with package `com.minipvs.portal`, Google provider enabled, SHA fingerprints, and the Actions secret/variable are required before the first APK build.
 - Native Google Sign-In through Firebase Authentication; do not rely on browser popup login inside the native shell.
 - Register a secure storage adapter backed by Android Keystore for device/session identifiers.
 - Native network status and splash-screen lifecycle adapters.
