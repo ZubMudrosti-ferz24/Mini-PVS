@@ -3,7 +3,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use keyring::Entry;
 use rand::{rngs::OsRng, RngCore};
-use reqwest::Client;
+use reqwest::blocking::Client;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -98,8 +98,9 @@ fn receive_oauth_code(listener: std::net::TcpListener, expected_state: String) -
         } else {
             "Не удалось подтвердить запрос входа. Вернитесь в Mini-PVS и повторите попытку."
         };
-        let response = Response::from_string(response_text)
-            .with_header("Content-Type: text/plain; charset=utf-8".parse().unwrap());
+        let content_type = tiny_http::Header::from_bytes("Content-Type", "text/plain; charset=utf-8")
+            .expect("valid Content-Type header");
+        let response = Response::from_string(response_text).with_header(content_type);
         let _ = request.respond(response);
 
         if error.is_some() {
