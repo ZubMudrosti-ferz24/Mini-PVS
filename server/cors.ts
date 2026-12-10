@@ -12,7 +12,7 @@ function addOrigin(target: Set<string>, value: string | undefined): void {
   if (!candidate) return;
   try {
     const parsed = new URL(candidate);
-    if (['http:', 'https:', 'capacitor:', 'tauri:'].includes(parsed.protocol)
+    if (['http:', 'https:'].includes(parsed.protocol)
       && !parsed.username && !parsed.password) {
       target.add(parsed.origin);
     }
@@ -33,9 +33,12 @@ export function resolveAllowedCorsOrigin(
   allowedOrigins: ReadonlySet<string> = getAllowedCorsOrigins(),
 ): string | null {
   if (!origin) return null;
+  // Custom native schemes have opaque URL origins in Node; compare them exactly.
+  if (allowedOrigins.has(origin)) return origin;
   try {
     const parsed = new URL(origin);
-    if (parsed.origin !== origin || !allowedOrigins.has(parsed.origin)) return null;
+    if (!['http:', 'https:'].includes(parsed.protocol)
+      || parsed.origin !== origin || !allowedOrigins.has(parsed.origin)) return null;
     return parsed.origin;
   } catch {
     return null;
