@@ -37,6 +37,7 @@ import type {
   UserPermissions,
 } from './types/legal';
 import { createDefaultCharterConfig } from './utils/defaultCharter';
+import { getOfflineAccessVerification, isOfflineVerificationValid, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
 import {
   canReadCharterConfig,
   canReadLawsCorpus,
@@ -95,6 +96,7 @@ function AppContent() {
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [serviceRecovering, setServiceRecovering] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [deviceModalOpen, setDeviceModalOpen] = useState(false);
 
@@ -155,18 +157,21 @@ function AppContent() {
     setAuthError('');
     try {
       const session = await resolveUserAccessSession(currentUser);
-      if (session.access.status === 'approved') {
+      if (session.access.status === 'approved' && !session.offline) {
         await ensureDeviceSession(currentUser);
       }
       setAccessRecord(session.access);
       setChamber(session.chamber);
+      setOfflineMode(session.offline === true);
       setServiceRecovering(false);
     } catch (err) {
       if (isTransientConnectionError(err)) {
+        setOfflineMode(false);
         setServiceRecovering(true);
         setAuthError('');
       } else {
         setServiceRecovering(false);
+        setOfflineMode(false);
         setAuthError(
           err instanceof Error
             ? err.message
@@ -195,6 +200,7 @@ function AppContent() {
     if (!user) {
       setAccessRecord(null);
       setChamber(null);
+      setOfflineMode(false);
       setAllAccessRequests([]);
       setActs([]);
       setActsFallbackMode(false);
@@ -356,14 +362,24 @@ function AppContent() {
       if (!idToken) throw new Error('Сессия авторизации истекла. Войдите повторно.');
       return fetchChamberActs(chamber.id, idToken);
     })()
-      .then((loadedActs) => {
+      .then(async (loadedActs) => {
         if (cancelled) return;
         setActs(loadedActs);
         setActsFallbackMode(isChamberActsLoadedViaClientFallback(chamber.id));
         actsLoadedForChamberRef.current = chamber.id;
+        if (!offlineMode && user) await saveOfflineSnapshot(user.uid, chamber.id, 'acts', loadedActs).catch(() => undefined);
       })
-      .catch((err) => {
+      .catch(async (err) => {
         if (cancelled) return;
+        if (offlineMode && user) {
+          const cached = await readOfflineSnapshot<LawAct[]>(user.uid, chamber.id, 'acts').catch(() => null);
+          if (cached) {
+            setActs(cached);
+            actsLoadedForChamberRef.current = chamber.id;
+            setAuthError('');
+            return;
+          }
+        }
         actsLoadedForChamberRef.current = null;
         setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить законодательную базу.');
       })
@@ -374,7 +390,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber?.id, canLoadLawsCorpus]);
+  }, [isApprovedPortal, chamber?.id, canLoadLawsCorpus, offlineMode, user]);
 
   // Load case archive only when the user opens it.
   useEffect(() => {
@@ -384,10 +400,19 @@ function AppContent() {
     let cancelled = false;
     casesLoadedForChamberRef.current = chamber.id;
     void fetchChamberCases(chamber.id)
-      .then((loadedCases) => {
-        if (!cancelled) setCases(loadedCases);
+      .then(async (loadedCases) => {
+        if (cancelled) return;
+        setCases(loadedCases);
+        if (!offlineMode && user) await saveOfflineSnapshot(user.uid, chamber.id, 'cases', loadedCases).catch(() => undefined);
       })
-      .catch((err) => {
+      .catch(async (err) => {
+        if (offlineMode && user) {
+          const cached = await readOfflineSnapshot<LegalCaseRecord[]>(user.uid, chamber.id, 'cases').catch(() => null);
+          if (cached && !cancelled) {
+            setCases(cached);
+            return;
+          }
+        }
         casesLoadedForChamberRef.current = null;
         if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить архив дел.');
       });
@@ -395,7 +420,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber?.id, activeTab, canViewArchive]);
+  }, [isApprovedPortal, chamber?.id, activeTab, canViewArchive, offlineMode, user]);
 
   // Load charter only when its tab is opened.
   useEffect(() => {
@@ -405,10 +430,19 @@ function AppContent() {
     let cancelled = false;
     charterLoadedForChamberRef.current = chamber.id;
     void fetchChamberCharter(chamber.id)
-      .then((loadedCharter) => {
-        if (!cancelled) setCharter(loadedCharter);
+      .then(async (loadedCharter) => {
+        if (cancelled) return;
+        setCharter(loadedCharter);
+        if (!offlineMode && user) await saveOfflineSnapshot(user.uid, chamber.id, 'charter', loadedCharter).catch(() => undefined);
       })
-      .catch((err) => {
+      .catch(async (err) => {
+        if (offlineMode && user) {
+          const cached = await readOfflineSnapshot<CharterConfig>(user.uid, chamber.id, 'charter').catch(() => null);
+          if (cached && !cancelled) {
+            setCharter(cached);
+            return;
+          }
+        }
         charterLoadedForChamberRef.current = null;
         if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить устав.');
       });
@@ -416,7 +450,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber?.id, activeTab, permissions]);
+  }, [isApprovedPortal, chamber?.id, activeTab, permissions, offlineMode, user]);
 
   // Load external AI settings only when the access/settings modal is opened.
   useEffect(() => {
@@ -512,6 +546,7 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа к базе.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberAct(chamber.id, input, user.uid);
       setActs((prev) => {
         const filtered = prev.filter((a) => a.id !== saved.id);
@@ -519,17 +554,18 @@ function AppContent() {
       });
       await notifyActsCacheInvalidated(chamber.id);
     },
-    [user, chamber, notifyActsCacheInvalidated],
+    [user, chamber, notifyActsCacheInvalidated, offlineMode],
   );
 
   const handleDeleteAct = useCallback(
     async (actId: string) => {
       if (!user || !chamber) return;
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       await deleteChamberAct(chamber.id, actId);
       setActs((prev) => prev.filter((a) => a.id !== actId));
       void notifyActsCacheInvalidated(chamber.id);
     },
-    [user, chamber, notifyActsCacheInvalidated],
+    [user, chamber, notifyActsCacheInvalidated, offlineMode],
   );
 
   const handleSaveCase = useCallback(
@@ -546,6 +582,7 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа к базе.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberCase(chamber.id, {
         ...payload,
         authorId: user.uid,
@@ -554,17 +591,18 @@ function AppContent() {
       setCases((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
       return saved;
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleDeleteCase = useCallback(
     async (caseId: string) => {
       if (!user || !chamber) return;
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       await deleteChamberCase(chamber.id, caseId);
       setCases((prev) => prev.filter((c) => c.id !== caseId));
       setSelectedCase((prev) => (prev?.id === caseId ? null : prev));
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleSaveCharter = useCallback(
@@ -572,10 +610,11 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа к базе.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberCharter(chamber.id, next, user.uid);
       setCharter(saved);
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleUpdateUserAccess = useCallback(
@@ -583,24 +622,27 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       await updateAccessRequestPermissions(targetUid, chamber.id, status, nextPerms);
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleDeleteAccessRequest = useCallback(async (targetUid: string) => {
+    if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
     await deleteAccessRequestRecord(targetUid);
-  }, []);
+  }, [offlineMode]);
 
   const handleToggleExternalAi = useCallback(
     async (enabled: boolean) => {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberLlmSettings(chamber.id, enabled, user.uid);
       setAllowExternalAi(saved.allowExternalAi);
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   if (serviceRecovering) {
@@ -641,6 +683,7 @@ function AppContent() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#121215] text-slate-900 dark:text-[#F3F4F6] transition-colors">
+      {offlineMode ? <div className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 px-4 py-2 text-center text-sm">Офлайн-режим: доступны только ранее загруженные данные. Изменения и запросы к ИИ отключены.</div> : null}
       <TopBar
         activeTab={activeTab}
         availableTabs={availableTabs}
@@ -684,7 +727,7 @@ function AppContent() {
           </div>
         ) : (
           <>
-            {activeTab === 'workbench' && canAnalyze && (
+            {activeTab === 'workbench' && canAnalyze && !offlineMode && (
               <LegalWorkbench
                 chamberId={chamber.id}
                 acts={acts}
@@ -692,7 +735,7 @@ function AppContent() {
                 charter={charter}
                 selectedCase={selectedCase}
                 canEditLaws={canEditLaws}
-                canEditArchive={canEditArchive}
+                canEditArchive={canEditArchive && !offlineMode}
                 isOwner={isOwner}
                 usageSummary={usageSummary}
                 onRefreshUsage={refreshUsage}
@@ -702,10 +745,13 @@ function AppContent() {
               />
             )}
 
+            {activeTab === 'workbench' && canAnalyze && offlineMode && (
+              <div className="mx-auto max-w-xl rounded-xl border border-amber-300 bg-amber-50 p-6 text-center text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">Рабочая область ИИ недоступна без интернета. Ранее загруженные нормативные акты доступны во вкладке «НПА».</div>
+            )}
             {activeTab === 'laws' && canViewLaws && (
               <LegislationRegistry
                 acts={acts}
-                canEdit={canEditLaws}
+                canEdit={canEditLaws && !offlineMode}
                 onSaveAct={handleSaveAct}
                 onDeleteAct={handleDeleteAct}
               />
@@ -729,7 +775,7 @@ function AppContent() {
             {activeTab === 'rules' && canViewCharter && (
               <RulesCharterView
                 charter={charter}
-                canEdit={canEditCharter}
+                canEdit={canEditCharter && !offlineMode}
                 onSaveCharter={handleSaveCharter}
               />
             )}
