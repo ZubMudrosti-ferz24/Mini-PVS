@@ -21,6 +21,16 @@ function getDb(): Firestore {
   return db;
 }
 
+export function isFreshAuthAllowedForNewDevice(
+  authTimeSec: number,
+  requiredAfterSec: number,
+  lastFreshAuthUsedSec: number,
+): boolean {
+  if (!Number.isFinite(requiredAfterSec) || requiredAfterSec <= 0) return true;
+  return Number.isFinite(authTimeSec)
+    && authTimeSec > Math.max(requiredAfterSec, Number.isFinite(lastFreshAuthUsedSec) ? lastFreshAuthUsedSec : 0);
+}
+
 function safeId(value: unknown): string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{8,128}$/.test(value) ? value : '';
 }
@@ -64,7 +74,7 @@ export async function createUserSession(uid: string, userAgent: string, rawDevic
     }
     const freshLoginAfter = Number(security.requireFreshLoginAfterSec || 0);
     const lastFreshAuthUsed = Number(security.lastFreshAuthTimeUsed || 0);
-    if (!deviceSnap.exists && freshLoginAfter > 0 && (!Number.isFinite(authTimeSec) || authTimeSec <= Math.max(freshLoginAfter, lastFreshAuthUsed))) {
+    if (!deviceSnap.exists && !isFreshAuthAllowedForNewDevice(authTimeSec, freshLoginAfter, lastFreshAuthUsed)) {
       throw new Error('После удаления устройства требуется повторный вход через Google.');
     }
     const sessionVersion = Number.isSafeInteger(security.sessionVersion)
