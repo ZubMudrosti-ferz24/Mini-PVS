@@ -464,136 +464,23 @@ export async function fetchChamberById(
   }
 }
 
-async function fetchAllCollectionDocs(
-  colRef: CollectionReference,
-  pageSize: number = 50,
-): Promise<QueryDocumentSnapshot[]> {
-  return collectPaginatedDocs(async (cursor) => {
-    const q = cursor
-      ? query(colRef, orderBy(documentId()), startAfter(cursor), limit(pageSize))
-      : query(colRef, orderBy(documentId()), limit(pageSize));
-    const snap = await getDocs(q);
-    return snap.docs;
-  }, pageSize);
+export function isChamberActsLoadedViaClientFallback(_chamberId: string): boolean {
+  return false;
 }
 
-async function deleteAllCollectionDocs(
-  colRef: CollectionReference,
-  pageSize: number = 100,
-): Promise<void> {
-  const docs = await fetchAllCollectionDocs(colRef, pageSize);
-  for (let i = 0; i < docs.length; i += 400) {
-    const batch = writeBatch(db);
-    for (const d of docs.slice(i, i + 400)) {
-      batch.delete(d.ref);
-    }
-    await batch.commit();
+export async function fetchChamberActs(chamberId: string, _idToken: string): Promise<LawAct[]> {
+  const response = await authenticatedApiFetch(
+    `/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`,
+    { method: 'GET', cache: 'no-store' },
+  );
+  const payload = await response.json().catch(() => ({})) as {
+    acts?: LawAct[];
+    error?: string;
+  };
+  if (!response.ok || !Array.isArray(payload.acts)) {
+    throw new Error(payload.error || 'Не удалось загрузить законодательную базу.');
   }
-}
-
-const clientFallbackChambers = new Set<string>();
-
-export function isChamberActsLoadedViaClientFallback(chamberId: string): boolean {
-  return clientFallbackChambers.has(chamberId);
-}
-
-async function fetchChamberActsViaClientSdk(chamberId: string): Promise<LawAct[]> {
-  const actsPath = `chambers/${chamberId}/acts`;
-  try {
-    const actDocs = await fetchAllCollectionDocs(collection(db, 'chambers', chamberId, 'acts'), 50);
-    const results = new Array<LawAct>(actDocs.length);
-    let nextIndex = 0;
-    const concurrency = Math.min(4, Math.max(1, actDocs.length));
-
-    await Promise.all(
-      Array.from({ length: concurrency }, async () => {
-        while (true) {
-          const idx = nextIndex++;
-          if (idx >= actDocs.length) return;
-          const actDoc = actDocs[idx];
-          const data = actDoc.data();
-          const chunkDocs = await fetchAllCollectionDocs(
-            collection(db, 'chambers', chamberId, 'acts', actDoc.id, 'chunks'),
-            50,
-          );
-          const rawChunks = chunkDocs.map((c) => {
-            const cd = c.data();
-            return {
-              chunkIndex: Number(cd.chunkIndex ?? 0),
-              content: String(cd.content ?? ''),
-            };
-          });
-          const fullText = reconstructTextFromChunks(rawChunks);
-          const articles = parseLegislationText(fullText);
-          const hLevel = Number(data.hierarchyLevel ?? 3);
-          const hierarchyLevel = (hLevel >= 1 && hLevel <= 8 ? hLevel : 3) as HierarchyLevel;
-          const statusRaw = String(data.editionStatus ?? 'unverified');
-          const editionStatus: EditionStatus =
-            statusRaw === 'active' || statusRaw === 'archived' ? statusRaw : 'unverified';
-
-          results[idx] = {
-            id: actDoc.id,
-            chamberId,
-            title: String(data.title || 'Без названия'),
-            shortCode: String(data.shortCode || 'НПА'),
-            hierarchyLevel,
-            editionDate: String(data.editionDate || 'Не указана'),
-            editionStatus,
-            articleCount: articles.length,
-            charCount: fullText.length,
-            chunkCount: Number(data.chunkCount ?? rawChunks.length) || 1,
-            fullText,
-            articles,
-            authorId: String(data.authorId || ''),
-            createdAtMs: toMillis(data.createdAt),
-            updatedAtMs: toMillis(data.updatedAt),
-          };
-        }
-      }),
-    );
-
-    results.sort((a, b) =>
-      a.hierarchyLevel !== b.hierarchyLevel ? a.hierarchyLevel - b.hierarchyLevel : a.id.localeCompare(b.id),
-    );
-    return results;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, actsPath);
-  }
-}
-
-export async function fetchChamberActs(chamberId: string, idToken: string): Promise<LawAct[]> {
-  let response: Response | null = null;
-  try {
-    response = await authenticatedApiFetch(`/api/chambers/acts?chamberId=${encodeURIComponent(chamberId)}`, {
-      method: 'GET',
-      cache: 'no-store',
-    });
-  } catch (error) {
-    // Only a real fetch/network failure may use the Firestore cache fallback.
-    // Missing authentication or a missing session is an authorization failure, not offline mode.
-    if (!(error instanceof TypeError)) throw error;
-  }
-
-  if (response) {
-    const payload = (await response.json().catch(() => ({}))) as {
-      acts?: LawAct[];
-      error?: string;
-    };
-    if (response.ok && Array.isArray(payload.acts)) {
-      clientFallbackChambers.delete(chamberId);
-      return payload.acts;
-    }
-    // Never bypass a server-side authorization/session denial via Firestore SDK.
-    if (response.status < 500) {
-      throw new Error(payload.error || (response.status === 401 || response.status === 403
-        ? 'Доступ запрещён. Сессия устройства недействительна или завершена.'
-        : 'Не удалось загрузить законодательную базу.'));
-    }
-  }
-
-  const clientActs = await fetchChamberActsViaClientSdk(chamberId);
-  clientFallbackChambers.add(chamberId);
-  return clientActs;
+  return payload.acts;
 }
 
 export async function saveChamberAct(
@@ -607,104 +494,30 @@ export async function saveChamberAct(
     editionStatus: EditionStatus;
     fullText: string;
   },
-  uid: string,
+  _uid: string,
 ): Promise<LawAct> {
-  const actId = input.id || makeSafeId('act');
-  const trimmedText = input.fullText.trim();
-  const articles = parseLegislationText(trimmedText);
-  const chunks = chunkTextForFirestore(trimmedText, 300000);
-  const actPath = `chambers/${chamberId}/acts/${actId}`;
-  const isUpdate = Boolean(input.id);
-
-  try {
-    const actRef = doc(db, 'chambers', chamberId, 'acts', actId);
-    if (isUpdate) {
-      await updateDoc(actRef, {
-        title: input.title.trim().slice(0, 200),
-        shortCode: input.shortCode.trim().slice(0, 40),
-        hierarchyLevel: input.hierarchyLevel,
-        editionDate: (input.editionDate.trim() || 'Не указана').slice(0, 60),
-        editionStatus: input.editionStatus,
-        articleCount: articles.length,
-        charCount: trimmedText.length,
-        chunkCount: chunks.length,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(actRef, {
-        chamberId,
-        title: input.title.trim().slice(0, 200),
-        shortCode: input.shortCode.trim().slice(0, 40),
-        hierarchyLevel: input.hierarchyLevel,
-        editionDate: (input.editionDate.trim() || 'Не указана').slice(0, 60),
-        editionStatus: input.editionStatus,
-        articleCount: articles.length,
-        charCount: trimmedText.length,
-        chunkCount: chunks.length,
-        authorId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    if (isUpdate) {
-      await deleteAllCollectionDocs(
-        collection(db, 'chambers', chamberId, 'acts', actId, 'chunks'),
-        50,
-      );
-    }
-
-    for (let offset = 0; offset < chunks.length; offset += 400) {
-      const writeChunksBatch = writeBatch(db);
-      chunks.slice(offset, offset + 400).forEach((content, localIdx) => {
-        const index = offset + localIdx;
-        const chunkRef = doc(db, 'chambers', chamberId, 'acts', actId, 'chunks', `chunk_${index}`);
-        writeChunksBatch.set(chunkRef, {
-          chamberId,
-          actId,
-          chunkIndex: index,
-          content,
-          authorId: uid,
-          createdAt: serverTimestamp(),
-        });
-      });
-      await writeChunksBatch.commit();
-    }
-
-    const now = Date.now();
-    return {
-      id: actId,
-      chamberId,
-      title: input.title.trim().slice(0, 200),
-      shortCode: input.shortCode.trim().slice(0, 40),
-      hierarchyLevel: input.hierarchyLevel,
-      editionDate: (input.editionDate.trim() || 'Не указана').slice(0, 60),
-      editionStatus: input.editionStatus,
-      articleCount: articles.length,
-      charCount: trimmedText.length,
-      chunkCount: chunks.length,
-      fullText: trimmedText,
-      articles,
-      authorId: uid,
-      createdAtMs: now,
-      updatedAtMs: now,
-    };
-  } catch (error) {
-    handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, actPath);
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/acts`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  const payload = await response.json().catch(() => ({})) as { act?: LawAct; error?: string };
+  if (!response.ok || !payload.act) {
+    throw new Error(payload.error || 'Не удалось сохранить нормативный акт.');
   }
+  return payload.act;
 }
 
 export async function deleteChamberAct(chamberId: string, actId: string): Promise<void> {
-  const actPath = `chambers/${chamberId}/acts/${actId}`;
-  try {
-    await deleteAllCollectionDocs(
-      collection(db, 'chambers', chamberId, 'acts', actId, 'chunks'),
-      50,
-    );
-    await deleteDoc(doc(db, 'chambers', chamberId, 'acts', actId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, actPath);
-  }
+  const response = await authenticatedApiFetch(
+    `/api/chambers/${encodeURIComponent(chamberId)}/acts/${encodeURIComponent(actId)}`,
+    { method: 'DELETE' },
+  );
+  const payload = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) throw new Error(payload.error || 'Не удалось удалить нормативный акт.');
 }
 
 export async function fetchChamberCases(chamberId: string): Promise<LegalCaseRecord[]> {
