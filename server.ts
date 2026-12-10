@@ -534,7 +534,7 @@ app.post('/api/chambers/:chamberId/cases', async (req, res) => {
     || typeof body.inputFacts !== 'string' || body.inputFacts.length > 40000
     || typeof body.outputMarkdown !== 'string' || body.outputMarkdown.length > 120000
     || typeof body.documentType !== 'string' || body.documentType.length > 80
-    || !['analysis', 'document', 'consultation', ''].includes(String(body.mode || ''))) {
+    || !['analysis', 'document', 'consultation'].includes(String(body.mode || 'analysis'))) {
     res.status(400).json({ error: 'Некорректные данные архивной записи.' }); return;
   }
   try {
@@ -759,7 +759,7 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
     }
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ act: {
-      id: actId, chamberId, ...metadata, fullText, articles,
+      id: actId, ...metadata, fullText, articles,
       createdAtMs: timestampToMillis(metadata.createdAt), updatedAtMs: now.getTime(),
     } });
   } catch (error) {
