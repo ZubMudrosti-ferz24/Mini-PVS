@@ -48,7 +48,7 @@ export function getNativePlatform(): NativePlatform | 'web' {
 /** Native Google sign-in; the returned Google ID token is exchanged for Firebase JS Auth. */
 export async function requestNativeGoogleTokens(): Promise<{ idToken: string } | null> {
   if (detectedPlatform === 'web') return null;
-  const result = await FirebaseAuthentication.signInWithGoogle();
+  const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
   const idToken = result.credential?.idToken;
   if (!idToken || !idToken.trim()) {
     throw new Error('Google Sign-In не вернул ID-токен. Проверьте Android OAuth SHA-1/SHA-256.');
