@@ -39,6 +39,7 @@ test('collectPaginatedDocs reads beyond 50 items across multiple pages without t
 test('verifyAnalyzeAccess caches identity and access record by uid for 90s and refreshes after TTL', async () => {
   clearAuthGuardCache();
   let fetchCalls = 0;
+  let accessRecordCalls = 0;
   let clockMs = 1_000_000;
 
   const mockConfig: FirebaseClientConfig = {
@@ -58,53 +59,41 @@ test('verifyAnalyzeAccess caches identity and access record by uid for 90s and r
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
-    return new Response(
-      JSON.stringify({
-        fields: {
-          status: { stringValue: 'approved' },
-          chamberId: { stringValue: 'orlando_main' },
-          permissions: {
-            mapValue: {
-              fields: {
-                fullOwner: { booleanValue: false },
-                analyze: { booleanValue: true },
-              },
-            },
-          },
-        },
-      }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } },
-    );
+    throw new Error(`Unexpected request in auth guard test: ${url}`);
   };
 
-  // Call 1: performs accounts:lookup + Firestore read (2 fetches)
+  // Access records are injected as Admin SDK data; identity uses accounts:lookup fallback.
+  const accessReader = async () => { accessRecordCalls++; return { status: 'approved', chamberId: 'orlando_main', permissions: { fullOwner: false, analyze: true } }; };
   const first = await verifyAnalyzeAccess(
     'Bearer test.token.value',
-    { requireAnalyzePermission: true },
-    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
+    { requireAnalyzePermission: true, requireSession: false },
+    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000, getAccessRecord: accessReader },
   );
   assert.equal(first.ok, true);
-  assert.equal(fetchCalls, 2);
+  assert.equal(fetchCalls, 1);
+  assert.equal(accessRecordCalls, 1);
 
-  // Call 2 within 90s: zero external network calls
+  // Call 2 within 90s: cached identity and access record, no external calls.
   clockMs += 45_000;
   const second = await verifyAnalyzeAccess(
     'Bearer test.token.value',
-    { requireAnalyzePermission: true },
-    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
+    { requireAnalyzePermission: true, requireSession: false },
+    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000, getAccessRecord: accessReader },
   );
   assert.equal(second.ok, true);
-  assert.equal(fetchCalls, 2);
+  assert.equal(fetchCalls, 1);
+  assert.equal(accessRecordCalls, 1);
 
-  // Call 3 after TTL expires (>90s): refreshes both identity and access
+  // Call 3 after TTL expires (>90s): refreshes identity and Admin access record.
   clockMs += 50_000;
   const third = await verifyAnalyzeAccess(
     'Bearer test.token.value',
-    { requireAnalyzePermission: true },
-    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000 },
+    { requireAnalyzePermission: true, requireSession: false },
+    { fetchImpl: mockFetch, now: () => clockMs, config: mockConfig, cacheTtlMs: 90_000, getAccessRecord: accessReader },
   );
   assert.equal(third.ok, true);
-  assert.equal(fetchCalls, 4);
+  assert.equal(fetchCalls, 2);
+  assert.equal(accessRecordCalls, 2);
 });
 
 test('failover on 429 switches immediately to fallback model and applies provider quarantine', async () => {
