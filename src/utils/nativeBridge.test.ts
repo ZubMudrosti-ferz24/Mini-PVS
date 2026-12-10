@@ -33,7 +33,7 @@ test('secure storage adapter maps native plugin calls to platform storage', asyn
 });
 
 test('non-native runtime retains web platform behavior', async () => {
-  assert.equal(initializeNativePlatform(), 'web');
+  assert.equal(await initializeNativePlatform(), 'web');
   assert.equal(getNativePlatform(), 'web');
   assert.equal(await requestNativeGoogleTokens(), null);
 });
