@@ -17,7 +17,7 @@ function getErrorMessage(error: unknown): string {
   return String(error);
 }
 
-async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken: string } | null> {
+async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken?: string; accessToken?: string } | null> {
   try {
     return await requestNativeGoogleTokens();
   } catch (error) {
@@ -47,8 +47,19 @@ export async function signInWithGoogle(): Promise<void> {
   await authPersistenceReady;
   const nativeTokens = await requestNativeGoogleTokensWithRecovery();
   if (nativeTokens) {
-    const credential = GoogleAuthProvider.credential(nativeTokens.idToken);
-    await signInWithCredential(auth, credential);
+    const credential = nativeTokens.accessToken
+      ? GoogleAuthProvider.credential(null, nativeTokens.accessToken)
+      : nativeTokens.idToken
+        ? GoogleAuthProvider.credential(nativeTokens.idToken)
+        : null;
+    if (!credential) {
+      throw new Error('Google не вернул токен, необходимый для входа в Firebase.');
+    }
+    const result = await signInWithCredential(auth, credential);
+    if (!result.user || !auth.currentUser || auth.currentUser.uid !== result.user.uid) {
+      throw new Error('Google авторизовал аккаунт, но Firebase не сохранил активную сессию. Повторите вход.');
+    }
+    await result.user.getIdToken();
     return;
   }
   await signInWithPopup(auth, googleProvider);
