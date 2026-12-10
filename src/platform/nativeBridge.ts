@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
-import { SecureStorage } from '@capnative/capacitor-secure-storage';
+import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import {
   configurePlatformStorageAdapter,
   type PlatformStorageAdapter,
@@ -12,23 +12,12 @@ let initialized = false;
 let detectedPlatform: NativePlatform | 'web' = 'web';
 
 export function createSecureStorageAdapter(
-  storage: {
-    get(options: { key: string }): Promise<{ value: string | null }>;
-    set(options: { key: string; value: string }): Promise<void>;
-    remove(options: { key: string }): Promise<void>;
-  },
+  storage: PlatformStorageAdapter,
 ): PlatformStorageAdapter {
   return {
-    async getItem(key) {
-      const result = await storage.get({ key });
-      return result.value;
-    },
-    setItem(key, value) {
-      return storage.set({ key, value });
-    },
-    removeItem(key) {
-      return storage.remove({ key });
-    },
+    getItem: (key) => storage.getItem(key),
+    setItem: (key, value) => storage.setItem(key, value),
+    removeItem: (key) => storage.removeItem(key),
   };
 }
 
