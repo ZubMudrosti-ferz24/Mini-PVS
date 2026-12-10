@@ -1,6 +1,6 @@
 import { clearOfflineUserData } from './offlineCache';
 import { apiFetch } from '../platform/apiTransport';
-import { isNetworkOnline } from '../platform/nativeLifecycle';
+import { isNetworkOnline, setApiReachable } from '../platform/nativeLifecycle';
 import { platformStorageGet, platformStorageRemove, platformStorageSet } from '../platform/storage';
 import type { User } from 'firebase/auth';
 
@@ -97,7 +97,14 @@ export async function authenticatedApiFetch(
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${idToken}`);
   headers.set('X-MiniPVS-Session', sessionId);
-  const response = await apiFetch(input, { ...init, headers });
+  let response: Response;
+  try {
+    response = await apiFetch(input, { ...init, headers });
+    setApiReachable(response.status < 500);
+  } catch (error) {
+    setApiReachable(false);
+    throw error;
+  }
   if (response.status === 401) {
     await clearStoredSession(user.uid).catch(() => undefined);
     await clearOfflineUserData(user.uid).catch(() => undefined);
