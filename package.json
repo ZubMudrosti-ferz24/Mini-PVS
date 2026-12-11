@@ -16,7 +16,12 @@
     "android:build": "npm run build && cap sync android",
     "android:init": "cap add android",
     "android:sync": "cap sync android",
-    "android:prepare": "node scripts/prepare-android.mjs && cap sync android"
+    "android:prepare": "node scripts/prepare-android.mjs && cap sync android",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "windows:build": "npm run build && tauri build",
+    "dev:client": "vite --host 127.0.0.1 --port 1420 --strictPort"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
@@ -41,7 +46,8 @@
     "@capacitor/network": "8.0.1",
     "@capacitor/splash-screen": "8.0.2",
     "@capacitor/android": "8.6.3",
-    "@aparajita/capacitor-secure-storage": "8.0.1"
+    "@aparajita/capacitor-secure-storage": "8.0.1",
+    "@tauri-apps/api": "^2.8.0"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -54,6 +60,7 @@
     "esbuild": "^0.28.0",
     "eslint": "^10.16.0",
     "typescript": "^7.0.2",
-    "@capacitor/cli": "8.6.3"
+    "@capacitor/cli": "8.6.3",
+    "@tauri-apps/cli": "^2.8.4"
   }
 }

@@ -17,12 +17,12 @@ function getErrorMessage(error: unknown): string {
   return String(error);
 }
 
-async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken: string } | null> {
+async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken?: string; accessToken?: string } | null> {
   try {
     return await requestNativeGoogleTokens();
   } catch (error) {
     const message = getErrorMessage(error);
-    if (!/account reauth failed|\\[16\\]/i.test(message)) throw error;
+    if (!/account reauth failed|\[16\]/i.test(message)) throw error;
 
     // Credential Manager can retain a stale provider session after an earlier failed
     // OAuth configuration attempt. Clear that state and retry the interactive flow once.
@@ -42,13 +42,24 @@ async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken: strin
   }
 }
 
-/** Uses native Google Sign-In on Android and the existing Firebase popup on Web. */
+/** Uses native Google Sign-In on Android, system-browser OAuth on Windows, and Firebase popup on Web. */
 export async function signInWithGoogle(): Promise<void> {
   await authPersistenceReady;
   const nativeTokens = await requestNativeGoogleTokensWithRecovery();
   if (nativeTokens) {
-    const credential = GoogleAuthProvider.credential(nativeTokens.idToken);
-    await signInWithCredential(auth, credential);
+    const credential = nativeTokens.accessToken
+      ? GoogleAuthProvider.credential(null, nativeTokens.accessToken)
+      : nativeTokens.idToken
+        ? GoogleAuthProvider.credential(nativeTokens.idToken)
+        : null;
+    if (!credential) {
+      throw new Error('Google не вернул токен, необходимый для входа в Firebase.');
+    }
+    const result = await signInWithCredential(auth, credential);
+    if (!result.user || !auth.currentUser || auth.currentUser.uid !== result.user.uid) {
+      throw new Error('Google авторизовал аккаунт, но Firebase не сохранил активную сессию. Повторите вход.');
+    }
+    await result.user.getIdToken();
     return;
   }
   await signInWithPopup(auth, googleProvider);
