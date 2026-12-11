@@ -86,6 +86,14 @@ export function parseServiceAccountEnv(raw: string | undefined): ServiceAccount 
   };
 }
 
+export function isFirebaseProjectCompatible(
+  serviceAccountProjectId: string,
+  clientProjectId: string,
+): boolean {
+  return Boolean(serviceAccountProjectId && clientProjectId)
+    && serviceAccountProjectId === clientProjectId;
+}
+
 let adminDbCache: Firestore | null | undefined;
 let adminInitErrorLogged = false;
 
@@ -102,6 +110,11 @@ export function getAdminFirestore(
 
   try {
     const clientCfg = getFirebaseClientConfig();
+    if (!isFirebaseProjectCompatible(sa.projectId, clientCfg.projectId)) {
+      throw new Error(
+        `Firebase Admin project mismatch: service account uses "${sa.projectId}" but client config uses "${clientCfg.projectId}".`,
+      );
+    }
     const appName = 'mini-pvs-admin';
     const existing = getApps().find((a) => a.name === appName);
     const app: App = existing
