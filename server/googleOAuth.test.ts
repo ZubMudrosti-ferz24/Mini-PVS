@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyGoogleAccessToken } from './googleOAuth';
+import { exchangeGoogleOAuthCode, verifyGoogleAccessToken } from './googleOAuth';
 
 test('verifyGoogleAccessToken sends the access token to Google userinfo and normalizes identity', async () => {
   let requestedUrl = '';
@@ -45,4 +45,36 @@ test('verifyGoogleAccessToken rejects unverified email', async () => {
       }), { status: 200 })),
     /email не подтверждён/,
   );
+});
+
+
+test('exchangeGoogleOAuthCode sends PKCE code exchange to Google from the server', async () => {
+  let requestedUrl = '';
+  let submitted: URLSearchParams | null = null;
+  const token = await exchangeGoogleOAuthCode({
+    code: 'authorization-code-12345',
+    codeVerifier: 'a'.repeat(43),
+    redirectUri: 'http://127.0.0.1:43123',
+    clientId: '123456789-testclient.apps.googleusercontent.com',
+    clientSecret: 'desktop-client-secret',
+  }, async (input, init) => {
+    requestedUrl = String(input);
+    submitted = new URLSearchParams(String(init?.body || ''));
+    return new Response(JSON.stringify({ access_token: 'google-access-token-123456789' }), { status: 200 });
+  });
+  assert.equal(requestedUrl, 'https://oauth2.googleapis.com/token');
+  assert.equal(submitted?.get('code'), 'authorization-code-12345');
+  assert.equal(submitted?.get('code_verifier'), 'a'.repeat(43));
+  assert.equal(submitted?.get('redirect_uri'), 'http://127.0.0.1:43123');
+  assert.equal(token, 'google-access-token-123456789');
+});
+
+test('exchangeGoogleOAuthCode rejects unsafe callback URLs before making a request', async () => {
+  await assert.rejects(exchangeGoogleOAuthCode({
+    code: 'authorization-code-12345',
+    codeVerifier: 'a'.repeat(43),
+    redirectUri: 'https://attacker.example/callback',
+    clientId: '123456789-testclient.apps.googleusercontent.com',
+    clientSecret: 'desktop-client-secret',
+  }, async () => { throw new Error('fetch must not run'); }), /Некорректные параметры OAuth/);
 });
