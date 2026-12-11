@@ -198,6 +198,7 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, 
     let code = receive_oauth_code(listener, state)?;
     let client = Client::builder()
         .https_only(true)
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
