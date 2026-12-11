@@ -12,6 +12,7 @@ use url::Url;
 
 const SERVICE_NAME: &str = "Mini-PVS";
 
+// Session storage keys are namespaced as `mini_pvs_session_v1:<uid>` by the client.
 fn validate_key(key: &str) -> Result<(), String> {
     if key.is_empty() || key.len() > 128 {
         return Err("Invalid secure-storage key.".to_string());
