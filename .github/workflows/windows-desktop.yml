@@ -28,6 +28,9 @@ jobs:
       - name: Configure MSBuild environment
         uses: microsoft/setup-msbuild@v2
 
+      - name: Test native secure storage validation
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features
+
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
 
