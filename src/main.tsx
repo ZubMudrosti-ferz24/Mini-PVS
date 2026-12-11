@@ -1,7 +1,7 @@
 import { diagnosticLog, installDiagnostics } from './platform/diagnostics';
 import {createRoot} from 'react-dom/client';
 import './index.css';
-import { apiFetch } from './platform/apiTransport';
+import { apiFetch, resolveApiRequest } from './platform/apiTransport';
 import { initializeNativePlatform } from './platform/nativeBridge';
 import {
   initializeNativeLifecycle,
@@ -83,6 +83,7 @@ async function startApplication() {
   await initializeNativePlatform();
   diagnosticLog('INFO', 'startup', 'Инициализация сетевого мониторинга');
   await initializeNativeLifecycle();
+  diagnosticLog('INFO', 'network', `Адрес проверки API: ${String(resolveApiRequest('/api/health'))}`);
   diagnosticLog('INFO', 'network', 'Проверка доступности API');
   const backendReady = await waitForBackend();
   diagnosticLog(backendReady ? 'INFO' : 'WARN', 'network', backendReady ? 'API доступен' : 'API не ответил на стартовые проверки');
