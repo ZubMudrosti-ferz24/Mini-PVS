@@ -412,12 +412,17 @@ app.get('/api/desktop/latest-release', async (_req, res) => {
       }
       const match = pageResponse.url.match(/\/releases\/tag\/([^/?#]+)$/);
       if (!match) {
-        // GitHub keeps /releases/latest unchanged when the repository has no published release.
-        if (new URL(pageResponse.url).pathname.endsWith('/releases/latest')) {
+        // GitHub may leave /releases/latest unchanged or normalize it to /releases
+        // when the repository has no published stable release.
+        const finalUrl = new URL(pageResponse.url);
+        const isRepositoryReleasesPage =
+          finalUrl.hostname === 'github.com'
+          && /^\/ZubMudrosti-ferz24\/Mini-PVS\/releases(?:\/latest)?\/?$/i.test(finalUrl.pathname);
+        if (isRepositoryReleasesPage) {
           res.status(404).json({ error: 'Опубликованных стабильных релизов Mini-PVS пока нет.' });
           return;
         }
-        throw new Error('GitHub returned a Releases page without a stable release tag');
+        throw new Error(`GitHub Releases fallback ended at an unexpected URL: ${finalUrl.pathname}`);
       }
       tagName = decodeURIComponent(match[1]);
       releaseUrl = pageResponse.url;
