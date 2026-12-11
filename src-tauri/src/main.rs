@@ -293,6 +293,23 @@ async fn firebase_http_request(request: FirebaseHttpRequest) -> Result<FirebaseH
         .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+fn open_release_url(url: String) -> Result<(), String> {
+    let parsed = Url::parse(&url).map_err(|_| "Некорректная ссылка на релиз.".to_string())?;
+    let allowed = parsed.scheme() == "https"
+        && parsed.host_str() == Some("github.com")
+        && parsed.path().starts_with("/ZubMudrosti-ferz24/Mini-PVS/releases/")
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none();
+    if !allowed {
+        return Err("Разрешено открывать только официальную страницу релизов Mini-PVS.".into());
+    }
+    open::that_detached(parsed.as_str())
+        .map_err(|error| format!("Не удалось открыть системный браузер: {error}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -300,7 +317,8 @@ fn main() {
             secure_store_set,
             secure_store_remove,
             google_oauth_sign_in,
-            firebase_http_request
+            firebase_http_request,
+            open_release_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mini-PVS");
