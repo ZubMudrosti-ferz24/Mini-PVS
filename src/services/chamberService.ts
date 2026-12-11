@@ -24,6 +24,13 @@ export interface ChamberSummary {
   myRole: ChamberRole;
 }
 
+export class AccessBootstrapError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = 'AccessBootstrapError';
+  }
+}
+
 export interface UserAccessSession {
   access: AccessRequestRecord;
   chamber: ChamberSummary | null;
@@ -59,7 +66,7 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
       if ([408, 425, 429, 500, 502, 503, 504].includes(response.status)) {
         throw new TypeError('Сервер временно недоступен.');
       }
-      throw new Error(payload.error || 'Не удалось проверить статус доступа.');
+      throw new AccessBootstrapError(payload.error || 'Не удалось проверить статус доступа.', response.status);
     }
     if (payload.access.status !== 'approved') {
       await clearOfflineUserData(user.uid).catch(() => undefined);
