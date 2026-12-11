@@ -48,7 +48,9 @@
     "@capacitor/splash-screen": "8.0.2",
     "@capacitor/android": "8.6.3",
     "@aparajita/capacitor-secure-storage": "8.0.1",
-    "@tauri-apps/api": "^2.8.0"
+    "@tauri-apps/api": "^2.8.0",
+    "@tauri-apps/plugin-updater": "^2.9.0",
+    "@tauri-apps/plugin-process": "^2.3.0"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

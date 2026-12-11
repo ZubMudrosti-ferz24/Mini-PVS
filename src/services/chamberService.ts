@@ -303,8 +303,16 @@ export async function fetchChamberCases(chamberId: string): Promise<LegalCaseRec
     cases?: LegalCaseRecord[];
     error?: string;
   };
-  if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить архив.');
-  return Array.isArray(payload.cases) ? payload.cases : [];
+  if (!response.ok) {
+    throw new Error(payload.error || `Не удалось загрузить архив (HTTP ${response.status}).`);
+  }
+  // Never turn an unexpected server response into a seemingly valid empty archive.
+  // This makes API/version/route mismatches visible instead of hiding them as "no records".
+  if (!Array.isArray(payload.cases)) {
+    const contentType = response.headers.get('content-type') || 'не указан';
+    throw new Error(`Сервер вернул некорректный ответ архива: отсутствует список cases (HTTP ${response.status}, Content-Type: ${contentType}).`);
+  }
+  return payload.cases;
 }
 
 export async function saveChamberCase(

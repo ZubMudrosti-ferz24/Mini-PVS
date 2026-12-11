@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Mini-PVS",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "identifier": "com.minipvs.desktop",
   "build": {
     "beforeDevCommand": "npm run dev:client",
@@ -27,12 +27,29 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "icon": ["icons/icon.ico"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/icon.ico"
+    ],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,
         "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2NzUxMDFCNTZCNzJGNzYKUldSMkw3ZFdHeEIxcHFPNlFoZUVubnNxbmJHd05pRmRPTmpCa3FsV1l2ZU8vRWorTlNaUE5tS0E=",
+      "endpoints": [
+        "https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/download/v0.1.7-test/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }
