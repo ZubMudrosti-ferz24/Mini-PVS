@@ -168,7 +168,7 @@ export function isUserSessionStateValid(state: SessionVerificationState): boolea
   const security = state.security || {};
   const session = state.session || {};
   const device = state.device || {};
-  if (security.accessState === 'blocked' || session.status !== 'active') return false;
+  if (security.accessState !== 'active' || session.status !== 'active') return false;
   if (Number(session.sessionVersion) !== Number(security.sessionVersion || 0)) return false;
   if (!safeId(session.deviceId) || device.status !== 'active') return false;
   return true;
