@@ -382,23 +382,58 @@ app.get('/api/desktop/latest-release', async (_req, res) => {
       },
     );
 
+    let tagName = '';
+    let releaseUrl = '';
+
     if (response.status === 404) {
       res.status(404).json({ error: 'Опубликованных релизов Mini-PVS пока нет.' });
       return;
     }
-    if (!response.ok) {
-      throw new Error(`GitHub Releases API returned HTTP ${response.status}`);
+
+    if (response.status === 403) {
+      // Render's shared outbound IP can hit GitHub's unauthenticated API rate limit.
+      // The public /releases/latest page redirects directly to the current stable tag
+      // and does not consume the GitHub REST API rate limit.
+      const pageResponse = await fetch(
+        'https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/latest',
+        {
+          headers: { 'User-Agent': 'Mini-PVS-Desktop-Update-Check' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (pageResponse.status === 404) {
+        res.status(404).json({ error: 'Опубликованных релизов Mini-PVS пока нет.' });
+        return;
+      }
+      if (!pageResponse.ok) {
+        throw new Error(`GitHub Releases page returned HTTP ${pageResponse.status}`);
+      }
+      const match = pageResponse.url.match(/\/releases\/tag\/([^/?#]+)$/);
+      if (!match) {
+        throw new Error('GitHub did not redirect to a stable release tag');
+      }
+      tagName = decodeURIComponent(match[1]);
+      releaseUrl = pageResponse.url;
+    } else {
+      if (!response.ok) {
+        throw new Error(`GitHub Releases API returned HTTP ${response.status}`);
+      }
+      const release = await response.json() as {
+        tag_name?: unknown;
+        html_url?: unknown;
+        draft?: unknown;
+        prerelease?: unknown;
+      };
+      if (release.draft === true || release.prerelease === true) {
+        res.status(404).json({ error: 'Опубликованных стабильных релизов Mini-PVS пока нет.' });
+        return;
+      }
+      tagName = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+      releaseUrl = typeof release.html_url === 'string' ? release.html_url : '';
     }
 
-    const release = await response.json() as {
-      tag_name?: unknown;
-      html_url?: unknown;
-      draft?: unknown;
-      prerelease?: unknown;
-    };
-    const tagName = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
     const version = tagName.replace(/^v/i, '');
-    const releaseUrl = typeof release.html_url === 'string' ? release.html_url : '';
 
     if (
       release.draft === true
