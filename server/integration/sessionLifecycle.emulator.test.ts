@@ -1,7 +1,8 @@
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getFirestore } from 'firebase-admin/firestore';
 import {
   createUserSession,
   verifyUserSession,
@@ -25,7 +26,7 @@ const auth = {
 const deps = { db, auth, now: () => 1_800_000_000_000 };
 
 function uniqueUid(label: string): string {
-  return `lifecycle_${label}_${crypto.randomUUID().replace(/-/g, '')}`;
+  return `lifecycle_${label}_${randomUUID().replace(/-/g, '')}`;
 }
 
 async function makeSession(uid: string, deviceId = 'device_test_0001') {
