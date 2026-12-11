@@ -61,6 +61,18 @@ test('missing and malformed session state fails closed', async (t) => {
     assert.equal(isUserSessionStateValid({ security: validState.security, device: validState.device }), false);
   });
 
+  await t.test('denies a missing or unknown account security state', () => {
+    assert.equal(isUserSessionStateValid({
+      session: validState.session,
+      device: validState.device,
+    }), false);
+    assert.equal(isUserSessionStateValid({
+      security: { accessState: 'unknown', sessionVersion: 4 },
+      session: validState.session,
+      device: validState.device,
+    }), false);
+  });
+
   await t.test('denies missing device', () => {
     assert.equal(isUserSessionStateValid({ security: validState.security, session: validState.session }), false);
   });
