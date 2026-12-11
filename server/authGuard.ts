@@ -217,6 +217,7 @@ export interface VerifyAnalyzeAccessDeps {
   config?: FirebaseClientConfig;
   cacheTtlMs?: number;
   getAccessRecord?: (uid: string) => Promise<Record<string, unknown> | null>;
+  verifySession?: typeof verifyUserSession;
 }
 
 async function verifyAnalyzeAccessIdentity(
@@ -452,7 +453,7 @@ export async function verifyAnalyzeAccess(
   const access = await verifyAnalyzeAccessIdentity(authHeader, options, deps);
   if (!access.ok) return access;
   if (options.requireSession === false) return access;
-  const sessionValid = await verifyUserSession(access.uid, options.sessionId).catch(() => false);
+  const sessionValid = await (deps.verifySession || verifyUserSession)(access.uid, options.sessionId).catch(() => false);
   if (!sessionValid) {
     return { ok: false, status: 401, error: 'Сессия устройства завершена или отозвана. Выполните повторный вход.' };
   }
