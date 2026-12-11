@@ -33,9 +33,8 @@ import {
   parseAiVerificationJson,
 } from './server/citationCheckAi';
 import {
-  fetchChamberAllowExternalAi,
-  clearAuthGuardCache,
   extractBearerToken,
+  fetchChamberAllowExternalAi,
   verifyAnalyzeAccess,
   verifyOwnerAccess,
 } from './server/authGuard';
@@ -77,6 +76,8 @@ import { createEmptyPermissions, createFullOwnerPermissions, normalizePermission
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
 import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
 import { resolveAllowedCorsOrigin } from './server/cors';
+import { verifyGoogleAccessToken } from './server/googleOAuth';
+import { createServerAuthSession, revokeServerAuthSession, revokeAllServerAuthSessions } from './server/serverAuthSession';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
@@ -145,21 +146,26 @@ function getRetrievalMaxChars(): number {
 }
 
 app.get('/api/access/status', async (req, res) => {
-  const idToken = extractBearerToken(req.headers.authorization);
-  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
-  const adminAuth = getAdminAuth();
+  const identity = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, requireSession: false,
+  });
+  if (!identity.ok) { res.status(identity.status).json({ error: identity.error }); return; }
   const db = getAdminFirestore();
-  if (!adminAuth || !db) { res.status(503).json({ error: 'Сервис проверки доступа недоступен.' }); return; }
+  if (!db) { res.status(503).json({ error: 'Сервис проверки доступа недоступен.' }); return; }
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken, true);
-    if (decoded.email_verified !== true) { res.status(403).json({ error: 'Требуется подтверждённый email.' }); return; }
-    const snap = await db.doc(`accessRequests/${decoded.uid}`).get();
+    const snap = await db.doc(`accessRequests/${identity.uid}`).get();
     if (!snap.exists) { res.status(404).json({ error: 'Заявка доступа не найдена.' }); return; }
     const data = snap.data() || {};
+    let displayName = String(data.displayName || identity.email.split('@')[0] || 'Пользователь');
+    const adminAuth = getAdminAuth();
+    if (adminAuth) {
+      const userRecord = await adminAuth.getUser(identity.uid).catch(() => null);
+      if (userRecord?.displayName) displayName = userRecord.displayName;
+    }
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ access: {
-      uid: decoded.uid, email: String(data.email || decoded.email || ''),
-      displayName: String(data.displayName || decoded.name || 'Пользователь'),
+      uid: identity.uid, email: String(data.email || identity.email),
+      displayName,
       status: ['pending', 'approved', 'rejected', 'blocked'].includes(String(data.status)) ? data.status : 'pending',
       chamberId: String(data.chamberId || ''), permissions: normalizePermissions(data.permissions),
       reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
@@ -167,14 +173,15 @@ app.get('/api/access/status', async (req, res) => {
     } });
   } catch (error) {
     console.error('Access status lookup failed:', error);
-    res.status(401).json({ error: 'Не удалось подтвердить авторизацию.' });
+    res.status(503).json({ error: 'Не удалось проверить статус доступа.' });
   }
 });
 
 app.post('/api/access/bootstrap', async (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const idToken = extractBearerToken(authHeader);
-  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
+  const identity = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, requireSession: false,
+  });
+  if (!identity.ok) { res.status(identity.status).json({ error: identity.error }); return; }
   const adminAuth = getAdminAuth();
   const db = getAdminFirestore();
   if (!adminAuth || !db) {
@@ -182,13 +189,13 @@ app.post('/api/access/bootstrap', async (req, res) => {
     return;
   }
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken, true);
-    const uid = decoded.uid;
-    const email = typeof decoded.email === 'string' ? decoded.email.trim().slice(0, 160) : '';
-    if (!email || decoded.email_verified !== true) {
+    const uid = identity.uid;
+    const email = identity.email.trim().slice(0, 160);
+    if (!email) {
       res.status(403).json({ error: 'Требуется подтверждённая учётная запись Google.' }); return;
     }
-    const displayName = String(decoded.name || email.split('@')[0] || 'Пользователь').slice(0, 100);
+    const userRecord = await adminAuth.getUser(uid);
+    const displayName = String(userRecord.displayName || email.split('@')[0] || 'Пользователь').slice(0, 100);
     const profileRef = db.doc(`users/${uid}/private/profile`);
     const accessRef = db.doc(`accessRequests/${uid}`);
     const [profileSnap, accessSnap] = await Promise.all([profileRef.get(), accessRef.get()]);
@@ -284,6 +291,61 @@ app.post('/api/access/bootstrap', async (req, res) => {
   } catch (error) {
     console.error('Access bootstrap failed:', error);
     res.status(503).json({ error: 'Не удалось подготовить доступ к Mini-PVS.' });
+  }
+});
+
+app.post('/api/auth/windows-session', async (req, res) => {
+  const accessToken = typeof req.body?.accessToken === 'string' ? req.body.accessToken : '';
+  const deviceId = req.body?.deviceId;
+  if (!accessToken || typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(deviceId)) {
+    res.status(400).json({ error: 'Переданы некорректные данные авторизации или устройства.' });
+    return;
+  }
+  const adminAuth = getAdminAuth();
+  if (!adminAuth) {
+    res.status(503).json({ error: 'Серверная авторизация временно недоступна.' });
+    return;
+  }
+  let serverToken = '';
+  try {
+    const googleIdentity = await verifyGoogleAccessToken(accessToken);
+    let userRecord;
+    try {
+      userRecord = await adminAuth.getUserByEmail(googleIdentity.email);
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code !== 'auth/user-not-found') throw error;
+      userRecord = await adminAuth.createUser({
+        email: googleIdentity.email,
+        emailVerified: true,
+        displayName: googleIdentity.name || googleIdentity.email.split('@')[0],
+      });
+    }
+    if (userRecord.disabled || userRecord.emailVerified !== true) {
+      res.status(403).json({ error: 'Учётная запись отключена или email не подтверждён.' });
+      return;
+    }
+    const authTime = Math.floor(Date.now() / 1000);
+    const issued = await createServerAuthSession(userRecord.uid, googleIdentity.email, authTime);
+    serverToken = issued.token;
+    const deviceSession = await createUserSession(
+      userRecord.uid, req.headers['user-agent'] || '', deviceId, authTime,
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(201).json({
+      token: issued.token,
+      expiresAtMs: issued.expiresAtMs,
+      sessionId: deviceSession.sessionId,
+      user: {
+        uid: userRecord.uid,
+        email: googleIdentity.email,
+        displayName: userRecord.displayName || googleIdentity.name || googleIdentity.email.split('@')[0],
+      },
+    });
+  } catch (error) {
+    if (serverToken) await revokeServerAuthSession(serverToken).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'Не удалось завершить серверную авторизацию.';
+    res.status(401).json({ error: message });
   }
 });
 
@@ -454,7 +516,6 @@ app.put('/api/access-requests/:uid', async (req, res) => {
       permissions,
       reviewedBy: access.uid,
     });
-    clearAuthGuardCache(targetUid);
     res.json({ ok: true });
   } catch (error) {
     console.error('Failed to update user access:', error);
@@ -504,7 +565,6 @@ app.delete('/api/access-requests/:uid', async (req, res) => {
       permissions: revokedPermissions,
       reviewedBy: access.uid,
     });
-    clearAuthGuardCache(targetUid);
     await db.doc(`accessRequests/${targetUid}`).delete();
     res.json({ ok: true });
   } catch (error) {
@@ -543,15 +603,22 @@ app.delete('/api/auth/devices/:deviceId', async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
-  try { await revokeUserSession(access.uid, req.get('X-MiniPVS-Session')); res.json({ ok: true }); }
-  catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
+  try {
+    await revokeUserSession(access.uid, req.get('X-MiniPVS-Session'));
+    const bearer = extractBearerToken(req.headers.authorization);
+    if (bearer?.startsWith('mpvs_')) await revokeServerAuthSession(bearer);
+    res.json({ ok: true });
+  } catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
 });
 
 app.post('/api/auth/logout-all', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
-  try { await revokeAllUserSessions(access.uid); res.json({ ok: true }); }
-  catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
+  try {
+    await revokeAllUserSessions(access.uid);
+    await revokeAllServerAuthSessions(access.uid);
+    res.json({ ok: true });
+  } catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
 });
 
 app.get('/api/usage', async (req, res) => {
