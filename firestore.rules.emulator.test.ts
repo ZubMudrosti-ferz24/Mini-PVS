@@ -78,6 +78,26 @@ test('authenticated clients cannot list protected collections', async () => {
   await assertFails(getDocs(collection(db, 'usage')));
 });
 
+
+test('owner identities cannot bypass the server-only Firestore boundary', async () => {
+  const legacyOwnerDb = env.authenticatedContext('legacy-owner-uid', {
+    email: 'kartashowyar777@gmail.com',
+    email_verified: true,
+    auth_time: 1_800_000_000,
+  }).firestore();
+  const configuredOwnerDb = env.authenticatedContext('configured-owner-uid', {
+    email: 'owner-alias@example.test',
+    email_verified: true,
+    auth_time: 1_800_000_000,
+  }).firestore();
+
+  for (const db of [legacyOwnerDb, configuredOwnerDb]) {
+    await assertFails(getDoc(doc(db, 'accessRequests/legacy-owner-uid')));
+    await assertFails(getDoc(doc(db, 'chambers/chamber_123')));
+    await assertFails(getDocs(collection(db, 'chambers')));
+  }
+});
+
 test('server-side Admin SDK bypass is available only through emulator security-disabled context', async () => {
   await env.withSecurityRulesDisabled(async (context) => {
     const ref = doc(context.firestore(), 'chambers/chamber_123/cases/case_123');
