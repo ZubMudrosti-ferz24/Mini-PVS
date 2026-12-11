@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { authenticatedApiFetch, ensureDeviceSession } from './sessionClient';
+import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession } from './sessionClient';
 import { apiFetch } from '../platform/apiTransport';
 import { createDefaultCharterConfig } from '../utils/defaultCharter';
 import { clearOfflineUserData, getOfflineAccessVerification, isOfflineVerificationValid, readOfflineSnapshot } from './offlineCache';
@@ -83,7 +83,7 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
 }
 
 export function shouldRevokeOfflineGrantFromAccessPoll(status: number, pollingWithSession: boolean): boolean {
-  return pollingWithSession && status === 403;
+  return pollingWithSession && (status === 401 || status === 403);
 }
 
 export function subscribeMyAccessRequest(
@@ -114,8 +114,9 @@ export function subscribeMyAccessRequest(
       };
       if (!response.ok || !payload.access) {
         if (shouldRevokeOfflineGrantFromAccessPoll(response.status, pollingWithSession)) {
-          // This endpoint only checks the current user's access. Any 403 means
-          // the previously approved offline grant is no longer trustworthy.
+          // A 401 means the device session is no longer valid; a 403 means
+          // access is no longer approved. Neither can retain an offline grant.
+          await clearStoredSession(user.uid).catch(() => undefined);
           await clearOfflineUserData(user.uid).catch(() => undefined);
           const { signOutFromPlatform } = await import('../platform/platformAuth');
           await signOutFromPlatform().catch(() => undefined);
