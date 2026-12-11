@@ -295,9 +295,16 @@ app.post('/api/access/bootstrap', async (req, res) => {
 });
 
 app.post('/api/auth/windows-session', async (req, res) => {
-  const accessToken = typeof req.body?.accessToken === 'string' ? req.body.accessToken : '';
+  const { code, codeVerifier, redirectUri, clientId, clientSecret } = req.body || {};
   const deviceId = req.body?.deviceId;
-  if (!accessToken || typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(deviceId)) {
+  if (
+    typeof code !== 'string' || code.length < 10 || code.length > 4096
+    || typeof codeVerifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(codeVerifier)
+    || typeof redirectUri !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(redirectUri)
+    || typeof clientId !== 'string' || !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId)
+    || typeof clientSecret !== 'string' || clientSecret.length < 8 || clientSecret.length > 256
+    || typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(deviceId)
+  ) {
     res.status(400).json({ error: 'Переданы некорректные данные авторизации или устройства.' });
     return;
   }
@@ -308,6 +315,9 @@ app.post('/api/auth/windows-session', async (req, res) => {
   }
   let serverToken = '';
   try {
+    const accessToken = await exchangeGoogleOAuthCode({
+      code, codeVerifier, redirectUri, clientId, clientSecret,
+    });
     const googleIdentity = await verifyGoogleAccessToken(accessToken);
     let userRecord;
     try {
@@ -345,6 +355,7 @@ app.post('/api/auth/windows-session', async (req, res) => {
   } catch (error) {
     if (serverToken) await revokeServerAuthSession(serverToken).catch(() => undefined);
     const message = error instanceof Error ? error.message : 'Не удалось завершить серверную авторизацию.';
+    console.error('Windows OAuth exchange failed:', message);
     res.status(401).json({ error: message });
   }
 });
