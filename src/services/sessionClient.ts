@@ -3,6 +3,7 @@ import { apiFetch } from '../platform/apiTransport';
 import { isNetworkOnline, setApiReachable } from '../platform/nativeLifecycle';
 import { platformStorageGet, platformStorageRemove, platformStorageSet } from '../platform/storage';
 import type { User } from 'firebase/auth';
+import { shouldSignOutAfterSessionCreation } from '../utils/authRecovery';
 
 const DEVICE_ID_KEY = 'mini_pvs_device_id_v1';
 const SESSION_KEY_PREFIX = 'mini_pvs_session_v1:';
@@ -75,6 +76,14 @@ export async function ensureDeviceSession(user: User): Promise<string> {
   });
   const payload = await create.json().catch(() => ({})) as { sessionId?: string; error?: string };
   if (!create.ok || !payload.sessionId) {
+    if (shouldSignOutAfterSessionCreation(create.status)) {
+      // The Firebase credential itself was rejected after bootstrap. Do not
+      // leave the UI authenticated with no usable server session.
+      await clearStoredSession(user.uid).catch(() => undefined);
+      await clearOfflineUserData(user.uid).catch(() => undefined);
+      const { signOutFromPlatform } = await import('../platform/platformAuth');
+      await signOutFromPlatform().catch(() => undefined);
+    }
     throw new Error(payload.error || 'Не удалось создать сессию устройства.');
   }
   await storageSet(sessionKey(user.uid), payload.sessionId);
