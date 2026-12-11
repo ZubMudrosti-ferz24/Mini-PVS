@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - feature/windows-post-auth-bootstrap
+      - fix/windows-firebase-native-transport
 
 permissions:
   contents: read
