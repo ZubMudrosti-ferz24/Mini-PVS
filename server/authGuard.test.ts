@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearAuthGuardCache,
   evaluateChamberLlmSettingsDocument,
   evaluateFirestoreAccessDocument,
   extractBearerToken,
@@ -210,4 +211,105 @@ test('verifyAnalyzeAccess and verifyOwnerAccess return 401 when Authorization he
   if (!ownerRes.ok) {
     assert.equal(ownerRes.status, 401);
   }
+});
+
+
+test('verifyAnalyzeAccess enforces the active Mini-PVS device session after Firebase identity verification', async (t) => {
+  const deps = {
+    config: {
+      projectId: 'demo-mini-pvs',
+      apiKey: 'test-api-key',
+      firestoreDatabaseId: '(default)',
+    },
+    fetchImpl: (async () => new Response(JSON.stringify({
+      users: [{
+        localId: 'uid_12345678',
+        email: 'member@example.test',
+        emailVerified: true,
+      }],
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch,
+    getAccessRecord: async () => ({
+      status: 'approved',
+      chamberId: 'chamber_123',
+      permissions: { analyze: true, fullOwner: false },
+    }),
+    verifySession: async (_uid: string, sessionId: unknown) => sessionId === 'active-session',
+  };
+
+  await t.test('accepts an approved user with an active device session', async () => {
+    const result = await verifyAnalyzeAccess(
+      'Bearer header.payload.signature',
+      { sessionId: 'active-session' },
+      deps,
+    );
+    assert.equal(result.ok, true);
+  });
+
+  await t.test('rejects a revoked or unknown device session with 401', async () => {
+    const result = await verifyAnalyzeAccess(
+      'Bearer header.payload.signature',
+      { sessionId: 'revoked-session' },
+      deps,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 401);
+  });
+
+  await t.test('rejects a missing device session with 401', async () => {
+    const result = await verifyAnalyzeAccess(
+      'Bearer header.payload.signature',
+      {},
+      deps,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 401);
+  });
+});
+
+test('clearAuthGuardCache refreshes a cached access decision after re-approval', async () => {
+  const uid = 'uid_reapproval_cache_test';
+  const token = 'Bearer reapproval.cache.signature';
+  let accessRecord: Record<string, unknown> = {
+    status: 'pending',
+    chamberId: 'chamber_123',
+    permissions: { analyze: true },
+  };
+  let now = 1_900_000_000_000;
+  const deps = {
+    config: {
+      projectId: 'demo-mini-pvs',
+      apiKey: 'test-api-key',
+      firestoreDatabaseId: '(default)',
+    },
+    fetchImpl: (async () => new Response(JSON.stringify({
+      users: [{ localId: uid, email: 'member@example.test', emailVerified: true }],
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch,
+    getAccessRecord: async () => accessRecord,
+    verifySession: async () => true,
+    now: () => now,
+    cacheTtlMs: 60_000,
+  };
+
+  clearAuthGuardCache(uid);
+  const denied = await verifyAnalyzeAccess(token, { sessionId: 'session-new' }, deps);
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.equal(denied.status, 403);
+
+  accessRecord = {
+    status: 'approved',
+    chamberId: 'chamber_123',
+    permissions: { analyze: true },
+  };
+  clearAuthGuardCache(uid);
+  now += 1;
+  const approved = await verifyAnalyzeAccess(token, { sessionId: 'session-new' }, deps);
+  assert.equal(approved.ok, true);
+
+  clearAuthGuardCache(uid);
 });

@@ -3,6 +3,8 @@ import { apiFetch } from '../platform/apiTransport';
 import { isNetworkOnline, setApiReachable } from '../platform/nativeLifecycle';
 import { platformStorageGet, platformStorageRemove, platformStorageSet } from '../platform/storage';
 import type { User } from 'firebase/auth';
+import { shouldSignOutAfterSessionCreation } from '../utils/authRecovery';
+import { getActiveAuthUser } from '../platform/serverAuth';
 
 const DEVICE_ID_KEY = 'mini_pvs_device_id_v1';
 const SESSION_KEY_PREFIX = 'mini_pvs_session_v1:';
@@ -44,6 +46,10 @@ export async function getStoredSessionId(uid: string): Promise<string> {
   return storageGet(sessionKey(uid));
 }
 
+export async function saveStoredSessionId(uid: string, sessionId: string): Promise<void> {
+  await storageSet(sessionKey(uid), sessionId);
+}
+
 export async function clearStoredSession(uid: string): Promise<void> {
   await storageRemove(sessionKey(uid));
 }
@@ -75,6 +81,14 @@ export async function ensureDeviceSession(user: User): Promise<string> {
   });
   const payload = await create.json().catch(() => ({})) as { sessionId?: string; error?: string };
   if (!create.ok || !payload.sessionId) {
+    if (shouldSignOutAfterSessionCreation(create.status)) {
+      // The Firebase credential itself was rejected after bootstrap. Do not
+      // leave the UI authenticated with no usable server session.
+      await clearStoredSession(user.uid).catch(() => undefined);
+      await clearOfflineUserData(user.uid).catch(() => undefined);
+      const { signOutFromPlatform } = await import('../platform/platformAuth');
+      await signOutFromPlatform().catch(() => undefined);
+    }
     throw new Error(payload.error || 'Не удалось создать сессию устройства.');
   }
   await storageSet(sessionKey(user.uid), payload.sessionId);
@@ -89,7 +103,8 @@ export async function authenticatedApiFetch(
   if (!isNetworkOnline() && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     throw new Error('В офлайн-режиме изменения и запросы к ИИ запрещены.');
   }
-  const user = (await import('../firebase')).auth.currentUser;
+  const firebaseUser = (await import('../firebase')).auth.currentUser;
+  const user = getActiveAuthUser(firebaseUser);
   if (!user) throw new Error('Требуется авторизация.');
   const idToken = await user.getIdToken();
   const sessionId = await getStoredSessionId(user.uid);

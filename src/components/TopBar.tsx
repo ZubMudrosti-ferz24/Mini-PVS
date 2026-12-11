@@ -2,6 +2,8 @@ import React from 'react';
 import { Moon, Sun } from 'lucide-react';
 import type { ThemeMode, UsageSummaryResponse } from '../types/legal';
 import { UsageIndicator } from './UsageIndicator';
+import { UpdateChecker } from './UpdateChecker';
+import { getNativePlatform } from '../platform/nativeBridge';
 
 export type NavTab = 'workbench' | 'laws' | 'archive' | 'rules';
 
@@ -96,6 +98,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             isOwner={isOwner}
             onRefresh={onRefreshUsage}
           />
+
+          {getNativePlatform() === 'windows' ? <UpdateChecker /> : null}
 
           <button
             type="button"

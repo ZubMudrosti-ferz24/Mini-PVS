@@ -33,8 +33,8 @@ import {
   parseAiVerificationJson,
 } from './server/citationCheckAi';
 import {
-  fetchChamberAllowExternalAi,
   extractBearerToken,
+  fetchChamberAllowExternalAi,
   verifyAnalyzeAccess,
   verifyOwnerAccess,
 } from './server/authGuard';
@@ -76,6 +76,8 @@ import { createEmptyPermissions, createFullOwnerPermissions, normalizePermission
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
 import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
 import { resolveAllowedCorsOrigin } from './server/cors';
+import { exchangeGoogleOAuthCode, verifyGoogleAccessToken } from './server/googleOAuth';
+import { createServerAuthSession, revokeServerAuthSession, revokeAllServerAuthSessions } from './server/serverAuthSession';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
   createUserSession,
@@ -144,21 +146,26 @@ function getRetrievalMaxChars(): number {
 }
 
 app.get('/api/access/status', async (req, res) => {
-  const idToken = extractBearerToken(req.headers.authorization);
-  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
-  const adminAuth = getAdminAuth();
+  const identity = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, requireSession: false,
+  });
+  if (!identity.ok) { res.status(identity.status).json({ error: identity.error }); return; }
   const db = getAdminFirestore();
-  if (!adminAuth || !db) { res.status(503).json({ error: 'Сервис проверки доступа недоступен.' }); return; }
+  if (!db) { res.status(503).json({ error: 'Сервис проверки доступа недоступен.' }); return; }
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken, true);
-    if (decoded.email_verified !== true) { res.status(403).json({ error: 'Требуется подтверждённый email.' }); return; }
-    const snap = await db.doc(`accessRequests/${decoded.uid}`).get();
+    const snap = await db.doc(`accessRequests/${identity.uid}`).get();
     if (!snap.exists) { res.status(404).json({ error: 'Заявка доступа не найдена.' }); return; }
     const data = snap.data() || {};
+    let displayName = String(data.displayName || identity.email.split('@')[0] || 'Пользователь');
+    const adminAuth = getAdminAuth();
+    if (adminAuth) {
+      const userRecord = await adminAuth.getUser(identity.uid).catch(() => null);
+      if (userRecord?.displayName) displayName = userRecord.displayName;
+    }
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ access: {
-      uid: decoded.uid, email: String(data.email || decoded.email || ''),
-      displayName: String(data.displayName || decoded.name || 'Пользователь'),
+      uid: identity.uid, email: String(data.email || identity.email),
+      displayName,
       status: ['pending', 'approved', 'rejected', 'blocked'].includes(String(data.status)) ? data.status : 'pending',
       chamberId: String(data.chamberId || ''), permissions: normalizePermissions(data.permissions),
       reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
@@ -166,14 +173,15 @@ app.get('/api/access/status', async (req, res) => {
     } });
   } catch (error) {
     console.error('Access status lookup failed:', error);
-    res.status(401).json({ error: 'Не удалось подтвердить авторизацию.' });
+    res.status(503).json({ error: 'Не удалось проверить статус доступа.' });
   }
 });
 
 app.post('/api/access/bootstrap', async (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const idToken = extractBearerToken(authHeader);
-  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
+  const identity = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, requireSession: false,
+  });
+  if (!identity.ok) { res.status(identity.status).json({ error: identity.error }); return; }
   const adminAuth = getAdminAuth();
   const db = getAdminFirestore();
   if (!adminAuth || !db) {
@@ -181,13 +189,13 @@ app.post('/api/access/bootstrap', async (req, res) => {
     return;
   }
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken, true);
-    const uid = decoded.uid;
-    const email = typeof decoded.email === 'string' ? decoded.email.trim().slice(0, 160) : '';
-    if (!email || decoded.email_verified !== true) {
+    const uid = identity.uid;
+    const email = identity.email.trim().slice(0, 160);
+    if (!email) {
       res.status(403).json({ error: 'Требуется подтверждённая учётная запись Google.' }); return;
     }
-    const displayName = String(decoded.name || email.split('@')[0] || 'Пользователь').slice(0, 100);
+    const userRecord = await adminAuth.getUser(uid);
+    const displayName = String(userRecord.displayName || email.split('@')[0] || 'Пользователь').slice(0, 100);
     const profileRef = db.doc(`users/${uid}/private/profile`);
     const accessRef = db.doc(`accessRequests/${uid}`);
     const [profileSnap, accessSnap] = await Promise.all([profileRef.get(), accessRef.get()]);
@@ -283,6 +291,177 @@ app.post('/api/access/bootstrap', async (req, res) => {
   } catch (error) {
     console.error('Access bootstrap failed:', error);
     res.status(503).json({ error: 'Не удалось подготовить доступ к Mini-PVS.' });
+  }
+});
+
+app.post('/api/auth/windows-session', async (req, res) => {
+  const { code, codeVerifier, redirectUri, clientId, clientSecret } = req.body || {};
+  const deviceId = req.body?.deviceId;
+  if (
+    typeof code !== 'string' || code.length < 10 || code.length > 4096
+    || typeof codeVerifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(codeVerifier)
+    || typeof redirectUri !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(redirectUri)
+    || typeof clientId !== 'string' || !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId)
+    || typeof clientSecret !== 'string' || clientSecret.length < 8 || clientSecret.length > 256
+    || typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(deviceId)
+  ) {
+    res.status(400).json({ error: 'Переданы некорректные данные авторизации или устройства.' });
+    return;
+  }
+  const adminAuth = getAdminAuth();
+  if (!adminAuth) {
+    res.status(503).json({ error: 'Серверная авторизация временно недоступна.' });
+    return;
+  }
+  let serverToken = '';
+  try {
+    const accessToken = await exchangeGoogleOAuthCode({
+      code, codeVerifier, redirectUri, clientId, clientSecret,
+    });
+    const googleIdentity = await verifyGoogleAccessToken(accessToken);
+    let userRecord;
+    try {
+      userRecord = await adminAuth.getUserByEmail(googleIdentity.email);
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code !== 'auth/user-not-found') throw error;
+      userRecord = await adminAuth.createUser({
+        email: googleIdentity.email,
+        emailVerified: true,
+        displayName: googleIdentity.name || googleIdentity.email.split('@')[0],
+      });
+    }
+    if (userRecord.disabled || userRecord.emailVerified !== true) {
+      res.status(403).json({ error: 'Учётная запись отключена или email не подтверждён.' });
+      return;
+    }
+    const authTime = Math.floor(Date.now() / 1000);
+    const issued = await createServerAuthSession(userRecord.uid, googleIdentity.email, authTime);
+    serverToken = issued.token;
+    const deviceSession = await createUserSession(
+      userRecord.uid, req.headers['user-agent'] || '', deviceId, authTime,
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(201).json({
+      token: issued.token,
+      expiresAtMs: issued.expiresAtMs,
+      sessionId: deviceSession.sessionId,
+      user: {
+        uid: userRecord.uid,
+        email: googleIdentity.email,
+        displayName: userRecord.displayName || googleIdentity.name || googleIdentity.email.split('@')[0],
+      },
+    });
+  } catch (error) {
+    if (serverToken) await revokeServerAuthSession(serverToken).catch(() => undefined);
+    const message = error instanceof Error ? error.message : 'Не удалось завершить серверную авторизацию.';
+    console.error('Windows OAuth exchange failed:', message);
+    res.status(401).json({ error: message });
+  }
+});
+
+let latestDesktopReleaseCache: { expiresAt: number; payload: { version: string; tagName: string; releaseUrl: string } } | null = null;
+
+app.get('/api/desktop/latest-release', async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  if (latestDesktopReleaseCache && latestDesktopReleaseCache.expiresAt > Date.now()) {
+    res.json(latestDesktopReleaseCache.payload);
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      'https://api.github.com/repos/ZubMudrosti-ferz24/Mini-PVS/releases/latest',
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Mini-PVS-Desktop-Update-Check',
+        },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+
+    let tagName = '';
+    let releaseUrl = '';
+    let release: { tag_name?: unknown; html_url?: unknown; draft?: unknown; prerelease?: unknown } | null = null;
+
+    if (response.status === 404) {
+      res.status(404).json({ error: 'Опубликованных релизов Mini-PVS пока нет.' });
+      return;
+    }
+
+    if (response.status === 403) {
+      // Render's shared outbound IP can hit GitHub's unauthenticated API rate limit.
+      // The public /releases/latest page redirects directly to the current stable tag
+      // and does not consume the GitHub REST API rate limit.
+      const pageResponse = await fetch(
+        'https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/latest',
+        {
+          headers: { 'User-Agent': 'Mini-PVS-Desktop-Update-Check' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (pageResponse.status === 404) {
+        res.status(404).json({ error: 'Опубликованных релизов Mini-PVS пока нет.' });
+        return;
+      }
+      if (!pageResponse.ok) {
+        throw new Error(`GitHub Releases page returned HTTP ${pageResponse.status}`);
+      }
+      const match = pageResponse.url.match(/\/releases\/tag\/([^/?#]+)$/);
+      if (!match) {
+        // GitHub may leave /releases/latest unchanged or normalize it to /releases
+        // when the repository has no published stable release.
+        const finalUrl = new URL(pageResponse.url);
+        const isRepositoryReleasesPage =
+          finalUrl.hostname === 'github.com'
+          && /^\/ZubMudrosti-ferz24\/Mini-PVS\/releases(?:\/latest)?\/?$/i.test(finalUrl.pathname);
+        if (isRepositoryReleasesPage) {
+          res.status(404).json({ error: 'Опубликованных стабильных релизов Mini-PVS пока нет.' });
+          return;
+        }
+        throw new Error(`GitHub Releases fallback ended at an unexpected URL: ${finalUrl.pathname}`);
+      }
+      tagName = decodeURIComponent(match[1]);
+      releaseUrl = pageResponse.url;
+    } else {
+      if (!response.ok) {
+        throw new Error(`GitHub Releases API returned HTTP ${response.status}`);
+      }
+      release = await response.json() as {
+        tag_name?: unknown;
+        html_url?: unknown;
+        draft?: unknown;
+        prerelease?: unknown;
+      };
+      if (release.draft === true || release.prerelease === true) {
+        res.status(404).json({ error: 'Опубликованных стабильных релизов Mini-PVS пока нет.' });
+        return;
+      }
+      tagName = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+      releaseUrl = typeof release.html_url === 'string' ? release.html_url : '';
+    }
+
+    const version = tagName.replace(/^v/i, '');
+
+    if (
+      release?.draft === true
+      || release?.prerelease === true
+      || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)
+      || !releaseUrl.startsWith('https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/')
+    ) {
+      res.status(502).json({ error: 'Последний релиз имеет некорректные метаданные.' });
+      return;
+    }
+
+    const payload = { version, tagName, releaseUrl };
+    latestDesktopReleaseCache = { payload, expiresAt: Date.now() + 5 * 60_000 };
+    res.json(payload);
+  } catch (error) {
+    console.error('Desktop release check failed:', error);
+    res.status(503).json({ error: 'Не удалось получить сведения о последней версии.' });
   }
 });
 
@@ -540,15 +719,22 @@ app.delete('/api/auth/devices/:deviceId', async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
-  try { await revokeUserSession(access.uid, req.get('X-MiniPVS-Session')); res.json({ ok: true }); }
-  catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
+  try {
+    await revokeUserSession(access.uid, req.get('X-MiniPVS-Session'));
+    const bearer = extractBearerToken(req.headers.authorization);
+    if (bearer?.startsWith('mpvs_')) await revokeServerAuthSession(bearer);
+    res.json({ ok: true });
+  } catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
 });
 
 app.post('/api/auth/logout-all', async (req, res) => {
   const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
   if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
-  try { await revokeAllUserSessions(access.uid); res.json({ ok: true }); }
-  catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
+  try {
+    await revokeAllUserSessions(access.uid);
+    await revokeAllServerAuthSessions(access.uid);
+    res.json({ ok: true });
+  } catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
 });
 
 app.get('/api/usage', async (req, res) => {
