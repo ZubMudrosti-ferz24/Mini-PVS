@@ -82,6 +82,10 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
   }
 }
 
+export function shouldRevokeOfflineGrantFromAccessPoll(status: number, pollingWithSession: boolean): boolean {
+  return pollingWithSession && status === 403;
+}
+
 export function subscribeMyAccessRequest(
   user: User,
   initialStatus: AccessStatus,
@@ -109,7 +113,7 @@ export function subscribeMyAccessRequest(
         error?: string;
       };
       if (!response.ok || !payload.access) {
-        if (pollingWithSession && response.status === 403) {
+        if (shouldRevokeOfflineGrantFromAccessPoll(response.status, pollingWithSession)) {
           // This endpoint only checks the current user's access. Any 403 means
           // the previously approved offline grant is no longer trustworthy.
           await clearOfflineUserData(user.uid).catch(() => undefined);
