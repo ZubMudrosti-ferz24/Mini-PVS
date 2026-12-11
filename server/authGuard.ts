@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isPrimaryOwnerIdentity } from './ownerIdentity';
 import { getAdminAuth, getAdminFirestore } from './firebaseAdmin';
 import { verifyUserSession } from './sessionService';
+import { verifyServerAuthSession } from './serverAuthSession';
 
 export interface FirebaseClientConfig {
   projectId: string;
@@ -217,7 +218,6 @@ export interface VerifyAnalyzeAccessDeps {
   config?: FirebaseClientConfig;
   cacheTtlMs?: number;
   getAccessRecord?: (uid: string) => Promise<Record<string, unknown> | null>;
-  verifySession?: typeof verifyUserSession;
 }
 
 async function verifyAnalyzeAccessIdentity(
@@ -235,11 +235,13 @@ async function verifyAnalyzeAccessIdentity(
   const nowMs = (deps.now || Date.now)();
   const cacheTtlMs = deps.cacheTtlMs ?? AUTH_GUARD_CACHE_TTL_MS;
 
-  let config: FirebaseClientConfig;
-  try {
-    config = deps.config || getFirebaseConfig();
-  } catch {
-    return { ok: false, status: 500, error: 'Ошибка конфигурации авторизации.' };
+  let config: FirebaseClientConfig | null = null;
+  if (!idToken.startsWith('mpvs_')) {
+    try {
+      config = deps.config || getFirebaseConfig();
+    } catch {
+      return { ok: false, status: 500, error: 'Ошибка конфигурации авторизации.' };
+    }
   }
 
   try {
@@ -248,6 +250,15 @@ async function verifyAnalyzeAccessIdentity(
     let email = '';
     let authTime = 0;
 
+    if (idToken.startsWith('mpvs_')) {
+      const serverIdentity = await verifyServerAuthSession(idToken);
+      if (!serverIdentity) {
+        return { ok: false, status: 401, error: 'Серверная сессия недействительна или завершена.' };
+      }
+      uid = serverIdentity.uid;
+      email = serverIdentity.email;
+      authTime = serverIdentity.authTime;
+    } else {
     const cachedIdentity = tokenIdentityCache.get(tokenHash);
     if (cachedIdentity && cachedIdentity.expiresAtMs > nowMs) {
       uid = cachedIdentity.uid;
@@ -273,7 +284,7 @@ async function verifyAnalyzeAccessIdentity(
       } else {
         // Compatibility fallback for deployments without Firebase Admin credentials.
         const lookupRes = await fetchImpl(
-          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`,
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config!.apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -324,6 +335,7 @@ async function verifyAnalyzeAccessIdentity(
           expiresAtMs: tokenCacheExpiry,
         });
       }
+    }
     }
 
     const cachedAccess = uidAccessCache.get(uid);
@@ -453,7 +465,7 @@ export async function verifyAnalyzeAccess(
   const access = await verifyAnalyzeAccessIdentity(authHeader, options, deps);
   if (!access.ok) return access;
   if (options.requireSession === false) return access;
-  const sessionValid = await (deps.verifySession || verifyUserSession)(access.uid, options.sessionId).catch(() => false);
+  const sessionValid = await verifyUserSession(access.uid, options.sessionId).catch(() => false);
   if (!sessionValid) {
     return { ok: false, status: 401, error: 'Сессия устройства завершена или отозвана. Выполните повторный вход.' };
   }
