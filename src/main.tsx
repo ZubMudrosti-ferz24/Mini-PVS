@@ -1,3 +1,4 @@
+import { diagnosticLog, installDiagnostics } from './platform/diagnostics';
 import {createRoot} from 'react-dom/client';
 import './index.css';
 import { apiFetch } from './platform/apiTransport';
@@ -13,6 +14,9 @@ declare global {
     __MINIPVS_BOOTED__?: boolean;
   }
 }
+
+installDiagnostics();
+diagnosticLog('INFO', 'startup', 'Модуль запуска загружен');
 
 const rootElement = document.getElementById('root');
 const bootScreen = document.getElementById('boot-screen');
@@ -73,10 +77,15 @@ async function waitForBackend(): Promise<boolean> {
 }
 
 async function startApplication() {
+  diagnosticLog('INFO', 'startup', 'Начало инициализации Mini-PVS');
   if (!rootElement) throw new Error('Не найден корневой элемент приложения.');
+  diagnosticLog('INFO', 'startup', 'Инициализация нативной платформы');
   await initializeNativePlatform();
+  diagnosticLog('INFO', 'startup', 'Инициализация сетевого мониторинга');
   await initializeNativeLifecycle();
+  diagnosticLog('INFO', 'network', 'Проверка доступности API');
   const backendReady = await waitForBackend();
+  diagnosticLog(backendReady ? 'INFO' : 'WARN', 'network', backendReady ? 'API доступен' : 'API не ответил на стартовые проверки');
   setApiReachable(backendReady);
 
   setBootMessage(backendReady
@@ -84,12 +93,14 @@ async function startApplication() {
     : 'Сервер временно недоступен. Открываем ранее сохранённые данные…');
   const { default: App } = await import('./App.tsx');
   createRoot(rootElement).render(<App />);
+  diagnosticLog('INFO', 'startup', 'Интерфейс React смонтирован');
 
   window.__MINIPVS_BOOTED__ = true;
   bootScreen?.remove();
 }
 
 void startApplication().catch((error: unknown) => {
+  diagnosticLog('ERROR', 'startup', 'Не удалось запустить приложение', error);
   if (bootTitle) bootTitle.textContent = 'Не удалось запустить Mini-PVS';
   setBootMessage(error instanceof Error && error.message
     ? error.message
