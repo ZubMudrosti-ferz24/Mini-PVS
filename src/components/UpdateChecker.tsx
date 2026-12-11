@@ -5,6 +5,7 @@ import { apiFetch } from '../platform/apiTransport';
 
 type CheckState =
   | { kind: 'idle' | 'checking' }
+  | { kind: 'none' }
   | { kind: 'current'; version: string }
   | { kind: 'update'; currentVersion: string; latestVersion: string; releaseUrl: string }
   | { kind: 'error'; message: string };
@@ -45,7 +46,7 @@ export function UpdateChecker() {
       ]);
 
       if (response.status === 404) {
-        setState({ kind: 'error', message: 'Релизы ещё не опубликованы.' });
+        setState({ kind: 'none' });
         return;
       }
 
@@ -93,6 +94,11 @@ export function UpdateChecker() {
         <span className="hidden xl:inline">{state.kind === 'checking' ? 'Проверяем…' : 'Обновления'}</span>
       </button>
 
+      {state.kind === 'none' && (
+        <span role="status" title="В репозитории пока нет опубликованных стабильных релизов." className="hidden lg:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          Релизов пока нет
+        </span>
+      )}
       {state.kind === 'current' && (
         <span role="status" className="hidden lg:inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
           <CheckCircle2 className="h-3.5 w-3.5" /> v{state.version} актуальна
