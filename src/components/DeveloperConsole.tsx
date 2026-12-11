@@ -5,9 +5,9 @@ export function DeveloperConsole(){
  const[open,setOpen]=useState(false),[entries,setEntries]=useState<DiagnosticEntry[]>(getDiagnosticEntries),[filter,setFilter]=useState<'ALL'|'WARN'|'ERROR'>('ALL'),[notice,setNotice]=useState('');
  useEffect(()=>subscribeDiagnostics(()=>setEntries(getDiagnosticEntries())),[]);
  useEffect(()=>{const h=(e:KeyboardEvent)=>{if(e.key==='F12'||(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='d')){e.preventDefault();e.stopPropagation();setOpen(v=>!v);}if(e.key==='Escape')setOpen(false);};window.addEventListener('keydown',h,true);return()=>window.removeEventListener('keydown',h,true);},[]);
- const report=()=>['Mini-PVS diagnostic report',`Created: ${new Date().toISOString()}`,`Platform: ${navigator.platform}`,`Language: ${navigator.language}`,`Online: ${navigator.onLine}`,'',...entries.map(line)].join('\\n');
+ const report=()=>['Mini-PVS diagnostic report',`Created: ${new Date().toISOString()}`,`Platform: ${navigator.platform}`,`Language: ${navigator.language}`,`Online: ${navigator.onLine}`,'',...entries.map(line)].join('\n');
  const save=()=>{const u=URL.createObjectURL(new Blob([report()],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download=`mini-pvs-diagnostics-${Date.now()}.txt`;a.click();URL.revokeObjectURL(u);setNotice('Отчёт сохранён');};
- const copy=async()=>{try{await navigator.clipboard.writeText(entries.map(line).join('\\n'));setNotice('Скопировано');}catch{setNotice('Не удалось скопировать — сохраните TXT');}};
+ const copy=async()=>{try{await navigator.clipboard.writeText(entries.map(line).join('\n'));setNotice('Скопировано');}catch{setNotice('Не удалось скопировать — сохраните TXT');}};
  const visible=entries.filter(e=>filter==='ALL'||e.level===filter);
  return <><button type="button" onClick={()=>setOpen(v=>!v)} className="fixed bottom-3 right-3 z-[9998] rounded-full border border-slate-500/50 bg-slate-900/90 px-3 py-1.5 text-[11px] font-mono text-slate-100 shadow-lg opacity-50 hover:opacity-100" title="Диагностика (F12)">DEV · {entries.filter(e=>e.level==='ERROR').length} ERR</button>
  {open&&<section className="fixed inset-x-2 bottom-2 z-[9999] flex max-h-[58vh] flex-col overflow-hidden rounded-xl border border-slate-600 bg-[#101319] text-slate-100 shadow-2xl sm:inset-x-6" aria-label="Диагностическая консоль">
