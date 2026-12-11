@@ -126,3 +126,5 @@ input, textarea, select {
 :root[data-theme="violet"] [class*="text-[#E11D67]"] {
   color: var(--app-accent) !important;
 }
+
+/* Settings redesign branch: Windows build verification enabled. */
