@@ -246,8 +246,11 @@ function AppContent() {
       void loadSession(user);
     };
     const handleForeground = () => {
-      if (isNetworkOnline()) void loadSession(user);
-      else handleOffline();
+      if (!isNetworkOnline()) {
+        handleOffline();
+      } else if (serviceRecovering) {
+        void loadSession(user);
+      }
     };
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
@@ -258,7 +261,7 @@ function AppContent() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('focus', handleForeground);
     };
-  }, [user, loadSession]);
+  }, [user, loadSession, serviceRecovering]);
 
   useEffect(() => {
     if (!offlineMode || !user) return;
