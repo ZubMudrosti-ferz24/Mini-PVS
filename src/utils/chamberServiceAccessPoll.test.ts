@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { shouldRevokeOfflineGrantFromAccessPoll } from '../services/chamberService';
 
-test('authenticated self-access polling revokes offline grant on every 403', () => {
+test('authenticated self-access polling revokes offline grant on 401 and 403', () => {
+  assert.equal(shouldRevokeOfflineGrantFromAccessPoll(401, true), true);
   assert.equal(shouldRevokeOfflineGrantFromAccessPoll(403, true), true);
 });
 
@@ -11,7 +12,7 @@ test('pre-approval polling does not treat a 403 as revocation of an approved off
 });
 
 test('non-403 responses do not trigger this access-denial cleanup path', () => {
-  for (const status of [200, 401, 404, 429, 500, 503]) {
+  for (const status of [200, 404, 429, 500, 503]) {
     assert.equal(shouldRevokeOfflineGrantFromAccessPoll(status, true), false);
   }
 });
