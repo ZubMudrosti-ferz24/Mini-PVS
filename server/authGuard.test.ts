@@ -211,3 +211,59 @@ test('verifyAnalyzeAccess and verifyOwnerAccess return 401 when Authorization he
     assert.equal(ownerRes.status, 401);
   }
 });
+
+
+test('verifyAnalyzeAccess enforces the active Mini-PVS device session after Firebase identity verification', async (t) => {
+  const deps = {
+    config: {
+      projectId: 'demo-mini-pvs',
+      apiKey: 'test-api-key',
+      firestoreDatabaseId: '(default)',
+    },
+    fetchImpl: (async () => new Response(JSON.stringify({
+      users: [{
+        localId: 'uid_12345678',
+        email: 'member@example.test',
+        emailVerified: true,
+      }],
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch,
+    getAccessRecord: async () => ({
+      status: 'approved',
+      chamberId: 'chamber_123',
+      permissions: { analyze: true, fullOwner: false },
+    }),
+    verifySession: async (_uid: string, sessionId: unknown) => sessionId === 'active-session',
+  };
+
+  await t.test('accepts an approved user with an active device session', async () => {
+    const result = await verifyAnalyzeAccess(
+      'Bearer header.payload.signature',
+      { sessionId: 'active-session' },
+      deps,
+    );
+    assert.equal(result.ok, true);
+  });
+
+  await t.test('rejects a revoked or unknown device session with 401', async () => {
+    const result = await verifyAnalyzeAccess(
+      'Bearer header.payload.signature',
+      { sessionId: 'revoked-session' },
+      deps,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 401);
+  });
+
+  await t.test('rejects a missing device session with 401', async () => {
+    const result = await verifyAnalyzeAccess(
+      'Bearer header.payload.signature',
+      {},
+      deps,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 401);
+  });
+});
