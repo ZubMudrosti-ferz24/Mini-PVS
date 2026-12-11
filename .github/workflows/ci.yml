@@ -64,6 +64,8 @@ jobs:
         run: npm install --no-audit --no-fund --no-package-lock
       - name: TypeScript check
         run: npm run lint
+      - name: Rust secure-storage tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Tests
         run: npm test
       - name: Validate desktop OAuth secret
