@@ -88,3 +88,41 @@ button, a, input, textarea, select {
 ::selection {
   background: var(--app-accent-soft);
 }
+
+
+/* Cohesive desktop polish */
+.font-display {
+  font-family: var(--font-sans);
+  letter-spacing: -0.035em;
+}
+header.sticky {
+  background-color: rgba(255,255,255,.88);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+.dark header.sticky {
+  background-color: rgba(23,25,34,.82);
+}
+button.rounded-md,
+button.rounded-lg {
+  border-radius: 11px;
+}
+input, textarea, select {
+  border-radius: 10px;
+}
+:root[data-theme="ocean"] [class*="bg-[#E11D67]"],
+:root[data-theme="ocean"] [class*="bg-[#D9165E]"] {
+  background-color: var(--app-accent) !important;
+}
+:root[data-theme="violet"] [class*="bg-[#E11D67]"],
+:root[data-theme="violet"] [class*="bg-[#D9165E]"] {
+  background-color: var(--app-accent) !important;
+}
+:root[data-theme="ocean"] [class*="border-[#E11D67]"],
+:root[data-theme="violet"] [class*="border-[#E11D67]"] {
+  border-color: var(--app-accent) !important;
+}
+:root[data-theme="ocean"] [class*="text-[#E11D67]"],
+:root[data-theme="violet"] [class*="text-[#E11D67]"] {
+  color: var(--app-accent) !important;
+}
