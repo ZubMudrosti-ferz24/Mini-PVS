@@ -22,10 +22,10 @@ const THEMES: Array<{
   accent: string;
   foreground: string;
 }> = [
-  { id: 'dark', name: 'Graphite', description: 'Сдержанная тёмная тема', background: '#111318', surface: '#252832', accent: '#e11d67', foreground: '#f8fafc' },
+  { id: 'dark', name: 'Graphite', description: 'Сдержанная тёмная тема', background: '#111318', surface: '#191b24', accent: '#e11d67', foreground: '#f8fafc' },
   { id: 'light', name: 'Daylight', description: 'Чистая светлая тема', background: '#f3f5f9', surface: '#ffffff', accent: '#d9165e', foreground: '#172033' },
-  { id: 'ocean', name: 'Ocean', description: 'Холодные синие оттенки', background: '#0b1420', surface: '#172638', accent: '#38bdf8', foreground: '#e7f5ff' },
-  { id: 'violet', name: 'Ultraviolet', description: 'Глубокий фиолетовый акцент', background: '#151020', surface: '#261d38', accent: '#a78bfa', foreground: '#f3edff' },
+  { id: 'ocean', name: 'Ocean', description: 'Холодные синие оттенки', background: '#0b1420', surface: '#122235', accent: '#38bdf8', foreground: '#e7f5ff' },
+  { id: 'violet', name: 'Ultraviolet', description: 'Глубокий фиолетовый акцент', background: '#151020', surface: '#211a31', accent: '#a78bfa', foreground: '#f3edff' },
 ];
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
