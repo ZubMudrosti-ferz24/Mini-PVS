@@ -21,9 +21,11 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund --no-package-lock
+          node-version: 24.22.1
+      - name: Install locked dependencies
+        run: npm ci --legacy-peer-deps --no-fund
+      - name: Dependency security audit
+        run: npm audit
       - name: TypeScript check
         run: npm run lint
       - name: Tests
