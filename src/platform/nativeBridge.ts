@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
+import { installNativeFirebaseFetch } from './nativeFirebaseFetch';
 import {
   configurePlatformStorageAdapter,
   type PlatformStorageAdapter,
@@ -26,6 +27,7 @@ export function createSecureStorageAdapter(
 export async function initializeNativePlatform(): Promise<NativePlatform | 'web'> {
   if (initialized) return detectedPlatform;
   if (isTauri()) {
+    installNativeFirebaseFetch();
     configurePlatformStorageAdapter({
       getItem: (key) => invoke<string | null>('secure_store_get', { key }),
       setItem: (key, value) => invoke<void>('secure_store_set', { key, value }),
