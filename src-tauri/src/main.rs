@@ -137,6 +137,34 @@ fn receive_oauth_code(listener: std::net::TcpListener, expected_state: String) -
     }
 }
 
+fn describe_http_error(error: &reqwest::Error) -> String {
+    let category = if error.is_timeout() {
+        "тайм-аут соединения"
+    } else if error.is_connect() {
+        "ошибка подключения или TLS"
+    } else if error.is_request() {
+        "ошибка формирования запроса"
+    } else if error.is_body() {
+        "ошибка передачи тела запроса"
+    } else if error.is_decode() {
+        "ошибка декодирования ответа"
+    } else {
+        "неизвестная сетевая ошибка"
+    };
+
+    let mut details = vec![error.to_string()];
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let detail = cause.to_string();
+        if !details.iter().any(|existing| existing == &detail) {
+            details.push(detail);
+        }
+        source = cause.source();
+    }
+
+    format!("{category}. Подробности: {}", details.join(" -> "))
+}
+
 fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, String> {
     if !client_id.ends_with(".apps.googleusercontent.com") || client_id.len() > 256 {
         return Err("Не настроен VITE_GOOGLE_DESKTOP_CLIENT_ID. Нужен OAuth-клиент типа Desktop app в Google Cloud.".into());
@@ -191,7 +219,7 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, 
             ("redirect_uri", redirect_uri.as_str()),
         ])
         .send()
-        .map_err(|e| format!("Не удалось обменять OAuth-код Google: {e}"))?;
+        .map_err(|e| format!("Не удалось обменять OAuth-код Google: {}", describe_http_error(&e)))?;
 
     let status = response.status();
     let payload: GoogleTokenResponse = response.json().map_err(|e| format!("Некорректный ответ Google OAuth: {e}"))?;
