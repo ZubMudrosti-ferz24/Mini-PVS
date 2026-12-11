@@ -16,8 +16,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install dependencies without modifying the repository
-        run: npm install --legacy-peer-deps --no-audit --no-fund --no-package-lock
+      - name: Generate a temporary lockfile
+        run: npm install --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
       - name: Run npm audit and print advisory details
         shell: bash
         run: |
