@@ -16,7 +16,8 @@
     "android:build": "npm run build && cap sync android",
     "android:init": "cap add android",
     "android:sync": "cap sync android",
-    "android:prepare": "node scripts/prepare-android.mjs && cap sync android"
+    "android:prepare": "node scripts/prepare-android.mjs && cap sync android",
+    "test:firestore": "tsx --test firestore.rules.emulator.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
@@ -54,6 +55,7 @@
     "esbuild": "^0.28.0",
     "eslint": "^10.16.0",
     "typescript": "^7.0.2",
-    "@capacitor/cli": "8.6.3"
+    "@capacitor/cli": "8.6.3",
+    "@firebase/rules-unit-testing": "^4.0.1"
   }
 }
