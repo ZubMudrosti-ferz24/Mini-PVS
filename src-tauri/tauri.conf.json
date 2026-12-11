@@ -27,9 +27,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "createUpdaterArtifacts": true,
-    "icon": ["icons/icon.ico"],
+    "icon": [
+      "icons/icon.ico"
+    ],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,
@@ -39,7 +44,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "RWR2L7dWGxB1pqO6QheEnnsqnbGwNiFdONjBkqlWYveO/Ej+NSZPNmKA",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2NzUxMDFCNTZCNzJGNzYKUldSMkw3ZFdHeEIxcHFPNlFoZUVubnNxbmJHd05pRmRPTmpCa3FsV1l2ZU8vRWorTlNaUE5tS0E=",
       "endpoints": [
         "https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/latest/download/latest.json"
       ],
