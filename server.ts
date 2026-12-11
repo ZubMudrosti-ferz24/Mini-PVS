@@ -360,6 +360,65 @@ app.post('/api/auth/windows-session', async (req, res) => {
   }
 });
 
+let latestDesktopReleaseCache: { expiresAt: number; payload: { version: string; tagName: string; releaseUrl: string } } | null = null;
+
+app.get('/api/desktop/latest-release', async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  if (latestDesktopReleaseCache && latestDesktopReleaseCache.expiresAt > Date.now()) {
+    res.json(latestDesktopReleaseCache.payload);
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      'https://api.github.com/repos/ZubMudrosti-ferz24/Mini-PVS/releases/latest',
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Mini-PVS-Desktop-Update-Check',
+        },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+
+    if (response.status === 404) {
+      res.status(404).json({ error: 'Опубликованных релизов Mini-PVS пока нет.' });
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(`GitHub Releases API returned HTTP ${response.status}`);
+    }
+
+    const release = await response.json() as {
+      tag_name?: unknown;
+      html_url?: unknown;
+      draft?: unknown;
+      prerelease?: unknown;
+    };
+    const tagName = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+    const version = tagName.replace(/^v/i, '');
+    const releaseUrl = typeof release.html_url === 'string' ? release.html_url : '';
+
+    if (
+      release.draft === true
+      || release.prerelease === true
+      || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)
+      || !releaseUrl.startsWith('https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/')
+    ) {
+      res.status(502).json({ error: 'Последний релиз имеет некорректные метаданные.' });
+      return;
+    }
+
+    const payload = { version, tagName, releaseUrl };
+    latestDesktopReleaseCache = { payload, expiresAt: Date.now() + 5 * 60_000 };
+    res.json(payload);
+  } catch (error) {
+    console.error('Desktop release check failed:', error);
+    res.status(503).json({ error: 'Не удалось получить сведения о последней версии.' });
+  }
+});
+
 app.get('/api/health', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
