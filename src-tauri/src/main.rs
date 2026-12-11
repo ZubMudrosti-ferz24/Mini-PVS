@@ -16,7 +16,7 @@ fn validate_key(key: &str) -> Result<(), String> {
     if key.is_empty() || key.len() > 128 {
         return Err("Invalid secure-storage key.".to_string());
     }
-    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')) {
         return Err("Invalid secure-storage key.".to_string());
     }
     Ok(())
