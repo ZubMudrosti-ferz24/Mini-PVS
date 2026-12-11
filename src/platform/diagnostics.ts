@@ -4,7 +4,7 @@ const entries: DiagnosticEntry[] = [];
 const listeners = new Set<() => void>();
 let installed = false;
 function redact(s: string): string {
- return s.replace(/(access_token|id_token|refresh_token|client_secret|authorization|password|code_verifier|\\bcode)\\s*[:=]\\s*[^\\s&,;]+/gi,'$1=[REDACTED]').replace(/Bearer\\s+[A-Za-z0-9._~+\\/-]+=*/gi,'Bearer [REDACTED]').replace(/[A-Za-z0-9_-]{30,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}/g,'[REDACTED_TOKEN]');
+ return s.replace(/(access_token|id_token|refresh_token|client_secret|authorization|password|code_verifier|\bcode)\s*[:=]\s*[^\s&,;]+/gi,'$1=[REDACTED]').replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi,'Bearer [REDACTED]').replace(/[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g,'[REDACTED_TOKEN]');
 }
 function describe(v: unknown): string {
  if(v instanceof Error) return redact([v.name,v.message,v.stack].filter(Boolean).join(' | '));
