@@ -34,6 +34,23 @@ fn secure_store_get(key: String) -> Result<Option<String>, String> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::validate_key;
+
+    #[test]
+    fn accepts_namespaced_session_storage_key() {
+        assert!(validate_key("mini_pvs_session_v1:user-123").is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_or_unsafe_storage_keys() {
+        assert!(validate_key("").is_err());
+        assert!(validate_key("mini_pvs/session").is_err());
+        assert!(validate_key(&"a".repeat(129)).is_err());
+    }
+}
+
 #[tauri::command]
 fn secure_store_set(key: String, value: String) -> Result<(), String> {
     validate_key(&key)?;
