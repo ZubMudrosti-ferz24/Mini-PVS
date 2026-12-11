@@ -37,11 +37,27 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      # Reuse compiled Rust dependencies between Windows builds.
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> target
+          shared-key: windows-desktop
+
       - name: Configure MSBuild environment
         uses: microsoft/setup-msbuild@v2
       - name: Test native secure storage validation
         run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features
 
+
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package.json', 'bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
 
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund

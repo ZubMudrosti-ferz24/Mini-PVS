@@ -128,3 +128,69 @@ input, textarea, select {
 }
 
 /* Settings redesign branch: Windows build verification enabled. */
+
+
+/* Full-surface theme palettes: previews and real application backgrounds stay in sync. */
+:root {
+  --app-page-bg: #101116;
+  --app-panel-bg: #191b24;
+  --app-card-bg: #252832;
+  --app-border: #343846;
+}
+:root[data-theme="dark"] {
+  --app-page-bg: #101116;
+  --app-panel-bg: #191b24;
+  --app-card-bg: #252832;
+  --app-border: #343846;
+}
+:root[data-theme="light"] {
+  --app-page-bg: #f3f5f9;
+  --app-panel-bg: #ffffff;
+  --app-card-bg: #e9edf4;
+  --app-border: #d8deea;
+}
+:root[data-theme="ocean"] {
+  --app-page-bg: #0b1420;
+  --app-panel-bg: #122235;
+  --app-card-bg: #1b3046;
+  --app-border: #29445e;
+}
+:root[data-theme="violet"] {
+  --app-page-bg: #151020;
+  --app-panel-bg: #211a31;
+  --app-card-bg: #302441;
+  --app-border: #49365f;
+}
+body {
+  background-color: var(--app-page-bg);
+}
+.app-shell {
+  background-color: var(--app-page-bg) !important;
+}
+.dark body {
+  background-color: var(--app-page-bg);
+}
+.dark header.sticky {
+  background-color: color-mix(in srgb, var(--app-panel-bg) 90%, transparent);
+  border-color: var(--app-border);
+}
+.dark [class*="dark:bg-[#1B1B20]"],
+.dark [class*="dark:bg-[#19191D]"],
+.dark [class*="dark:bg-[#171922]"],
+.dark [class*="dark:bg-[#1B1B22]"] {
+  background-color: var(--app-panel-bg) !important;
+}
+.dark [class*="dark:bg-[#252832]"],
+.dark [class*="dark:bg-[#22232D]"],
+.dark [class*="dark:bg-[#23232A]"],
+.dark [class*="dark:bg-[#292932]"],
+.dark [class*="dark:bg-[#141418]"] {
+  background-color: var(--app-card-bg) !important;
+}
+.dark [class*="dark:border-[#2A2A"],
+.dark [class*="dark:border-[#30303"],
+.dark [class*="dark:border-[#33333"],
+.dark [class*="dark:border-[#3434"],
+.dark [class*="dark:border-[#2E2E"] {
+  border-color: var(--app-border) !important;
+}
