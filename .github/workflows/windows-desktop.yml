@@ -69,6 +69,15 @@ jobs:
             throw "VITE_GOOGLE_DESKTOP_CLIENT_ID does not look like a Google OAuth client ID."
           }
 
+      - name: Prepare custom Windows app icon
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pillow
+          python -c "import urllib.request; urllib.request.urlretrieve('https://files.catbox.moe/4gq8ak.png', 'mini-pvs-icon.png')"
+          python -c "from PIL import Image; im=Image.open('mini-pvs-icon.png').convert('RGBA'); assert im.width == im.height, f'Icon must be square, got {im.size}'; im.save('src-tauri/icons/icon.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download or convert the custom app icon." }
+          if (-not (Test-Path "src-tauri/icons/icon.ico")) { throw "Custom icon file was not created." }
+
       - name: Build Windows installers
         run: npm run tauri:build
         env:
