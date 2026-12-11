@@ -109,8 +109,9 @@ export function subscribeMyAccessRequest(
         error?: string;
       };
       if (!response.ok || !payload.access) {
-        if (pollingWithSession && response.status === 403
-          && /заблокирован|отказано/i.test(payload.error || '')) {
+        if (pollingWithSession && response.status === 403) {
+          // This endpoint only checks the current user's access. Any 403 means
+          // the previously approved offline grant is no longer trustworthy.
           await clearOfflineUserData(user.uid).catch(() => undefined);
           const { signOutFromPlatform } = await import('../platform/platformAuth');
           await signOutFromPlatform().catch(() => undefined);
