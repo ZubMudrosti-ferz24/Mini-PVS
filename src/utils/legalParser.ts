@@ -23,6 +23,12 @@ const CHAPTER_REGEX = /^(?:Глава|Раздел)\s+([IVXLCDM0-9]+)(?![а-яА
 // Строка вида «1. Название» / «1.1. Название» (для актов без слова «Статья»).
 const NUMERIC_HEADER_REGEX = /^(\d{1,3}(?:\.\d{1,3}){0,2})\.\s+([А-ЯЁA-Z][^\n]{1,119})$/;
 
+// Строка вида «2.9 Текст нормы» / «2.9.1 Текст» (нумерация «глава.пункт» без точки после номера и без заголовка).
+const CLAUSE_HEADER_REGEX = /^(\d{1,3}(?:\.\d{1,3}){1,3})\s+(\S.*)$/;
+
+// Мусорные строки, попадающие при копировании с форумов: имена картинок.
+const IMAGE_LINE_REGEX = /^\S+\.(?:png|jpe?g|gif|webp|bmp)$/i;
+
 const PART_REGEX = /^(?:Часть\s+)?(\d{1,3}(?:\.\d{1,3}){0,3})\.\s+(\S.*)$/;
 const POINT_REGEX = /^(?:(\d{1,3})\)|([а-яёa-z])\)|п\.\s*(\d{1,3}(?:\.\d{1,3})?))\s+(\S.*)$/i;
 
@@ -84,6 +90,44 @@ function matchChapter(trimmed: string): string | null {
   return trimmed;
 }
 
+function compareNumberTuples(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? -1) - (pb[i] ?? -1);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+function isMostlyAscending(candidates: ArticleMarker[]): boolean {
+  let ascending = 0;
+  for (let i = 1; i < candidates.length; i++) {
+    if (compareNumberTuples(candidates[i].number, candidates[i - 1].number) >= 0) ascending++;
+  }
+  return ascending / (candidates.length - 1) >= 0.6;
+}
+
+/** Нумерованные пункты «2.9 Текст…»: каждый пункт — отдельная норма (на них ссылаются как «п. 2.9»). */
+function detectClauseHeaders(lines: string[]): ArticleMarker[] {
+  const candidates: ArticleMarker[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    const m = CLAUSE_HEADER_REGEX.exec(trimmed);
+    if (!m) continue;
+    // «12.30 часов», «3.5 млн» и т.п.: после номера должна идти буква.
+    if (!/^[А-ЯЁA-Zа-яёa-z«"(\[]/.test(m[2])) continue;
+    candidates.push({
+      kind: 'article',
+      lineIndex: i,
+      number: m[1],
+      title: m[2].replace(/\s+/g, ' ').slice(0, 120).replace(/[\s.,;:]+$/, ''),
+    });
+  }
+  if (candidates.length < 3) return [];
+  return isMostlyAscending(candidates) ? candidates : [];
+}
+
 function detectNumericHeaders(lines: string[]): ArticleMarker[] {
   const candidates: ArticleMarker[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -97,13 +141,7 @@ function detectNumericHeaders(lines: string[]): ArticleMarker[] {
     candidates.push({ kind: 'article', lineIndex: i, number: m[1], title: title.replace(/\.$/, '') });
   }
   if (candidates.length < 3) return [];
-  let ascending = 0;
-  for (let i = 1; i < candidates.length; i++) {
-    const prev = Number.parseFloat(candidates[i - 1].number);
-    const cur = Number.parseFloat(candidates[i].number);
-    if (cur >= prev) ascending++;
-  }
-  if (ascending / (candidates.length - 1) < 0.6) return [];
+  if (!isMostlyAscending(candidates)) return [];
   return candidates;
 }
 
@@ -167,7 +205,14 @@ function isRepealed(heading: string, bodyText: string): boolean {
 }
 
 export function parseLegislationDetailed(rawText: string): ParsedLegislation {
-  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  const normalized = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/[\u200b\u200c\u200d\ufeff]/g, '')
+    .split('\n')
+    .filter((l) => !IMAGE_LINE_REGEX.test(l.trim()))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   if (!normalized) {
     return { segments: [], scheme: 'none' };
   }
@@ -202,6 +247,18 @@ export function parseLegislationDetailed(rawText: string): ParsedLegislation {
       markers.push(...numeric, ...chapters);
       markers.sort((a, b) => a.lineIndex - b.lineIndex);
       articleMarkers = numeric;
+    }
+  }
+
+  if (articleMarkers.length === 0) {
+    const clauses = detectClauseHeaders(lines);
+    if (clauses.length > 0) {
+      scheme = 'numeric';
+      const chapters = markers.filter((m): m is ChapterMarker => m.kind === 'chapter');
+      markers.length = 0;
+      markers.push(...clauses, ...chapters);
+      markers.sort((a, b) => a.lineIndex - b.lineIndex);
+      articleMarkers = clauses;
     }
   }
 
