@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import type { Auth } from 'firebase-admin/auth';
 import { getAdminAuth, getAdminFirestore } from './firebaseAdmin';
 
 export interface SessionDeviceInfo {
@@ -15,8 +16,14 @@ export interface UserDeviceRecord extends SessionDeviceInfo {
   status: 'active' | 'removed';
 }
 
-function getDb(): Firestore {
-  const db = getAdminFirestore();
+export interface SessionServiceDeps {
+  db?: Firestore;
+  auth?: Pick<Auth, 'revokeRefreshTokens'>;
+  now?: () => number;
+}
+
+function getDb(override?: Firestore): Firestore {
+  const db = override || getAdminFirestore();
   if (!db) throw new Error('Firebase Admin Firestore не настроен.');
   return db;
 }
@@ -48,12 +55,12 @@ export function detectDevice(userAgent: string, deviceId: string): SessionDevice
   return { deviceId, deviceName: `${os} · ${browser}`, platform, browser };
 }
 
-export async function createUserSession(uid: string, userAgent: string, rawDeviceId: unknown, authTimeSec = 0) {
+export async function createUserSession(uid: string, userAgent: string, rawDeviceId: unknown, authTimeSec = 0, deps: SessionServiceDeps = {}) {
   const deviceId = safeId(rawDeviceId);
   if (!deviceId) throw new Error('Некорректный идентификатор устройства.');
 
-  const db = getDb();
-  const now = Date.now();
+  const db = getDb(deps.db);
+  const now = (deps.now || Date.now)();
   const sessionId = crypto.randomUUID();
   const device = detectDevice(userAgent, deviceId);
   const securityRef = db.doc(`users/${uid}/private/security`);
@@ -174,9 +181,9 @@ export function isUserSessionStateValid(state: SessionVerificationState): boolea
   return true;
 }
 
-export async function verifyUserSession(uid: string, rawSessionId: unknown): Promise<boolean> {
+export async function verifyUserSession(uid: string, rawSessionId: unknown, deps: SessionServiceDeps = {}): Promise<boolean> {
   if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) return false;
-  const db = getDb();
+  const db = getDb(deps.db);
   const [securitySnap, sessionSnap] = await Promise.all([
     db.doc(`users/${uid}/private/security`).get(),
     db.doc(`users/${uid}/sessions/${rawSessionId}`).get(),
@@ -195,7 +202,7 @@ export async function verifyUserSession(uid: string, rawSessionId: unknown): Pro
   })) return false;
 
   // Keep the device list's activity timestamp useful without writing on every API call.
-  const now = Date.now();
+  const now = (deps.now || Date.now)();
   if (now - Number(session.lastSeenAt || 0) >= 5 * 60_000) {
     await Promise.all([
       db.doc(`users/${uid}/sessions/${rawSessionId}`).update({ lastSeenAt: now }),
@@ -212,29 +219,29 @@ export async function getSessionDetails(uid: string, rawSessionId: unknown) {
   const data = snap.data() || {};
   return { sessionId: rawSessionId, deviceId: String(data.deviceId || ''), status: String(data.status || 'revoked') };
 }
-export async function revokeUserSession(uid: string, rawSessionId: unknown): Promise<void> {
+export async function revokeUserSession(uid: string, rawSessionId: unknown, deps: SessionServiceDeps = {}): Promise<void> {
   if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) {
     throw new Error('Некорректный идентификатор сессии.');
   }
-  const db = getDb();
+  const db = getDb(deps.db);
   const sessionRef = db.doc(`users/${uid}/sessions/${rawSessionId}`);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(sessionRef);
     if (!snap.exists) return;
-    tx.update(sessionRef, { status: 'revoked', revokedAt: Date.now() });
+    tx.update(sessionRef, { status: 'revoked', revokedAt: (deps.now || Date.now)() });
   });
 }
 
-export async function removeUserDevice(uid: string, rawDeviceId: unknown): Promise<void> {
+export async function removeUserDevice(uid: string, rawDeviceId: unknown, deps: SessionServiceDeps = {}): Promise<void> {
   const deviceId = safeId(rawDeviceId);
   if (!deviceId) throw new Error('Некорректный идентификатор устройства.');
-  const db = getDb();
+  const db = getDb(deps.db);
   const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
   const securityRef = db.doc(`users/${uid}/private/security`);
   const sessionsQuery = db.collection(`users/${uid}/sessions`)
     .where('deviceId', '==', deviceId)
     .where('status', '==', 'active');
-  const now = Date.now();
+  const now = (deps.now || Date.now)();
   await db.runTransaction(async (tx) => {
     const [deviceSnap, sessionsSnap] = await Promise.all([
       tx.get(deviceRef),
@@ -256,9 +263,10 @@ export async function removeUserDevice(uid: string, rawDeviceId: unknown): Promi
 export async function updateUserAccessState(
   uid: string,
   input: { status: 'approved' | 'rejected' | 'blocked'; chamberId: string; permissions: Record<string, boolean>; reviewedBy: string },
+  deps: SessionServiceDeps = {},
 ): Promise<void> {
-  const db = getDb();
-  const authAdmin = getAdminAuth();
+  const db = getDb(deps.db);
+  const authAdmin = deps.auth || getAdminAuth();
   if (!authAdmin) throw new Error('Firebase Admin Auth не настроен.');
   const accessRef = db.doc(`accessRequests/${uid}`);
   const securityRef = db.doc(`users/${uid}/private/security`);
@@ -278,7 +286,7 @@ export async function updateUserAccessState(
     tx.set(securityRef, {
       sessionVersion: revokeAccess ? currentVersion + 1 : currentVersion,
       accessState: revokeAccess ? 'blocked' : 'active',
-      ...(revokeAccess ? { revokedBeforeSec: Math.floor(Date.now() / 1000) } : {}),
+      ...(revokeAccess ? { revokedBeforeSec: Math.floor((deps.now || Date.now)() / 1000) } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   });
@@ -288,7 +296,7 @@ export async function updateUserAccessState(
     for (let offset = 0; offset < active.docs.length; offset += 450) {
       const batch = db.batch();
       active.docs.slice(offset, offset + 450).forEach((item) =>
-        batch.update(item.ref, { status: 'revoked', revokedAt: Date.now() }),
+        batch.update(item.ref, { status: 'revoked', revokedAt: (deps.now || Date.now)() }),
       );
       await batch.commit();
     }
@@ -296,9 +304,9 @@ export async function updateUserAccessState(
   }
 }
 
-export async function revokeAllUserSessions(uid: string): Promise<void> {
-  const db = getDb();
-  const authAdmin = getAdminAuth();
+export async function revokeAllUserSessions(uid: string, deps: SessionServiceDeps = {}): Promise<void> {
+  const db = getDb(deps.db);
+  const authAdmin = deps.auth || getAdminAuth();
   if (!authAdmin) throw new Error('Firebase Admin Auth не настроен.');
   const securityRef = db.doc(`users/${uid}/private/security`);
   const sessionsRef = db.collection(`users/${uid}/sessions`).where('status', '==', 'active');
@@ -308,7 +316,7 @@ export async function revokeAllUserSessions(uid: string): Promise<void> {
     tx.set(securityRef, {
       sessionVersion: version,
       accessState: securitySnap.data()?.accessState || 'active',
-      revokedBeforeSec: Math.floor(Date.now() / 1000),
+      revokedBeforeSec: Math.floor((deps.now || Date.now)() / 1000),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   });
@@ -316,7 +324,7 @@ export async function revokeAllUserSessions(uid: string): Promise<void> {
   for (let offset = 0; offset < activeSessions.docs.length; offset += 450) {
     const batch = db.batch();
     activeSessions.docs.slice(offset, offset + 450).forEach((doc) =>
-      batch.update(doc.ref, { status: 'revoked', revokedAt: Date.now() }),
+      batch.update(doc.ref, { status: 'revoked', revokedAt: (deps.now || Date.now)() }),
     );
     await batch.commit();
   }
