@@ -56,6 +56,6 @@
     "eslint": "^10.16.0",
     "typescript": "^7.0.2",
     "@capacitor/cli": "8.6.3",
-    "@firebase/rules-unit-testing": "^4.0.1"
+    "@firebase/rules-unit-testing": "^5.0.2"
   }
 }
