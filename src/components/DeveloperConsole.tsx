@@ -1,0 +1,18 @@
+import {useEffect,useState} from 'react';
+import {clearDiagnosticEntries,getDiagnosticEntries,subscribeDiagnostics,type DiagnosticEntry} from '../platform/diagnostics';
+const line=(e:DiagnosticEntry)=>`[${e.timestamp}] [${e.level}] [${e.source}] ${e.message}`;
+export function DeveloperConsole(){
+ const[open,setOpen]=useState(false),[entries,setEntries]=useState<DiagnosticEntry[]>(getDiagnosticEntries),[filter,setFilter]=useState<'ALL'|'WARN'|'ERROR'>('ALL'),[notice,setNotice]=useState('');
+ useEffect(()=>subscribeDiagnostics(()=>setEntries(getDiagnosticEntries())),[]);
+ useEffect(()=>{const h=(e:KeyboardEvent)=>{if(e.key==='F12'||(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='d')){e.preventDefault();e.stopPropagation();setOpen(v=>!v);}if(e.key==='Escape')setOpen(false);};window.addEventListener('keydown',h,true);return()=>window.removeEventListener('keydown',h,true);},[]);
+ const report=()=>['Mini-PVS diagnostic report',`Created: ${new Date().toISOString()}`,`Platform: ${navigator.platform}`,`Language: ${navigator.language}`,`Online: ${navigator.onLine}`,'',...entries.map(line)].join('\n');
+ const save=()=>{const u=URL.createObjectURL(new Blob([report()],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download=`mini-pvs-diagnostics-${Date.now()}.txt`;a.click();URL.revokeObjectURL(u);setNotice('Отчёт сохранён');};
+ const copy=async()=>{try{await navigator.clipboard.writeText(entries.map(line).join('\n'));setNotice('Скопировано');}catch{setNotice('Не удалось скопировать — сохраните TXT');}};
+ const visible=entries.filter(e=>filter==='ALL'||e.level===filter);
+ return <><button type="button" onClick={()=>setOpen(v=>!v)} className="fixed bottom-3 right-3 z-[9998] rounded-full border border-slate-500/50 bg-slate-900/90 px-3 py-1.5 text-[11px] font-mono text-slate-100 shadow-lg opacity-50 hover:opacity-100" title="Диагностика (F12)">DEV · {entries.filter(e=>e.level==='ERROR').length} ERR</button>
+ {open&&<section className="fixed inset-x-2 bottom-2 z-[9999] flex max-h-[58vh] flex-col overflow-hidden rounded-xl border border-slate-600 bg-[#101319] text-slate-100 shadow-2xl sm:inset-x-6" aria-label="Диагностическая консоль">
+ <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 px-3 py-2"><div><div className="font-mono text-xs font-bold">MINI-PVS · DEVELOPER CONSOLE</div><div className="text-[10px] text-slate-400">{entries.length} записей · секреты маскируются</div></div><div className="flex flex-wrap gap-1.5">
+ {(['ALL','WARN','ERROR'] as const).map(v=><button key={v} onClick={()=>setFilter(v)} className={`rounded px-2 py-1 text-[10px] ${filter===v?'bg-slate-600':'bg-slate-800'}`}>{v}</button>)}
+ <button onClick={copy} className="rounded bg-slate-700 px-2 py-1 text-[10px]">Копировать</button><button onClick={save} className="rounded bg-emerald-700 px-2 py-1 text-[10px]">Сохранить TXT</button><button onClick={clearDiagnosticEntries} className="rounded bg-slate-800 px-2 py-1 text-[10px]">Очистить</button><button onClick={()=>setOpen(false)} className="rounded bg-rose-900 px-2 py-1 text-[10px]">Закрыть</button></div></header>
+ {notice&&<div className="px-3 py-1 text-[10px] text-emerald-300">{notice}</div>}<div className="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-[10px] leading-5">{visible.length===0?<div className="text-slate-500">Записей нет.</div>:visible.map((e,i)=><div key={e.timestamp+i} className={e.level==='ERROR'?'text-rose-300':e.level==='WARN'?'text-amber-200':'text-slate-300'}>{line(e)}</div>)}</div><footer className="border-t border-slate-700 px-3 py-1 text-[10px] text-slate-500">F12 / Ctrl+Shift+D — открыть · Esc — закрыть</footer></section>}</>;
+}
