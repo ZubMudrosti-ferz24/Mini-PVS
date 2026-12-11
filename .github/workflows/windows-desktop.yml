@@ -62,7 +62,12 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:VITE_GOOGLE_DESKTOP_CLIENT_ID)) {
             throw "Repository variable VITE_GOOGLE_DESKTOP_CLIENT_ID is missing or empty."
           }
-          if ($env:VITE_GOOGLE_DESKTOP_CLIENT_ID -notmatch '\\.apps\\.googleusercontent\\.com        run: npm run tauri:build
+          if ($env:VITE_GOOGLE_DESKTOP_CLIENT_ID -notlike '*.apps.googleusercontent.com') {
+            throw "VITE_GOOGLE_DESKTOP_CLIENT_ID does not look like a Google OAuth client ID."
+          }
+
+      - name: Build Windows installers
+        run: npm run tauri:build
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
           VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
