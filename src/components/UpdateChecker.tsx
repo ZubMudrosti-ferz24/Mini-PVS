@@ -5,7 +5,7 @@ import { apiFetch } from '../platform/apiTransport';
 
 type CheckState =
   | { kind: 'idle' | 'checking' }
-  | { kind: 'none' }
+  | { kind: 'none'; version: string }
   | { kind: 'current'; version: string }
   | { kind: 'update'; currentVersion: string; latestVersion: string; releaseUrl: string }
   | { kind: 'error'; message: string };
@@ -46,7 +46,7 @@ export function UpdateChecker() {
       ]);
 
       if (response.status === 404) {
-        setState({ kind: 'none' });
+        setState({ kind: 'none', version: currentVersion });
         return;
       }
 
@@ -96,7 +96,7 @@ export function UpdateChecker() {
 
       {state.kind === 'none' && (
         <span role="status" title="В репозитории пока нет опубликованных стабильных релизов." className="hidden lg:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-          Релизов пока нет
+          v{state.version} · релизов пока нет
         </span>
       )}
       {state.kind === 'current' && (
@@ -117,7 +117,7 @@ export function UpdateChecker() {
       )}
       {state.kind === 'error' && (
         <span role="status" title={state.message} className="hidden lg:inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap max-w-44 truncate">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {state.message}
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" /> Ошибка проверки
         </span>
       )}
     </div>
