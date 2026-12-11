@@ -86,6 +86,39 @@ test('session lifecycle uses real Firestore transactions in the emulator', async
     assert.ok(authCalls.includes(uid));
   });
 
+  await t.test('re-approving a rejected account permits a fresh session but never revives the revoked session', async () => {
+    const uid = uniqueUid('reapprove');
+    await db.doc(`accessRequests/${uid}`).set({ status: 'approved', chamberId: 'test', permissions: {} });
+    const oldSession = await makeSession(uid);
+    assert.equal(await verifyUserSession(uid, oldSession.sessionId, deps), true);
+
+    await updateUserAccessState(uid, {
+      status: 'rejected',
+      chamberId: 'test',
+      permissions: {},
+      reviewedBy: 'emulator-test',
+    }, deps);
+
+    assert.equal(await verifyUserSession(uid, oldSession.sessionId, deps), false);
+    assert.equal((await db.doc(`users/${uid}/private/security`).get()).data()?.accessState, 'blocked');
+
+    await updateUserAccessState(uid, {
+      status: 'approved',
+      chamberId: 'test',
+      permissions: {},
+      reviewedBy: 'emulator-test',
+    }, deps);
+
+    const security = (await db.doc(`users/${uid}/private/security`).get()).data();
+    assert.equal(security?.accessState, 'active');
+    assert.equal(security?.sessionVersion, 1);
+    assert.equal(await verifyUserSession(uid, oldSession.sessionId, deps), false);
+
+    const freshSession = await makeSession(uid);
+    assert.notEqual(freshSession.sessionId, oldSession.sessionId);
+    assert.equal(await verifyUserSession(uid, freshSession.sessionId, deps), true);
+  });
+
   await t.test('global logout increments the session version and invalidates sessions on multiple devices', async () => {
     const uid = uniqueUid('global');
     const first = await makeSession(uid, 'device_test_0001');
