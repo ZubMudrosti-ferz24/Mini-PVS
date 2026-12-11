@@ -79,6 +79,10 @@ test('session lifecycle uses real Firestore transactions in the emulator', async
     assert.equal((await db.doc(`users/${uid}/private/security`).get()).data()?.accessState, 'blocked');
     assert.equal((await db.doc(`users/${uid}/private/security`).get()).data()?.sessionVersion, 1);
     assert.equal((await db.doc(`users/${uid}/sessions/${sessionId}`).get()).data()?.status, 'revoked');
+
+    // The security version/state must deny the old session even before cleanup finishes.
+    await db.doc(`users/${uid}/sessions/${sessionId}`).update({ status: 'active' });
+    assert.equal(await verifyUserSession(uid, sessionId, deps), false);
     assert.ok(authCalls.includes(uid));
   });
 
@@ -92,6 +96,12 @@ test('session lifecycle uses real Firestore transactions in the emulator', async
     assert.equal(await verifyUserSession(uid, first.sessionId, deps), false);
     assert.equal(await verifyUserSession(uid, second.sessionId, deps), false);
     assert.equal((await db.doc(`users/${uid}/private/security`).get()).data()?.sessionVersion, 1);
+
+    // Version bump alone must reject the previous sessions even if batch cleanup is delayed.
+    await db.doc(`users/${uid}/sessions/${first.sessionId}`).update({ status: 'active' });
+    await db.doc(`users/${uid}/sessions/${second.sessionId}`).update({ status: 'active' });
+    assert.equal(await verifyUserSession(uid, first.sessionId, deps), false);
+    assert.equal(await verifyUserSession(uid, second.sessionId, deps), false);
     assert.ok(authCalls.includes(uid));
   });
 });
