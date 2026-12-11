@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { signOutFromPlatform } from './platform/platformAuth';
 import { isNetworkOnline, setApiReachable } from './platform/nativeLifecycle';
-import { auth, authPersistenceReady } from './firebase';
+import { authPersistenceReady } from './firebase';
+import { getNativePlatform } from './platform/nativeBridge';
+import { restoreServerAuth, subscribeServerAuth } from './platform/serverAuth';
 import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
@@ -155,9 +157,17 @@ function AppContent() {
     let unsubscribe: (() => void) | undefined;
 
     void authPersistenceReady
-      .then(() => {
+      .then(async () => {
         if (cancelled) return;
-        unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+        if (getNativePlatform() === 'windows') {
+          const currentUser = await restoreServerAuth();
+          if (cancelled) return;
+          setUser(currentUser);
+          setAuthReady(true);
+          unsubscribe = subscribeServerAuth((nextUser) => setUser(nextUser));
+          return;
+        }
+        unsubscribe = onAuthStateChanged((await import('./firebase')).auth, (currentUser) => {
           setUser(currentUser);
           setAuthReady(true);
         });
@@ -402,7 +412,7 @@ function AppContent() {
   );
 
   const refreshUsage = useCallback(async () => {
-    if (!auth.currentUser || !isApprovedPortal || offlineMode) return;
+    if (!user || !isApprovedPortal || offlineMode) return;
     setUsageLoading(true);
     try {
       const res = await authenticatedApiFetch('/api/usage');
@@ -415,7 +425,7 @@ function AppContent() {
     } finally {
       setUsageLoading(false);
     }
-  }, [isApprovedPortal, offlineMode]);
+  }, [user, isApprovedPortal, offlineMode]);
 
   useEffect(() => {
     if (offlineMode) return;
@@ -465,7 +475,7 @@ function AppContent() {
     setSyncLoading(true);
 
     void (async () => {
-      const idToken = await auth.currentUser?.getIdToken();
+      const idToken = await user?.getIdToken();
       if (!idToken) throw new Error('Сессия авторизации истекла. Войдите повторно.');
       return fetchChamberActs(chamber.id, idToken);
     })()
@@ -608,10 +618,10 @@ function AppContent() {
 
   const handleSignOut = useCallback(async () => {
     setAuthError('');
-    if (auth.currentUser) {
-      try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
+    if (user) {
+      try { await revokeCurrentDeviceSession(user); } catch { /* Local sign-out still clears access state. */ }
+      await clearOfflineUserData(user.uid).catch(() => undefined);
     }
-    if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
     await signOutFromPlatform();
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
