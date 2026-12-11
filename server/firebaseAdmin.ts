@@ -86,17 +86,12 @@ export function parseServiceAccountEnv(raw: string | undefined): ServiceAccount 
   };
 }
 
-/**
- * The app's Firebase config is the source of truth for the Firestore project.
- * A service account may belong to a different project while being granted
- * cross-project access through IAM; its project_id must not silently redirect
- * application data to that service account's home project.
- */
-export function resolveFirebaseAdminProjectId(
-  configuredProjectId: string,
-  serviceAccountProjectId?: string,
-): string {
-  return configuredProjectId.trim() || (serviceAccountProjectId || '').trim();
+export function isFirebaseProjectCompatible(
+  serviceAccountProjectId: string | undefined,
+  clientProjectId: string | undefined,
+): boolean {
+  return Boolean(serviceAccountProjectId && clientProjectId)
+    && serviceAccountProjectId === clientProjectId;
 }
 
 let adminDbCache: Firestore | null | undefined;
@@ -115,25 +110,32 @@ export function getAdminFirestore(
 
   try {
     const clientCfg = getFirebaseClientConfig();
-    const appName = 'mini-pvs-admin';
-    const projectId = resolveFirebaseAdminProjectId(clientCfg.projectId, sa.projectId);
-    const dbId = clientCfg.firestoreDatabaseId || '(default)';
-    if (sa.projectId && projectId !== sa.projectId) {
-      console.warn(
-        'Firebase Admin service-account project differs from the app project; using the app-configured project.',
-        { serviceAccountProjectId: sa.projectId, firebaseProjectId: projectId, firestoreDatabaseId: dbId },
+    if (!isFirebaseProjectCompatible(sa.projectId, clientCfg.projectId)) {
+      throw new Error(
+        `Firebase Admin project mismatch: service account uses "${sa.projectId}" but client config uses "${clientCfg.projectId}".`,
       );
     }
+    const appName = 'mini-pvs-admin';
     const existing = getApps().find((a) => a.name === appName);
     const app: App = existing
       ? existing
+      : getApps().length > 0 && !existing
+      ? initializeApp(
+          {
+            credential: cert(sa),
+            projectId: sa.projectId || clientCfg.projectId,
+          },
+          appName,
+        )
       : initializeApp(
           {
             credential: cert(sa),
-            projectId,
+            projectId: sa.projectId || clientCfg.projectId,
           },
           appName,
         );
+
+    const dbId = clientCfg.firestoreDatabaseId || '(default)';
     adminDbCache = getFirestore(app, dbId);
     return adminDbCache;
   } catch (err) {
