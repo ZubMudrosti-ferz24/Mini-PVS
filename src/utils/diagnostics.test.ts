@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { redactDiagnosticText } from '../platform/diagnostics';
+import { clearDiagnosticEntries, diagnosticLog, getDiagnosticEntries, redactDiagnosticText } from '../platform/diagnostics';
 
 test('redacts OAuth and Firebase credentials in URL query strings and fragments', () => {
   const input = 'https://example.test/callback?code=oauth-secret&state=state-secret&key=firebase-api-key#id_token=id-secret';
@@ -38,4 +38,21 @@ test('redacts bearer credentials and JWT-shaped tokens in errors', () => {
 test('does not alter ordinary diagnostic messages', () => {
   const input = 'API health check failed with HTTP 503';
   assert.equal(redactDiagnosticText(input), input);
+});
+
+
+test('diagnostic log stores only redacted messages and details', () => {
+  clearDiagnosticEntries();
+  diagnosticLog('ERROR', 'test', 'Request failed: access_token=access-secret', {
+    refreshToken: 'refresh-secret',
+    endpoint: 'https://example.test/callback?code=oauth-secret',
+  });
+
+  const entry = getDiagnosticEntries().at(-1);
+  assert.ok(entry);
+  for (const secret of ['access-secret', 'refresh-secret', 'oauth-secret']) {
+    assert.equal(entry.message.includes(secret), false);
+  }
+  assert.match(entry.message, /REDACTED/);
+  clearDiagnosticEntries();
 });
