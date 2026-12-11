@@ -148,6 +148,7 @@ jobs:
           retention-days: 14
 
       - name: Publish stable GitHub Release
+        if: github.ref == 'refs/heads/feature/windows-production'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
