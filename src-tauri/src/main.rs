@@ -71,17 +71,14 @@ fn secure_store_remove(key: String) -> Result<(), String> {
     }
 }
 
-#[derive(Deserialize)]
-struct GoogleTokenResponse {
-    access_token: Option<String>,
-    error: Option<String>,
-    error_description: Option<String>,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GoogleAuthTokens {
-    access_token: String,
+    code: String,
+    code_verifier: String,
+    redirect_uri: String,
+    client_id: String,
+    client_secret: String,
 }
 
 fn random_url_token() -> String {
@@ -196,40 +193,21 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, 
         .map_err(|e| format!("Не удалось открыть браузер по умолчанию: {e}"))?;
 
     let code = receive_oauth_code(listener, state)?;
-    let client = Client::builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    // Google currently requires the Desktop OAuth client's generated secret
-    // during code exchange. Desktop clients are public clients: this value is
-    // embedded in the app and is not treated as a confidential server secret.
-    // PKCE remains enabled to protect each authorization-code exchange.
+    // Keep the Google token exchange on Render. Some networks can open Google's
+    // browser login page but cannot establish TLS to oauth2.googleapis.com.
+    // Desktop OAuth clients are public clients; this embedded value is not a
+    // confidential server credential. PKCE binds the returned code to this flow.
     let client_secret = option_env!("GOOGLE_DESKTOP_CLIENT_SECRET")
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| "Не задан GOOGLE_DESKTOP_CLIENT_SECRET для сборки Windows. Добавьте секрет в GitHub Actions.".to_string())?;
 
-    let response = client.post("https://oauth2.googleapis.com/token")
-        .form(&[
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret),
-            ("code", code.as_str()),
-            ("code_verifier", verifier.as_str()),
-            ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri.as_str()),
-        ])
-        .send()
-        .map_err(|e| format!("Не удалось обменять OAuth-код Google: {}", describe_http_error(&e)))?;
-
-    let status = response.status();
-    let payload: GoogleTokenResponse = response.json().map_err(|e| format!("Некорректный ответ Google OAuth: {e}"))?;
-    if !status.is_success() {
-        return Err(payload.error_description.or(payload.error).unwrap_or_else(|| "Google OAuth завершился ошибкой.".into()));
-    }
-    let access_token = payload.access_token.filter(|token| !token.trim().is_empty())
-        .ok_or_else(|| "Google не вернул Access Token.".to_string())?;
-    Ok(GoogleAuthTokens { access_token })
+    Ok(GoogleAuthTokens {
+        code,
+        code_verifier: verifier,
+        redirect_uri,
+        client_id,
+        client_secret: client_secret.to_string(),
+    })
 }
 
 #[tauri::command]

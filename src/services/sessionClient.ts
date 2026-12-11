@@ -3,6 +3,7 @@ import { apiFetch } from '../platform/apiTransport';
 import { isNetworkOnline, setApiReachable } from '../platform/nativeLifecycle';
 import { platformStorageGet, platformStorageRemove, platformStorageSet } from '../platform/storage';
 import type { User } from 'firebase/auth';
+import { getActiveAuthUser } from '../platform/serverAuth';
 
 const DEVICE_ID_KEY = 'mini_pvs_device_id_v1';
 const SESSION_KEY_PREFIX = 'mini_pvs_session_v1:';
@@ -42,6 +43,10 @@ function sessionKey(uid: string): string {
 
 export async function getStoredSessionId(uid: string): Promise<string> {
   return storageGet(sessionKey(uid));
+}
+
+export async function saveStoredSessionId(uid: string, sessionId: string): Promise<void> {
+  await storageSet(sessionKey(uid), sessionId);
 }
 
 export async function clearStoredSession(uid: string): Promise<void> {
@@ -89,7 +94,8 @@ export async function authenticatedApiFetch(
   if (!isNetworkOnline() && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     throw new Error('В офлайн-режиме изменения и запросы к ИИ запрещены.');
   }
-  const user = (await import('../firebase')).auth.currentUser;
+  const firebaseUser = (await import('../firebase')).auth.currentUser;
+  const user = getActiveAuthUser(firebaseUser);
   if (!user) throw new Error('Требуется авторизация.');
   const idToken = await user.getIdToken();
   const sessionId = await getStoredSessionId(user.uid);
