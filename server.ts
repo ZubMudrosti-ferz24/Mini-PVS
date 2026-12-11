@@ -384,6 +384,7 @@ app.get('/api/desktop/latest-release', async (_req, res) => {
 
     let tagName = '';
     let releaseUrl = '';
+    let release: { tag_name?: unknown; html_url?: unknown; draft?: unknown; prerelease?: unknown } | null = null;
 
     if (response.status === 404) {
       res.status(404).json({ error: 'Опубликованных релизов Mini-PVS пока нет.' });
@@ -411,7 +412,12 @@ app.get('/api/desktop/latest-release', async (_req, res) => {
       }
       const match = pageResponse.url.match(/\/releases\/tag\/([^/?#]+)$/);
       if (!match) {
-        throw new Error('GitHub did not redirect to a stable release tag');
+        // GitHub keeps /releases/latest unchanged when the repository has no published release.
+        if (new URL(pageResponse.url).pathname.endsWith('/releases/latest')) {
+          res.status(404).json({ error: 'Опубликованных стабильных релизов Mini-PVS пока нет.' });
+          return;
+        }
+        throw new Error('GitHub returned a Releases page without a stable release tag');
       }
       tagName = decodeURIComponent(match[1]);
       releaseUrl = pageResponse.url;
@@ -419,7 +425,7 @@ app.get('/api/desktop/latest-release', async (_req, res) => {
       if (!response.ok) {
         throw new Error(`GitHub Releases API returned HTTP ${response.status}`);
       }
-      const release = await response.json() as {
+      release = await response.json() as {
         tag_name?: unknown;
         html_url?: unknown;
         draft?: unknown;
@@ -436,8 +442,8 @@ app.get('/api/desktop/latest-release', async (_req, res) => {
     const version = tagName.replace(/^v/i, '');
 
     if (
-      release.draft === true
-      || release.prerelease === true
+      release?.draft === true
+      || release?.prerelease === true
       || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)
       || !releaseUrl.startsWith('https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/')
     ) {
