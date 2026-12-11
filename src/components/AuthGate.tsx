@@ -28,6 +28,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onRefreshStatus,
 }) => {
   const isRejected = isSignedIn && accessStatus === 'rejected';
+  const isBlocked = isSignedIn && accessStatus === 'blocked';
   const isPending = isSignedIn && (!accessStatus || accessStatus === 'pending');
 
   return (
@@ -58,9 +59,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <p className="text-sm text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
                 Закрытый раздел. Для входа используйте авторизацию через аккаунт Google.
               </p>
-            ) : isRejected ? (
+            ) : isRejected || isBlocked ? (
               <p className="text-sm text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
-                Доступ для вашей учётной записи ограничен администратором.
+                {isBlocked ? 'Доступ к учётной записи заблокирован владельцем.' : 'Доступ для вашей учётной записи ограничен администратором.'}
               </p>
             ) : (
               <p className="text-sm text-slate-600 dark:text-[#A1A1AA] leading-relaxed">
@@ -95,7 +96,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <div className="space-y-4">
               <div className="p-4 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2E2E38] space-y-2">
                 <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
-                  {isRejected ? (
+                  {isRejected || isBlocked ? (
                     <>
                       <ShieldAlert className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" aria-hidden="true" />
                       <span>Доступ закрыт</span>

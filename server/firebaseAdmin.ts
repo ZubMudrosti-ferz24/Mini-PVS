@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cert, getApp, getApps, initializeApp, type App, type ServiceAccount } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 
 export interface AuditLogInput {
   uid: string;
@@ -85,6 +86,19 @@ export function parseServiceAccountEnv(raw: string | undefined): ServiceAccount 
   };
 }
 
+/**
+ * The app's Firebase config is the source of truth for the Firestore project.
+ * A service account may belong to a different project while being granted
+ * cross-project access through IAM; its project_id must not silently redirect
+ * application data to that service account's home project.
+ */
+export function resolveFirebaseAdminProjectId(
+  configuredProjectId: string,
+  serviceAccountProjectId?: string,
+): string {
+  return configuredProjectId.trim() || (serviceAccountProjectId || '').trim();
+}
+
 let adminDbCache: Firestore | null | undefined;
 let adminInitErrorLogged = false;
 
@@ -102,26 +116,24 @@ export function getAdminFirestore(
   try {
     const clientCfg = getFirebaseClientConfig();
     const appName = 'mini-pvs-admin';
+    const projectId = resolveFirebaseAdminProjectId(clientCfg.projectId, sa.projectId);
+    const dbId = clientCfg.firestoreDatabaseId || '(default)';
+    if (sa.projectId && projectId !== sa.projectId) {
+      console.warn(
+        'Firebase Admin service-account project differs from the app project; using the app-configured project.',
+        { serviceAccountProjectId: sa.projectId, firebaseProjectId: projectId, firestoreDatabaseId: dbId },
+      );
+    }
     const existing = getApps().find((a) => a.name === appName);
     const app: App = existing
       ? existing
-      : getApps().length > 0 && !existing
-      ? initializeApp(
-          {
-            credential: cert(sa),
-            projectId: sa.projectId || clientCfg.projectId,
-          },
-          appName,
-        )
       : initializeApp(
           {
             credential: cert(sa),
-            projectId: sa.projectId || clientCfg.projectId,
+            projectId,
           },
           appName,
         );
-
-    const dbId = clientCfg.firestoreDatabaseId || '(default)';
     adminDbCache = getFirestore(app, dbId);
     return adminDbCache;
   } catch (err) {
@@ -135,6 +147,14 @@ export function getAdminFirestore(
     adminDbCache = null;
     return null;
   }
+}
+
+export function getAdminAuth(env: NodeJS.ProcessEnv = process.env): Auth | null {
+  // Initialize the shared Admin app through the same validated service-account path.
+  const db = getAdminFirestore(env);
+  if (!db) return null;
+  const app = getApps().find((candidate) => candidate.name === 'mini-pvs-admin');
+  return app ? getAuth(app) : null;
 }
 
 export function isAdminFirestoreConfigured(env: NodeJS.ProcessEnv = process.env): boolean {

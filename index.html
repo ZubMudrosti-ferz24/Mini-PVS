@@ -25,9 +25,45 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet" />
+    <style>
+    #boot-screen {
+      position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center;
+      padding: 24px; background: #101014; color: #f4f4f5; font-family: Manrope, Arial, sans-serif;
+    }
+    .boot-panel { width: min(100%, 420px); text-align: center; padding: 36px 30px; border: 1px solid #2b2b35; border-radius: 18px; background: linear-gradient(145deg, #1b1b22, #141419); box-shadow: 0 24px 80px #0008; }
+    .boot-mark { margin-bottom: 34px; font: 700 22px 'IBM Plex Mono', monospace; letter-spacing: .16em; }
+    .boot-mark span { color: #e11d67; }
+    .boot-spinner { width: 42px; height: 42px; margin: 0 auto 24px; border: 3px solid #383842; border-top-color: #e11d67; border-radius: 50%; animation: boot-spin .85s linear infinite; }
+    #boot-title { margin: 0 0 10px; font-size: 20px; font-weight: 700; }
+    #boot-message { min-height: 44px; margin: 0; color: #a1a1aa; font-size: 13px; line-height: 1.65; }
+    .boot-track { height: 4px; overflow: hidden; margin: 25px 0 18px; border-radius: 99px; background: #30303a; }
+    .boot-track span { display: block; width: 38%; height: 100%; border-radius: inherit; background: #e11d67; animation: boot-progress 1.6s ease-in-out infinite; }
+    .boot-note { margin: 0; color: #71717a; font-size: 11px; line-height: 1.5; }
+    @keyframes boot-spin { to { transform: rotate(360deg); } }
+    @keyframes boot-progress { 0% { transform: translateX(-110%); } 100% { transform: translateX(290%); } }
+    #boot-retry { margin-top: 22px; padding: 11px 22px; border: 1px solid #454550; border-radius: 10px; background: #272730; color: #f4f4f5; font: 600 13px Manrope, Arial, sans-serif; cursor: pointer; }
+    #boot-retry:hover { background: #343440; }
+    #boot-retry:focus-visible { outline: 2px solid #e11d67; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    @media (prefers-reduced-motion: reduce) { .boot-spinner, .boot-track span { animation-duration: 3s; } }
+    </style>
   </head>
   <body>
+    <div id="boot-screen" role="status" aria-live="polite">
+      <div class="boot-panel">
+        <div class="boot-mark">M<span>·</span>PVS</div>
+        <div class="boot-spinner" aria-hidden="true"></div>
+        <h1 id="boot-title">Запускаем Mini-PVS</h1>
+        <p id="boot-message">Подключаемся к серверу. Обычно это занимает несколько секунд.</p>
+        <div class="boot-track"><span></span></div>
+        <p class="boot-note" id="boot-note">Интерфейс запустится автоматически после восстановления соединения.</p>
+        <button id="boot-retry" type="button" hidden>Повторить запуск</button>
+      </div>
+    </div>
     <div id="root"></div>
+    <script>
+      window.__MINIPVS_BOOTED__ = false;
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

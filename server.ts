@@ -34,6 +34,7 @@ import {
 } from './server/citationCheckAi';
 import {
   fetchChamberAllowExternalAi,
+  extractBearerToken,
   verifyAnalyzeAccess,
   verifyOwnerAccess,
 } from './server/authGuard';
@@ -57,6 +58,8 @@ import {
   type LlmUsage,
 } from './server/llm';
 import {
+  getAdminAuth,
+  getAdminFirestore,
   isAdminFirestoreConfigured,
   readAuditLogsForChamber,
   writeAuditLogEntry,
@@ -66,15 +69,68 @@ import {
   recordQuotaHit429,
   recordUsageSuccess,
 } from './server/usageTracker';
-import { parseLegislationText } from './src/utils/legalParser';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
+import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalParser';
 import { splitDebateOutput } from './src/utils/debateFormat';
+import { createEmptyPermissions, createFullOwnerPermissions, normalizePermissions } from './src/utils/permissions';
+import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
+import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
+import { resolveAllowedCorsOrigin } from './server/cors';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
+import {
+  createUserSession,
+  getSessionDetails,
+  listUserDevices,
+  removeUserDevice,
+  revokeAllUserSessions,
+  revokeUserSession,
+  updateUserAccessState,
+} from './server/sessionService';
 
 const app = express();
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// Web origins are configured through APP_URL / CORS_ALLOWED_ORIGINS.
+// Capacitor and Tauri origins are explicitly allowlisted for native clients.
+app.use((req, res, next) => {
+  const origin = req.header('Origin');
+  if (!origin) {
+    if (req.method === 'OPTIONS') return res.sendStatus(403);
+    return next();
+  }
+  const allowedOrigin = resolveAllowedCorsOrigin(origin);
+  if (!allowedOrigin) return res.status(403).json({ error: 'Источник запроса не разрешён.' });
+  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+  res.vary('Origin');
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-MiniPVS-Session');
+    res.setHeader('Access-Control-Max-Age', '600');
+    return res.status(204).end();
+  }
+  next();
+});
 app.use(express.json({ limit: '4mb' }));
 
 const PORT = Number(process.env.PORT) || 3000;
+function resolveTargetChamberId(
+  access: { chamberId: string; isPrimaryOwner: boolean },
+  requested: unknown,
+): string {
+  const requestedId = typeof requested === 'string' ? requested.trim() : '';
+  const target = access.isPrimaryOwner ? (requestedId || access.chamberId) : access.chamberId;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(target)) return '';
+  if (!access.isPrimaryOwner && requestedId && requestedId !== target) return '';
+  return target;
+}
+
 const MAX_QUERY_CHARS = 30_000;
 const MAX_IMPORTED_DOCUMENT_CHARS = 100_000;
 const MAX_EXTRA_NOTES_CHARS = 30_000;
@@ -87,23 +143,418 @@ function getRetrievalMaxChars(): number {
   return Math.floor(parsed);
 }
 
+app.get('/api/access/status', async (req, res) => {
+  const idToken = extractBearerToken(req.headers.authorization);
+  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
+  const adminAuth = getAdminAuth();
+  const db = getAdminFirestore();
+  if (!adminAuth || !db) { res.status(503).json({ error: 'Сервис проверки доступа недоступен.' }); return; }
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
+    if (decoded.email_verified !== true) { res.status(403).json({ error: 'Требуется подтверждённый email.' }); return; }
+    const snap = await db.doc(`accessRequests/${decoded.uid}`).get();
+    if (!snap.exists) { res.status(404).json({ error: 'Заявка доступа не найдена.' }); return; }
+    const data = snap.data() || {};
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ access: {
+      uid: decoded.uid, email: String(data.email || decoded.email || ''),
+      displayName: String(data.displayName || decoded.name || 'Пользователь'),
+      status: ['pending', 'approved', 'rejected', 'blocked'].includes(String(data.status)) ? data.status : 'pending',
+      chamberId: String(data.chamberId || ''), permissions: normalizePermissions(data.permissions),
+      reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
+      requestedAtMs: timestampToMillis(data.requestedAt), updatedAtMs: timestampToMillis(data.updatedAt),
+    } });
+  } catch (error) {
+    console.error('Access status lookup failed:', error);
+    res.status(401).json({ error: 'Не удалось подтвердить авторизацию.' });
+  }
+});
+
+app.post('/api/access/bootstrap', async (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const idToken = extractBearerToken(authHeader);
+  if (!idToken) { res.status(401).json({ error: 'Требуется авторизация Google.' }); return; }
+  const adminAuth = getAdminAuth();
+  const db = getAdminFirestore();
+  if (!adminAuth || !db) {
+    res.status(503).json({ error: 'Серверная проверка доступа временно недоступна.' });
+    return;
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
+    const uid = decoded.uid;
+    const email = typeof decoded.email === 'string' ? decoded.email.trim().slice(0, 160) : '';
+    if (!email || decoded.email_verified !== true) {
+      res.status(403).json({ error: 'Требуется подтверждённая учётная запись Google.' }); return;
+    }
+    const displayName = String(decoded.name || email.split('@')[0] || 'Пользователь').slice(0, 100);
+    const profileRef = db.doc(`users/${uid}/private/profile`);
+    const accessRef = db.doc(`accessRequests/${uid}`);
+    const [profileSnap, accessSnap] = await Promise.all([profileRef.get(), accessRef.get()]);
+    const now = new Date();
+    const profile = profileSnap.data() || {};
+    await profileRef.set({
+      uid, email, displayName,
+      createdAt: profile.createdAt || now,
+      updatedAt: now,
+      ...(typeof profile.activeChamberId === 'string' ? { activeChamberId: profile.activeChamberId } : {}),
+    });
+
+    let chamber: { id: string; title: string; serverName: string; ownerId: string; myRole: 'owner' | 'editor' | 'analyst' } | null = null;
+    let accessData: Record<string, unknown>;
+    if (isPrimaryOwnerIdentity(uid, email)) {
+      let chamberId = typeof profile.activeChamberId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(profile.activeChamberId) ? profile.activeChamberId : '';
+      let chamberSnap = chamberId ? await db.doc(`chambers/${chamberId}`).get() : null;
+      if (chamberSnap?.exists && chamberSnap.data()?.ownerId !== uid) { chamberSnap = null; chamberId = ''; }
+      if (!chamberSnap?.exists) {
+        const owned = await db.collection('chambers').where('ownerId', '==', uid).limit(5).get();
+        if (!owned.empty) {
+          chamberSnap = owned.docs[0];
+          chamberId = chamberSnap.id;
+        }
+      }
+      if (!chamberSnap?.exists) {
+        chamberId = `orlando_${uid.slice(0, 14).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const newRef = db.doc(`chambers/${chamberId}`);
+        const title = 'Верховный суд штата San Andreas';
+        const serverName = 'Majestic RP · Orlando';
+        await newRef.set({ title, serverName, ownerId: uid, createdAt: now, updatedAt: now });
+        await newRef.collection('members').doc(uid).set({
+          uid, displayName, role: 'owner', addedBy: uid, createdAt: now,
+        });
+        chamberSnap = await newRef.get();
+      }
+      const chamberData = chamberSnap.data() || {};
+      chamberId = chamberSnap.id;
+      await profileRef.set({ activeChamberId: chamberId, updatedAt: now }, { merge: true });
+      const fullPermissions = createFullOwnerPermissions();
+      accessData = {
+        uid, email, displayName, status: 'approved', chamberId,
+        permissions: fullPermissions, reviewedBy: uid,
+        requestedAt: accessSnap.exists ? accessSnap.data()?.requestedAt || now : now,
+        updatedAt: now,
+      };
+      await accessRef.set(accessData);
+      chamber = {
+        id: chamberId, title: String(chamberData.title || 'Верховный суд штата San Andreas'),
+        serverName: String(chamberData.serverName || 'Majestic RP · Orlando'),
+        ownerId: String(chamberData.ownerId || uid), myRole: 'owner',
+      };
+    } else {
+      const existing = accessSnap.data() || {};
+      const status = ['pending', 'approved', 'rejected', 'blocked'].includes(String(existing.status))
+        ? existing.status : 'pending';
+      accessData = {
+        uid, email, displayName, status,
+        chamberId: String(existing.chamberId || ''),
+        permissions: normalizePermissions(existing.permissions as Record<string, boolean> | undefined),
+        ...(typeof existing.reviewedBy === 'string' ? { reviewedBy: existing.reviewedBy } : {}),
+        requestedAt: accessSnap.exists ? existing.requestedAt || now : now,
+        updatedAt: now,
+      };
+      if (accessSnap.exists) await accessRef.set(accessData, { merge: true });
+      else await accessRef.set(accessData);
+      if (status === 'approved' && typeof accessData.chamberId === 'string' && accessData.chamberId) {
+        const chamberSnap = await db.doc(`chambers/${accessData.chamberId}`).get();
+        if (chamberSnap.exists) {
+          const data = chamberSnap.data() || {};
+          const permissions = accessData.permissions as Record<string, boolean>;
+          chamber = {
+            id: accessData.chamberId, title: String(data.title || ''),
+            serverName: String(data.serverName || ''), ownerId: String(data.ownerId || ''),
+            myRole: permissions.fullOwner ? 'owner' : permissions.editLaws ? 'editor' : 'analyst',
+          };
+        }
+      }
+    }
+    const toMs = (value: unknown) => timestampToMillis(value);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      access: {
+        uid, email, displayName, status: accessData.status,
+        chamberId: String(accessData.chamberId || ''),
+        permissions: accessData.permissions,
+        reviewedBy: accessData.reviewedBy,
+        requestedAtMs: toMs(accessData.requestedAt),
+        updatedAtMs: toMs(accessData.updatedAt),
+      },
+      chamber,
+    });
+  } catch (error) {
+    console.error('Access bootstrap failed:', error);
+    res.status(503).json({ error: 'Не удалось подготовить доступ к Mini-PVS.' });
+  }
+});
+
 app.get('/api/health', (_req, res) => {
-  const cfg = loadLlmConfig();
-  res.json({
-    ok: true,
-    hasApiKey: Boolean(cfg.geminiApiKey),
-    hasBackupKey: Boolean(cfg.geminiApiKeyBackup),
-    models: {
-      main: cfg.modelMain,
-      fallback: cfg.modelFallback,
-      check: cfg.modelCheck,
-    },
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/session', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false, requireSession: false });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try {
+    const result = await createUserSession(access.uid, req.headers['user-agent'] || '', req.body?.deviceId, access.authTime);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось создать сессию.' });
+  }
+});
+
+app.get('/api/access-request/me', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
   });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис проверки доступа временно недоступен.' }); return; }
+  try {
+    const snap = await db.doc(`accessRequests/${access.uid}`).get();
+    if (!snap.exists) { res.status(404).json({ error: 'Заявка доступа не найдена.' }); return; }
+    const d = snap.data() || {};
+    const status = ['pending', 'approved', 'rejected', 'blocked'].includes(String(d.status))
+      ? d.status : 'pending';
+    const requestedAt = timestampToMillis(d.requestedAt);
+    const updatedAt = timestampToMillis(d.updatedAt);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ access: {
+      uid: access.uid, email: String(d.email || access.email),
+      displayName: String(d.displayName || 'Пользователь'), status,
+      chamberId: String(d.chamberId || ''), permissions: d.permissions || {},
+      reviewedBy: typeof d.reviewedBy === 'string' ? d.reviewedBy : undefined,
+      requestedAtMs: requestedAt, updatedAtMs: updatedAt,
+    } });
+  } catch (error) {
+    console.error('Failed to load own access request:', error);
+    res.status(503).json({ error: 'Не удалось проверить статус доступа.' });
+  }
+});
+
+app.get('/api/access-requests', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис управления доступом временно недоступен.' }); return; }
+  try {
+    const actorSnap = await db.doc(`accessRequests/${access.uid}`).get();
+    const actorData = actorSnap.data() || {};
+    const actorPermissions = actorData.permissions || {};
+    const isManager = access.isPrimaryOwner || (
+      actorData.status === 'approved'
+      && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
+    );
+    if (!isManager) { res.status(403).json({ error: 'Недостаточно прав для управления доступом.' }); return; }
+
+    const collection = db.collection('accessRequests');
+    let docs;
+    if (access.isPrimaryOwner) {
+      const snap = await collection.limit(100).get();
+      docs = snap.docs;
+    } else {
+      const chamberId = typeof actorData.chamberId === 'string' ? actorData.chamberId : '';
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) {
+        res.status(403).json({ error: 'Для управления доступом не назначена палата.' }); return;
+      }
+      const [pending, chamber] = await Promise.all([
+        collection.where('status', '==', 'pending').where('chamberId', '==', '').limit(100).get(),
+        collection.where('chamberId', '==', chamberId).limit(100).get(),
+      ]);
+      docs = [...pending.docs, ...chamber.docs];
+    }
+
+    const requests = docs.map((item) => {
+      const d = item.data();
+      const toMs = (value: unknown) => value && typeof (value as { toMillis?: unknown }).toMillis === 'function'
+        ? (value as { toMillis: () => number }).toMillis()
+        : typeof value === 'number' ? value : 0;
+      return {
+        uid: item.id,
+        email: String(d.email || ''),
+        displayName: String(d.displayName || ''),
+        status: d.status,
+        chamberId: String(d.chamberId || ''),
+        permissions: d.permissions || {},
+        reviewedBy: typeof d.reviewedBy === 'string' ? d.reviewedBy : undefined,
+        requestedAtMs: toMs(d.requestedAt),
+        updatedAtMs: toMs(d.updatedAt),
+      };
+    });
+    requests.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ requests });
+  } catch (error) {
+    console.error('Failed to load access requests:', error);
+    res.status(503).json({ error: 'Не удалось загрузить заявки на доступ.' });
+  }
+});
+
+app.put('/api/access-requests/:uid', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+
+  const targetUid = String(req.params.uid || '');
+  const { status, chamberId: requestedChamberId = '', permissions: rawPermissions } = req.body || {};
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)
+    || !['approved', 'rejected', 'blocked'].includes(status)
+    || !rawPermissions || typeof rawPermissions !== 'object' || Array.isArray(rawPermissions)) {
+    res.status(400).json({ error: 'Некорректные данные управления доступом.' }); return;
+  }
+
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис управления доступом временно недоступен.' }); return; }
+  try {
+    const [actorSnap, targetSnap] = await Promise.all([
+      db.doc(`accessRequests/${access.uid}`).get(),
+      db.doc(`accessRequests/${targetUid}`).get(),
+    ]);
+    if (!targetSnap.exists) { res.status(404).json({ error: 'Заявка пользователя не найдена.' }); return; }
+    const actor = actorSnap.data() || {};
+    const target = targetSnap.data() || {};
+    const actorPermissions = actor.permissions || {};
+    const actorFullOwner = access.isPrimaryOwner || actorPermissions.fullOwner === true;
+    const actorChamberId = typeof actor.chamberId === 'string' ? actor.chamberId : '';
+    const isManager = access.isPrimaryOwner || (
+      actor.status === 'approved'
+      && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
+    );
+    if (!isManager) { res.status(403).json({ error: 'Недостаточно прав для управления доступом.' }); return; }
+    if (isPrimaryOwnerIdentity(targetUid, target.email) || (target.permissions?.fullOwner === true && !actorFullOwner)) {
+      res.status(403).json({ error: 'Нельзя изменять учётную запись владельца.' }); return;
+    }
+    if (!access.isPrimaryOwner && (target.chamberId || '') !== '' && target.chamberId !== actorChamberId) {
+      res.status(403).json({ error: 'Нельзя управлять пользователем другой палаты.' }); return;
+    }
+    const effectiveChamberId = access.isPrimaryOwner ? String(requestedChamberId || target.chamberId || '') : actorChamberId;
+    if (status === 'approved' && !/^[a-zA-Z0-9_-]{1,128}$/.test(effectiveChamberId)) {
+      res.status(400).json({ error: 'Не выбрана корректная палата.' }); return;
+    }
+    const permissions = Object.fromEntries(ACCESS_PERMISSION_KEYS.map((key) => [key, rawPermissions[key] === true])) as Record<string, boolean>;
+    if (!actorFullOwner && permissions.fullOwner) {
+      res.status(403).json({ error: 'Только владелец палаты может назначать полный доступ.' }); return;
+    }
+    if (!canGrantAccessPermissions(actorPermissions, permissions, actorFullOwner)) {
+      res.status(403).json({ error: 'Нельзя назначить разрешения, которыми вы сами не обладаете.' }); return;
+    }
+    if (status === 'rejected') {
+      for (const key of ACCESS_PERMISSION_KEYS) permissions[key] = false;
+    }
+    await updateUserAccessState(targetUid, {
+      status,
+      chamberId: status === 'approved' ? effectiveChamberId : (typeof target.chamberId === 'string' ? target.chamberId : ''),
+      permissions,
+      reviewedBy: access.uid,
+    });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to update user access:', error);
+    res.status(503).json({ error: 'Не удалось обновить доступ. Повторите попытку позже.' });
+  }
+});
+
+app.delete('/api/access-requests/:uid', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const targetUid = String(req.params.uid || '');
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid) || targetUid === access.uid) {
+    res.status(400).json({ error: 'Некорректная цель удаления.' }); return;
+  }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Сервис управления доступом временно недоступен.' }); return; }
+  try {
+    const [actorSnap, targetSnap] = await Promise.all([
+      db.doc(`accessRequests/${access.uid}`).get(),
+      db.doc(`accessRequests/${targetUid}`).get(),
+    ]);
+    if (!targetSnap.exists) { res.status(404).json({ error: 'Заявка пользователя не найдена.' }); return; }
+    const actor = actorSnap.data() || {};
+    const target = targetSnap.data() || {};
+    const actorPermissions = actor.permissions || {};
+    const actorFullOwner = access.isPrimaryOwner || actorPermissions.fullOwner === true;
+    const actorChamberId = typeof actor.chamberId === 'string' ? actor.chamberId : '';
+    const isManager = access.isPrimaryOwner || (
+      actor.status === 'approved'
+      && (actorPermissions.fullOwner === true || actorPermissions.manageAccess === true)
+    );
+    if (!isManager || isPrimaryOwnerIdentity(targetUid, target.email)
+      || (target.permissions?.fullOwner === true && !actorFullOwner)
+      || (!access.isPrimaryOwner && target.chamberId && target.chamberId !== actorChamberId)) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления этой заявки.' }); return;
+    }
+    const revokedPermissions = Object.fromEntries(
+      ['fullOwner', 'analyze', 'viewLaws', 'editLaws', 'viewArchive', 'editArchive', 'viewCharter', 'editCharter', 'manageAccess']
+        .map((key) => [key, false]),
+    );
+    await updateUserAccessState(targetUid, {
+      status: 'rejected',
+      chamberId: typeof target.chamberId === 'string' ? target.chamberId : actorChamberId,
+      permissions: revokedPermissions,
+      reviewedBy: access.uid,
+    });
+    await db.doc(`accessRequests/${targetUid}`).delete();
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to delete access request:', error);
+    res.status(503).json({ error: 'Не удалось удалить заявку.' });
+  }
+});
+
+app.get('/api/auth/session', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const session = await getSessionDetails(access.uid, req.get('X-MiniPVS-Session'));
+  if (!session || session.status !== 'active') {
+    res.status(401).json({ error: 'Сессия устройства не найдена или завершена.' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ ok: true, session });
+});
+app.get('/api/auth/devices', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ devices: await listUserDevices(access.uid) });
+  } catch { res.status(503).json({ error: 'Не удалось загрузить список устройств.' }); }
+});
+
+app.delete('/api/auth/devices/:deviceId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try { await removeUserDevice(access.uid, req.params.deviceId); res.json({ ok: true }); }
+  catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось удалить устройство.' }); }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try { await revokeUserSession(access.uid, req.get('X-MiniPVS-Session')); res.json({ ok: true }); }
+  catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : 'Не удалось завершить сессию.' }); }
+});
+
+app.post('/api/auth/logout-all', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, { requireAnalyzePermission: false , sessionId: req.get('X-MiniPVS-Session')});
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  try { await revokeAllUserSessions(access.uid); res.json({ ok: true }); }
+  catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : 'Не удалось завершить все сессии.' }); }
 });
 
 app.get('/api/usage', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
   });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
@@ -145,7 +596,7 @@ async function checkGlobalDailyBudgetGate(
 }
 
 app.get('/api/llm/slots', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization);
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -154,7 +605,7 @@ app.get('/api/llm/slots', async (req, res) => {
 });
 
 app.post('/api/llm/test-slot', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization);
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -177,85 +628,419 @@ app.post('/api/llm/test-slot', async (req, res) => {
   res.json(result);
 });
 
-function sanitizeFallbackActs(rawActs: unknown, chamberId: string): LawAct[] {
-  if (!Array.isArray(rawActs)) return [];
-  const safeActs: LawAct[] = [];
-  for (const item of rawActs.slice(0, 80)) {
-    if (!item || typeof item !== 'object') continue;
-    const raw = item as Record<string, unknown>;
-    const fullText = typeof raw.fullText === 'string' ? raw.fullText.slice(0, 1_500_000) : '';
-    const parsedArticles = fullText
-      ? parseLegislationText(fullText)
-      : Array.isArray(raw.articles)
-      ? raw.articles
-          .slice(0, 2000)
-          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-          .map((a, idx) => {
-            const content = String(a.content || '').slice(0, 100_000);
-            return {
-              id: typeof a.id === 'string' && a.id.trim() ? a.id.slice(0, 80) : `seg_${idx + 1}`,
-              articleNumber: String(a.articleNumber || '').slice(0, 40),
-              heading: typeof a.heading === 'string' ? a.heading.slice(0, 200) : '',
-              content,
-              charCount: content.length,
-            };
-          })
-          .filter((a) => a.articleNumber || a.content)
-      : [];
-    const hRaw = Number(raw.hierarchyLevel ?? 3);
-    const hierarchyLevel = (hRaw >= 1 && hRaw <= 8 ? Math.trunc(hRaw) : 3) as HierarchyLevel;
-    const statusRaw = String(raw.editionStatus || 'unverified');
-    const editionStatus: EditionStatus =
-      statusRaw === 'active' || statusRaw === 'archived' ? statusRaw : 'unverified';
-    const actId =
-      typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.id)
-        ? raw.id
-        : `act_${safeActs.length + 1}`;
-    safeActs.push({
-      id: actId,
-      chamberId,
-      title: String(raw.title || 'Без названия').slice(0, 200),
-      shortCode: String(raw.shortCode || 'НПА').slice(0, 40),
-      hierarchyLevel,
-      editionDate: String(raw.editionDate || 'Не указана').slice(0, 60),
-      editionStatus,
-      articleCount: parsedArticles.length,
-      charCount: fullText.length,
-      chunkCount: Math.max(1, Number(raw.chunkCount || 1)),
-      fullText,
-      articles: parsedArticles,
-      authorId: String(raw.authorId || '').slice(0, 128),
-      createdAtMs: Number(raw.createdAtMs || 0) || 0,
-      updatedAtMs: Number(raw.updatedAtMs || 0) || 0,
-    });
+async function loadAuthoritativeChamberCharter(chamberId: string): Promise<CharterConfig | null> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) {
+    throw new Error('Некорректный идентификатор палаты.');
   }
-  return safeActs.sort((a, b) =>
-    a.hierarchyLevel !== b.hierarchyLevel ? a.hierarchyLevel - b.hierarchyLevel : a.id.localeCompare(b.id),
-  );
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Серверное хранилище регламентов не настроено.');
+  const snap = await db.doc(`chambers/${chamberId}/settings/charter`).get();
+  if (!snap.exists) return null;
+  const data = snap.data() || {};
+  if ((data.mode !== 'custom_replace' && data.mode !== 'custom_append') || typeof data.content !== 'string') return null;
+  return {
+    mode: data.mode,
+    title: String(data.title || 'Пользовательский регламент').slice(0, 160),
+    content: data.content.slice(0, 80_000),
+    updatedAtMs: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0,
+  };
 }
 
 async function resolveChamberActsForRequest(
   chamberId: string,
   idToken: string,
-  fallbackActs?: unknown,
 ): Promise<LawAct[]> {
-  try {
-    return await getChamberActsCached(chamberId, idToken);
-  } catch (err) {
-    if (
-      err instanceof FirestorePermissionError &&
-      !isAdminFirestoreConfigured() &&
-      Array.isArray(fallbackActs)
-    ) {
-      return sanitizeFallbackActs(fallbackActs, chamberId);
-    }
-    throw err;
-  }
+  // The legal corpus is authoritative server-side data. Client-supplied acts are never trusted.
+  return getChamberActsCached(chamberId, idToken);
 }
+
+async function getSessionChamberPermissions(uid: string): Promise<Record<string, unknown> | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+  const snap = await db.doc(`accessRequests/${uid}`).get();
+  if (!snap.exists || snap.data()?.status !== 'approved') return null;
+  return snap.data() as Record<string, unknown>;
+}
+
+function sessionCanAccessChamber(
+  access: { uid: string; chamberId: string; isPrimaryOwner: boolean },
+  requestedChamberId: unknown,
+  permission: string,
+  permissions: Record<string, unknown> | null,
+): string | null {
+  const chamberId = typeof requestedChamberId === 'string' ? requestedChamberId : '';
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)) return null;
+  if (!access.isPrimaryOwner && chamberId !== access.chamberId) return null;
+  const granted = permissions?.permissions && typeof permissions.permissions === 'object'
+    ? permissions.permissions as Record<string, unknown>
+    : {};
+  if (!access.isPrimaryOwner && granted[permission] !== true
+    && granted.fullOwner !== true) return null;
+  return chamberId;
+}
+
+function timestampToMillis(value: unknown): number {
+  if (value && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  if (typeof value === 'number') return value;
+  if (value instanceof Date) return value.getTime();
+  return 0;
+}
+
+app.get('/api/chambers/:chamberId/cases', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище архива недоступно.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'viewArchive', permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет доступа к архиву этой палаты.' }); return; }
+    const snap = await db.collection('chambers').doc(chamberId).collection('cases')
+      .orderBy('updatedAt', 'desc').limit(50).get();
+    const cases = snap.docs.map((item) => {
+      const d = item.data();
+      return {
+        id: item.id, chamberId,
+        title: String(d.title || ''), mode: d.mode,
+        documentType: String(d.documentType || ''),
+        inputFacts: String(d.inputFacts || ''), outputMarkdown: String(d.outputMarkdown || ''),
+        citedActs: Array.isArray(d.citedActs) ? d.citedActs.map(String) : [],
+        authorId: String(d.authorId || ''), authorName: String(d.authorName || ''),
+        createdAtMs: timestampToMillis(d.createdAt), updatedAtMs: timestampToMillis(d.updatedAt),
+      };
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ cases });
+  } catch (error) {
+    console.error('Failed to load archive cases:', error);
+    res.status(503).json({ error: 'Не удалось загрузить архив.' });
+  }
+});
+
+app.post('/api/chambers/:chamberId/cases', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище архива недоступно.' }); return; }
+  const body = req.body || {};
+  const caseId = typeof body.id === 'string' && body.id ? body.id : `case_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(caseId)
+    || typeof body.title !== 'string' || body.title.length > 200
+    || typeof body.inputFacts !== 'string' || body.inputFacts.length > 40000
+    || typeof body.outputMarkdown !== 'string' || body.outputMarkdown.length > 120000
+    || typeof body.documentType !== 'string' || body.documentType.length > 80
+    || !['analysis', 'document', 'consultation'].includes(String(body.mode || 'analysis'))) {
+    res.status(400).json({ error: 'Некорректные данные архивной записи.' }); return;
+  }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editArchive', permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет прав на изменение архива этой палаты.' }); return; }
+    const ref = db.collection('chambers').doc(chamberId).collection('cases').doc(caseId);
+    const existing = await ref.get();
+    if (body.id && !existing.exists) { res.status(404).json({ error: 'Архивная запись не найдена.' }); return; }
+    const previous = existing.data() || {};
+    const now = new Date();
+    const safeCited = Array.isArray(body.citedActs)
+      ? body.citedActs.slice(0, 30).map((value: unknown) => String(value).slice(0, 200)) : [];
+    const actor = permissions || {};
+    const record = {
+      chamberId, title: body.title.slice(0, 200), mode: String(body.mode || 'analysis'),
+      documentType: body.documentType.slice(0, 80),
+      inputFacts: body.inputFacts, outputMarkdown: body.outputMarkdown, citedActs: safeCited,
+      authorId: existing.exists ? String(previous.authorId || access.uid) : access.uid,
+      authorName: existing.exists ? String(previous.authorName || actor.displayName || access.email).slice(0, 100)
+        : String(actor.displayName || access.email).slice(0, 100),
+      createdAt: existing.exists ? previous.createdAt : now, updatedAt: now,
+    };
+    await ref.set(record);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      case: {
+        id: caseId, chamberId, title: record.title, mode: record.mode,
+        documentType: record.documentType, inputFacts: record.inputFacts,
+        outputMarkdown: record.outputMarkdown, citedActs: record.citedActs,
+        authorId: record.authorId, authorName: record.authorName,
+        createdAtMs: timestampToMillis(record.createdAt), updatedAtMs: now.getTime(),
+      },
+    });
+  } catch (error) {
+    console.error('Failed to save archive case:', error);
+    res.status(503).json({ error: 'Не удалось сохранить архивную запись.' });
+  }
+});
+
+app.delete('/api/chambers/:chamberId/cases/:caseId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище архива недоступно.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editArchive', permissions);
+    if (!chamberId || !/^[a-zA-Z0-9_-]{1,128}$/.test(req.params.caseId)) {
+      res.status(403).json({ error: 'Нет прав на удаление этой записи.' }); return;
+    }
+    await db.collection('chambers').doc(chamberId).collection('cases').doc(req.params.caseId).delete();
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to delete archive case:', error);
+    res.status(503).json({ error: 'Не удалось удалить архивную запись.' });
+  }
+});
+
+app.get('/api/chambers/:chamberId/summary', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище палаты недоступно.' }); return; }
+  const chamberId = req.params.chamberId;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(chamberId)
+    || (!access.isPrimaryOwner && chamberId !== access.chamberId)) {
+    res.status(403).json({ error: 'Нет доступа к этой палате.' }); return;
+  }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    if (!access.isPrimaryOwner && !permissions) {
+      res.status(403).json({ error: 'Доступ к палате не подтверждён.' }); return;
+    }
+    const snap = await db.doc(`chambers/${chamberId}`).get();
+    if (!snap.exists) { res.status(404).json({ error: 'Палата не найдена.' }); return; }
+    const data = snap.data() || {};
+    const granted = permissions?.permissions && typeof permissions.permissions === 'object'
+      ? permissions.permissions as Record<string, unknown> : {};
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ chamber: {
+      id: chamberId, title: String(data.title || ''), serverName: String(data.serverName || ''),
+      ownerId: String(data.ownerId || ''),
+      myRole: access.isPrimaryOwner || granted.fullOwner === true ? 'owner'
+        : granted.editLaws === true ? 'editor' : 'analyst',
+    } });
+  } catch (error) {
+    console.error('Failed to load chamber summary:', error);
+    res.status(503).json({ error: 'Не удалось загрузить палату.' });
+  }
+});
+
+app.get('/api/chambers/:chamberId/settings/:settingId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверные настройки палаты недоступны.' }); return; }
+  const settingId = req.params.settingId;
+  const permission = settingId === 'charter' ? 'viewCharter' : settingId === 'llm' ? 'fullOwner' : '';
+  if (!permission) { res.status(404).json({ error: 'Настройка не найдена.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, permission, permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет доступа к настройкам этой палаты.' }); return; }
+    const snap = await db.doc(`chambers/${chamberId}/settings/${settingId}`).get();
+    const data = snap.data() || {};
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (settingId === 'charter') {
+      res.json({ charter: snap.exists ? {
+        mode: ['custom_replace', 'custom_append'].includes(String(data.mode)) ? data.mode : 'default',
+        title: String(data.title || 'Пользовательский регламент'),
+        content: String(data.content || '').slice(0, 80_000),
+        updatedAtMs: timestampToMillis(data.updatedAt),
+      } : null });
+    } else {
+      res.json({ settings: {
+        allowExternalAi: snap.exists && data.allowExternalAi === true,
+        updatedAtMs: timestampToMillis(data.updatedAt),
+      } });
+    }
+  } catch (error) {
+    console.error('Failed to load chamber settings:', error);
+    res.status(503).json({ error: 'Не удалось загрузить настройки палаты.' });
+  }
+});
+
+app.put('/api/chambers/:chamberId/settings/:settingId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверные настройки палаты недоступны.' }); return; }
+  const settingId = req.params.settingId;
+  const permission = settingId === 'charter' ? 'editCharter' : settingId === 'llm' ? 'fullOwner' : '';
+  if (!permission) { res.status(404).json({ error: 'Настройка не найдена.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, permission, permissions);
+    if (!chamberId) { res.status(403).json({ error: 'Нет прав на изменение настроек этой палаты.' }); return; }
+    const ref = db.doc(`chambers/${chamberId}/settings/${settingId}`);
+    const existing = await ref.get();
+    const previous = existing.data() || {};
+    const now = new Date();
+    if (settingId === 'charter') {
+      const body = req.body || {};
+      if (!['default', 'custom_replace', 'custom_append'].includes(body.mode)
+        || typeof body.content !== 'string' || body.content.length > 80_000
+        || typeof body.title !== 'string' || body.title.length > 160) {
+        res.status(400).json({ error: 'Некорректные данные регламента.' }); return;
+      }
+      const charter = {
+        chamberId, mode: body.mode, title: body.title.trim() || 'Пользовательский регламент',
+        content: body.content, authorId: access.uid,
+        createdAt: existing.exists ? previous.createdAt : now, updatedAt: now,
+      };
+      await ref.set(charter);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ charter: { mode: charter.mode, title: charter.title, content: charter.content, updatedAtMs: now.getTime() } });
+      return;
+    }
+    if (typeof req.body?.allowExternalAi !== 'boolean') {
+      res.status(400).json({ error: 'Некорректное значение настройки ИИ.' }); return;
+    }
+    const settings = {
+      chamberId, allowExternalAi: req.body.allowExternalAi, authorId: access.uid,
+      createdAt: existing.exists ? previous.createdAt : now, updatedAt: now,
+    };
+    await ref.set(settings);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ settings: { allowExternalAi: settings.allowExternalAi, updatedAtMs: now.getTime() } });
+  } catch (error) {
+    console.error('Failed to update chamber settings:', error);
+    res.status(503).json({ error: 'Не удалось сохранить настройки палаты.' });
+  }
+});
+
+app.post('/api/chambers/:chamberId/acts', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище НПА недоступно.' }); return; }
+  const body = req.body || {};
+  const actId = typeof body.id === 'string' && body.id
+    ? body.id : `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const fullText = typeof body.fullText === 'string' ? body.fullText.trim() : '';
+  const hierarchyLevel = Number(body.hierarchyLevel);
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(actId)
+    || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200
+    || typeof body.shortCode !== 'string' || body.shortCode.length > 40
+    || typeof body.editionDate !== 'string' || body.editionDate.length > 60
+    || !Number.isInteger(hierarchyLevel) || hierarchyLevel < 1 || hierarchyLevel > 8
+    || !['active', 'archived', 'unverified'].includes(body.editionStatus)
+    || !fullText || fullText.length > 3_000_000) {
+    res.status(400).json({ error: 'Некорректные данные нормативного акта.' }); return;
+  }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editLaws', permissions);
+    if (!chamberId || (!access.isPrimaryOwner && permissions?.permissions
+      && (permissions.permissions as Record<string, unknown>).editLaws !== true
+      && (permissions.permissions as Record<string, unknown>).fullOwner !== true)) {
+      res.status(403).json({ error: 'Нет прав на изменение законодательной базы этой палаты.' }); return;
+    }
+    const ref = db.collection('chambers').doc(chamberId).collection('acts').doc(actId);
+    const existing = await ref.get();
+    if (body.id && !existing.exists) { res.status(404).json({ error: 'Нормативный акт не найден.' }); return; }
+    const previous = existing.data() || {};
+    const articles = parseLegislationText(fullText);
+    const chunks = chunkTextForFirestore(fullText, 300000);
+    if (!chunks.length || chunks.length > 400) {
+      res.status(413).json({ error: 'Документ превышает допустимый размер.' }); return;
+    }
+    const now = new Date();
+    const metadata = {
+      chamberId,
+      title: body.title.trim().slice(0, 200),
+      shortCode: body.shortCode.trim().slice(0, 40),
+      hierarchyLevel,
+      editionDate: (body.editionDate.trim() || 'Не указана').slice(0, 60),
+      editionStatus: body.editionStatus,
+      articleCount: articles.length,
+      charCount: fullText.length,
+      chunkCount: chunks.length,
+      authorId: existing.exists ? String(previous.authorId || access.uid) : access.uid,
+      createdAt: existing.exists ? previous.createdAt : now,
+      updatedAt: now,
+    };
+    const oldChunks = existing.exists
+      ? await ref.collection('chunks').get()
+      : null;
+    if (oldChunks && !oldChunks.empty) {
+      for (let offset = 0; offset < oldChunks.docs.length; offset += 400) {
+        const batch = db.batch();
+        oldChunks.docs.slice(offset, offset + 400).forEach((item) => batch.delete(item.ref));
+        await batch.commit();
+      }
+    }
+    await ref.set(metadata);
+    for (let offset = 0; offset < chunks.length; offset += 400) {
+      const batch = db.batch();
+      chunks.slice(offset, offset + 400).forEach((content, index) => {
+        const chunkIndex = offset + index;
+        batch.set(ref.collection('chunks').doc(`chunk_${chunkIndex}`), {
+          chamberId, actId, chunkIndex, content, authorId: access.uid, createdAt: now,
+        });
+      });
+      await batch.commit();
+    }
+    invalidateChamberActsCache(chamberId);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ act: {
+      id: actId, ...metadata, fullText, articles,
+      createdAtMs: timestampToMillis(metadata.createdAt), updatedAtMs: now.getTime(),
+    } });
+  } catch (error) {
+    console.error('Failed to save chamber act:', error);
+    res.status(503).json({ error: 'Не удалось сохранить нормативный акт.' });
+  }
+});
+
+app.delete('/api/chambers/:chamberId/acts/:actId', async (req, res) => {
+  const access = await verifyAnalyzeAccess(req.headers.authorization, {
+    requireAnalyzePermission: false, sessionId: req.get('X-MiniPVS-Session'),
+  });
+  if (!access.ok) { res.status(access.status).json({ error: access.error }); return; }
+  const db = getAdminFirestore();
+  if (!db) { res.status(503).json({ error: 'Серверное хранилище НПА недоступно.' }); return; }
+  try {
+    const permissions = await getSessionChamberPermissions(access.uid);
+    const chamberId = sessionCanAccessChamber(access, req.params.chamberId, 'editLaws', permissions);
+    if (!chamberId || (!access.isPrimaryOwner && permissions?.permissions
+      && (permissions.permissions as Record<string, unknown>).editLaws !== true
+      && (permissions.permissions as Record<string, unknown>).fullOwner !== true)
+      || !/^[a-zA-Z0-9_-]{1,128}$/.test(req.params.actId)) {
+      res.status(403).json({ error: 'Нет прав на удаление нормативного акта.' }); return;
+    }
+    const ref = db.collection('chambers').doc(chamberId).collection('acts').doc(req.params.actId);
+    const chunks = await ref.collection('chunks').get();
+    for (let offset = 0; offset < chunks.docs.length; offset += 400) {
+      const batch = db.batch();
+      chunks.docs.slice(offset, offset + 400).forEach((item) => batch.delete(item.ref));
+      await batch.commit();
+    }
+    await ref.delete();
+    invalidateChamberActsCache(chamberId);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to delete chamber act:', error);
+    res.status(503).json({ error: 'Не удалось удалить нормативный акт.' });
+  }
+});
 
 app.get('/api/chambers/acts', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
   });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
@@ -267,9 +1052,7 @@ app.get('/api/chambers/acts', async (req, res) => {
   }
 
   const requestedChamberId = typeof req.query.chamberId === 'string' ? req.query.chamberId : '';
-  const effectiveChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner ? requestedChamberId : '');
+  const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
   if (
     !effectiveChamberId ||
     !/^[a-zA-Z0-9_-]{1,128}$/.test(effectiveChamberId) ||
@@ -288,7 +1071,7 @@ app.get('/api/chambers/acts', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (err instanceof FirestorePermissionError) {
-      console.warn('Chamber acts REST read denied (403); client fallback may be used:', message);
+      console.warn('Server-side chamber acts read denied (403):', message);
       res.status(403).json({ error: message, code: 'FIRESTORE_REST_DENIED' });
       return;
     }
@@ -300,26 +1083,44 @@ app.get('/api/chambers/acts', async (req, res) => {
 app.post('/api/chambers/invalidate-cache', async (req, res) => {
   const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, {
     requireAnalyzePermission: false,
+    sessionId: req.get('X-MiniPVS-Session'),
   });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
   }
 
-  const { chamberId = '' } = req.body as { chamberId?: string };
-  const targetChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner && typeof chamberId === 'string' ? chamberId : '');
-
-  if (targetChamberId && (!chamberId || targetChamberId === chamberId || accessCheck.isPrimaryOwner)) {
-    invalidateChamberActsCache(chamberId || targetChamberId);
+  const requestedChamberId = typeof req.body?.chamberId === 'string' ? req.body.chamberId : '';
+  const targetChamberId = accessCheck.isPrimaryOwner ? requestedChamberId : accessCheck.chamberId;
+  if (!targetChamberId || !/^[a-zA-Z0-9_-]{1,128}$/.test(targetChamberId)) {
+    res.status(400).json({ error: 'Некорректный идентификатор палаты.' });
+    return;
   }
+  if (!accessCheck.isPrimaryOwner && requestedChamberId && requestedChamberId !== targetChamberId) {
+    res.status(403).json({ error: 'Нельзя сбрасывать кэш другой палаты.' });
+    return;
+  }
+  if (!accessCheck.isPrimaryOwner) {
+    const db = getAdminFirestore();
+    if (!db) {
+      res.status(503).json({ error: 'Проверка прав временно недоступна.' });
+      return;
+    }
+    const actorSnap = await db.doc(`accessRequests/${accessCheck.uid}`).get();
+    const actorPermissions = actorSnap.data()?.permissions || {};
+    if (actorPermissions.fullOwner !== true && actorPermissions.editLaws !== true) {
+      res.status(403).json({ error: 'Сбрасывать кэш НПА может только редактор законодательства.' });
+      return;
+    }
+  }
+
+  invalidateChamberActsCache(targetChamberId);
   res.json({ ok: true });
 });
 
 app.post('/api/analyze', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -333,9 +1134,7 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
-      charter = null,
-      fallbackActs,
-    } = req.body as {
+      } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
       documentType?: string;
@@ -343,9 +1142,7 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
-      charter?: Partial<CharterConfig> | null;
-      fallbackActs?: unknown;
-    };
+      };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
@@ -369,11 +1166,7 @@ app.post('/api/analyze', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
 
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата для загрузки базы НПА.' });
@@ -399,7 +1192,6 @@ app.post('/api/analyze', async (req, res) => {
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
 
     const allowExternal = await fetchChamberAllowExternalAi(
@@ -418,16 +1210,7 @@ app.post('/api/analyze', async (req, res) => {
       },
     );
 
-    const normalizedCharter =
-      charter &&
-      typeof charter.content === 'string' &&
-      (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
-        ? {
-            mode: charter.mode,
-            title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
-            content: charter.content.slice(0, 80_000),
-          }
-        : null;
+    const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
     const systemInstruction = buildSystemInstruction(mode, documentType, normalizedCharter);
     const userPrompt = buildAnalyzeUserPrompt({
@@ -614,14 +1397,14 @@ app.post('/api/analyze', async (req, res) => {
     const message = err instanceof Error ? err.message : String(err);
     console.error('Analyze endpoint error:', message);
     res.status(500).json({
-      error: `Ошибка при обращении к аналитику: ${message}`,
+      error: 'Внутренняя ошибка сервера. Повторите попытку позже.',
     });
   }
 });
 
 
 async function prepareHeavyModeContext(req: express.Request) {
-  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+  const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     return { ok: false as const, status: accessCheck.status, error: accessCheck.error };
   }
@@ -634,8 +1417,6 @@ async function prepareHeavyModeContext(req: express.Request) {
     externalDraft = '',
     includeArchived = false,
     debateMode = false,
-    charter = null,
-    fallbackActs,
   } = req.body as {
     chamberId?: string;
     query?: string;
@@ -644,8 +1425,6 @@ async function prepareHeavyModeContext(req: express.Request) {
     externalDraft?: string;
     includeArchived?: boolean;
     debateMode?: boolean;
-    charter?: Partial<CharterConfig> | null;
-    fallbackActs?: unknown;
   };
 
   const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
@@ -671,9 +1450,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     };
   }
 
-  const effectiveChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string' ? requestedChamberId : '');
+  const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
   if (!effectiveChamberId) {
     return {
       ok: false as const,
@@ -699,7 +1476,6 @@ async function prepareHeavyModeContext(req: express.Request) {
   const chamberActs = await resolveChamberActsForRequest(
     effectiveChamberId,
     accessCheck.idToken,
-    fallbackActs,
   );
   const allowExternal = await fetchChamberAllowExternalAi(accessCheck.idToken, effectiveChamberId);
   const contextResult = buildLegalContext(
@@ -707,15 +1483,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     `${query}\n${extraNotes}`,
     { maxContextChars: getRetrievalMaxChars(), includeArchived: Boolean(includeArchived) },
   );
-  const normalizedCharter =
-    charter && typeof charter.content === 'string' &&
-    (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
-      ? {
-          mode: charter.mode,
-          title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
-          content: charter.content.slice(0, 80_000),
-        }
-      : null;
+  const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
   const commonCase = [
     'ФАБУЛА ДЕЛА:',
@@ -855,7 +1623,7 @@ app.post('/api/heavy-mode', async (req, res) => {
     }
     const message = err instanceof Error ? err.message : String(err);
     console.error('Heavy mode endpoint error:', message);
-    res.status(500).json({ error: `Ошибка тяжёлого режима: ${message}` });
+    res.status(500).json({ error: 'Не удалось выполнить тяжёлый анализ. Повторите попытку позже.' });
   }
 });
 
@@ -1025,7 +1793,7 @@ function extractFollowupSpecificExcerpts(question: string, acts: LawAct[]): stri
 
 app.post('/api/analyze-stream', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1039,9 +1807,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
-      charter = null,
-      fallbackActs,
-    } = req.body as {
+      } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
       documentType?: string;
@@ -1049,9 +1815,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
-      charter?: Partial<CharterConfig> | null;
-      fallbackActs?: unknown;
-    };
+      };
 
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
@@ -1073,11 +1837,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата для загрузки базы НПА.' });
       return;
@@ -1101,7 +1861,6 @@ app.post('/api/analyze-stream', async (req, res) => {
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1119,16 +1878,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       },
     );
 
-    const normalizedCharter =
-      charter &&
-      typeof charter.content === 'string' &&
-      (charter.mode === 'custom_replace' || charter.mode === 'custom_append')
-        ? {
-            mode: charter.mode,
-            title: String(charter.title || 'Пользовательский регламент').slice(0, 160),
-            content: charter.content.slice(0, 80_000),
-          }
-        : null;
+    const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
     const systemInstruction = buildSystemInstruction(mode, documentType, normalizedCharter);
     const userPrompt = buildAnalyzeUserPrompt({
@@ -1344,15 +2094,17 @@ app.post('/api/analyze-stream', async (req, res) => {
         streamErr instanceof LlmClientFatalError || streamErr instanceof LlmExhaustedError
           ? streamErr.status
           : 500;
-      const msg =
-        streamErr instanceof Error ? streamErr.message : 'Ошибка потоковой генерации.';
+      const rawMessage = streamErr instanceof Error ? streamErr.message : 'Ошибка потоковой генерации.';
+      const msg = status >= 500 ? 'Внутренняя ошибка сервера. Повторите попытку позже.' : rawMessage;
+      if (status >= 500) console.error('Analyze stream generation error:', rawMessage);
       writeSseEvent(res, 'error', { error: msg, status });
       res.end();
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (!res.headersSent) {
-      res.status(500).json({ error: `Ошибка при обращении к аналитику: ${message}` });
+      console.error('Analyze stream endpoint error:', message);
+      res.status(500).json({ error: 'Не удалось выполнить анализ. Повторите попытку позже.' });
     } else {
       writeSseEvent(res, 'error', { error: message, status: 500 });
       res.end();
@@ -1364,7 +2116,7 @@ app.post('/api/followup-stream', async (req, res) => {
   // Listen for disconnects before any authentication/cache awaits; otherwise an early Stop can be missed.
   const abortController = createResponseAbortController(res);
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1376,14 +2128,12 @@ app.post('/api/followup-stream', async (req, res) => {
       history = [],
       question = '',
       includeArchived = false,
-      fallbackActs,
     } = req.body as {
       chamberId?: string;
       caseSummary?: string;
       history?: Array<{ role: 'user' | 'model'; text: string }>;
       question?: string;
       includeArchived?: boolean;
-      fallbackActs?: unknown;
     };
 
     if (!question || typeof question !== 'string' || question.trim().length < 2) {
@@ -1394,12 +2144,19 @@ app.post('/api/followup-stream', async (req, res) => {
       res.status(400).json({ error: 'Уточняющий вопрос слишком длинный (максимум 6 000 символов).' });
       return;
     }
+    if (typeof caseSummary !== 'string' || caseSummary.length > 40000) {
+      res.status(400).json({ error: 'Краткое содержание дела слишком длинное (максимум 40 000 символов).' });
+      return;
+    }
+    if (!Array.isArray(history) || history.length > 8 || history.some((item) =>
+      !item || (item.role !== 'user' && item.role !== 'model')
+      || typeof item.text !== 'string' || item.text.length > 20000
+    )) {
+      res.status(400).json({ error: 'История диалога имеет недопустимый формат или превышает лимит размера.' });
+      return;
+    }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата.' });
       return;
@@ -1435,7 +2192,6 @@ app.post('/api/followup-stream', async (req, res) => {
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1536,15 +2292,17 @@ app.post('/api/followup-stream', async (req, res) => {
         streamErr instanceof LlmClientFatalError || streamErr instanceof LlmExhaustedError
           ? streamErr.status
           : 500;
-      const msg =
-        streamErr instanceof Error ? streamErr.message : 'Ошибка уточняющего ответа.';
+      const rawMessage = streamErr instanceof Error ? streamErr.message : 'Ошибка уточняющего ответа.';
+      const msg = status >= 500 ? 'Внутренняя ошибка сервера. Повторите попытку позже.' : rawMessage;
+      if (status >= 500) console.error('Follow-up generation error:', rawMessage);
       writeSseEvent(res, 'error', { error: msg, status });
       res.end();
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (!res.headersSent) {
-      res.status(500).json({ error: `Ошибка уточнения: ${message}` });
+      console.error('Follow-up endpoint error:', message);
+      res.status(500).json({ error: 'Не удалось обработать уточнение. Повторите попытку позже.' });
     } else {
       writeSseEvent(res, 'error', { error: message, status: 500 });
       res.end();
@@ -1553,7 +2311,7 @@ app.post('/api/followup-stream', async (req, res) => {
 });
 
 app.get('/api/audit-logs', async (req, res) => {
-  const accessCheck = await verifyOwnerAccess(req.headers.authorization);
+  const accessCheck = await verifyOwnerAccess(req.headers.authorization, undefined, { sessionId: req.get('X-MiniPVS-Session') });
   if (!accessCheck.ok) {
     res.status(accessCheck.status).json({ error: accessCheck.error });
     return;
@@ -1561,9 +2319,7 @@ app.get('/api/audit-logs', async (req, res) => {
 
   const requestedChamberId =
     typeof req.query.chamberId === 'string' ? req.query.chamberId : '';
-  const effectiveChamberId =
-    accessCheck.chamberId ||
-    (accessCheck.isPrimaryOwner ? requestedChamberId : '');
+  const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
 
   if (!effectiveChamberId) {
     res.status(400).json({ error: 'Не определена рабочая палата для журнала.' });
@@ -1577,7 +2333,7 @@ app.get('/api/audit-logs', async (req, res) => {
 
 app.post('/api/humanize', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1631,11 +2387,11 @@ app.post('/api/humanize', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
+    if (!effectiveChamberId) {
+      res.status(400).json({ error: 'Не определена корректная рабочая палата.' });
+      return;
+    }
 
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
@@ -1738,13 +2494,14 @@ ${blocksPayload}`,
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: `Ошибка редактуры стиля: ${message}` });
+    console.error('Humanize endpoint error:', message);
+    res.status(500).json({ error: 'Не удалось выполнить редактуру стиля. Повторите попытку позже.' });
   }
 });
 
 app.post('/api/verify-citations', async (req, res) => {
   try {
-    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization);
+    const accessCheck = await verifyAnalyzeAccess(req.headers.authorization, { sessionId: req.get('X-MiniPVS-Session') });
     if (!accessCheck.ok) {
       res.status(accessCheck.status).json({ error: accessCheck.error });
       return;
@@ -1755,13 +2512,11 @@ app.post('/api/verify-citations', async (req, res) => {
       answerText = '',
       writerProvider = '',
       isAutoStrict = false,
-      fallbackActs,
     } = req.body as {
       chamberId?: string;
       answerText?: string;
       writerProvider?: string;
       isAutoStrict?: boolean;
-      fallbackActs?: unknown;
     };
 
     if (!answerText || typeof answerText !== 'string' || answerText.trim().length < 20) {
@@ -1774,11 +2529,7 @@ app.post('/api/verify-citations', async (req, res) => {
       return;
     }
 
-    const effectiveChamberId =
-      accessCheck.chamberId ||
-      (accessCheck.isPrimaryOwner && typeof requestedChamberId === 'string'
-        ? requestedChamberId
-        : '');
+    const effectiveChamberId = resolveTargetChamberId(accessCheck, requestedChamberId);
 
     if (!effectiveChamberId) {
       res.status(400).json({ error: 'Не определена рабочая палата для сверки статей.' });
@@ -1786,26 +2537,23 @@ app.post('/api/verify-citations', async (req, res) => {
     }
 
     const isOwner = accessCheck.isPrimaryOwner || accessCheck.isFullOwner;
-    if (!isAutoStrict) {
-      const budgetGate = await checkGlobalDailyBudgetGate(isOwner);
-      if (!budgetGate.allowed) {
-        res.status(429).json({ error: budgetGate.error });
-        return;
-      }
+    const budgetGate = await checkGlobalDailyBudgetGate(isOwner);
+    if (!budgetGate.allowed) {
+      res.status(429).json({ error: budgetGate.error });
+      return;
+    }
 
-      const limitPreview = checkUserDailyLimit(accessCheck.uid, { isOwner });
-      if (!limitPreview.allowed) {
-        res.status(429).json({
-          error: `Достигнут суточный лимит запросов (${limitPreview.limit} в сутки).`,
-        });
-        return;
-      }
+    const limitPreview = checkUserDailyLimit(accessCheck.uid, { isOwner });
+    if (!limitPreview.allowed) {
+      res.status(429).json({
+        error: `Достигнут суточный лимит запросов (${limitPreview.limit} в сутки).`,
+      });
+      return;
     }
 
     const chamberActs = await resolveChamberActsForRequest(
       effectiveChamberId,
       accessCheck.idToken,
-      fallbackActs,
     );
 
     const allSegments: PassedArticleSegment[] = [];
@@ -1847,9 +2595,7 @@ app.post('/api/verify-citations', async (req, res) => {
       effectiveChamberId,
     );
 
-    if (!isAutoStrict) {
-      consumeUserDailyRequest(accessCheck.uid, { isOwner });
-    }
+    consumeUserDailyRequest(accessCheck.uid, { isOwner });
 
     const verifyPrompt = buildCitationVerificationPrompt(answerText, foundWithText);
     let llmResult;
@@ -1938,12 +2684,17 @@ app.post('/api/verify-citations', async (req, res) => {
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: `Ошибка перепроверки норм: ${message}` });
+    console.error('Citation verification endpoint error:', message);
+    res.status(500).json({ error: 'Не удалось выполнить сверку норм. Повторите попытку позже.' });
   }
 });
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
+
+  if (isProd && (!isAdminFirestoreConfigured() || !getAdminFirestore())) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT обязателен и должен быть корректно настроен для production.');
+  }
 
   if (!isProd) {
     const vite = await createViteServer({
@@ -1969,4 +2720,7 @@ async function startServer() {
   });
 }
 
-startServer();
+void startServer().catch((error) => {
+  console.error('Mini-PVS startup failed:', error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});

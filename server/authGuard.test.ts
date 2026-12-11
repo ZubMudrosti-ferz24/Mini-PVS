@@ -149,6 +149,38 @@ test('evaluateFirestoreAccessDocument allows law-view-only users to read the cor
   );
 });
 
+test('evaluateFirestoreAccessDocument supports Admin SDK records with deny-all client rules', () => {
+  assert.deepEqual(
+    evaluateFirestoreAccessDocument({
+      status: 'approved',
+      chamberId: 'orlando_1',
+      permissions: {
+        fullOwner: false,
+        analyze: true,
+        viewLaws: false,
+        editLaws: false,
+      },
+    }),
+    {
+      approved: true,
+      canAnalyze: true,
+      canReadLaws: true,
+      isFullOwner: false,
+      chamberId: 'orlando_1',
+      status: 'approved',
+    },
+  );
+
+  assert.equal(
+    evaluateFirestoreAccessDocument({
+      status: 'blocked',
+      chamberId: 'orlando_1',
+      permissions: { fullOwner: true, analyze: true },
+    }).approved,
+    false,
+  );
+});
+
 test('evaluateChamberLlmSettingsDocument defaults to false unless explicitly true', () => {
   assert.equal(evaluateChamberLlmSettingsDocument(null), false);
   assert.equal(evaluateChamberLlmSettingsDocument({ fields: {} }), false);

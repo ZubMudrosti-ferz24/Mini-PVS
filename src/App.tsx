@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { signOutFromPlatform } from './platform/platformAuth';
+import { isNetworkOnline, setApiReachable } from './platform/nativeLifecycle';
+import { auth, authPersistenceReady } from './firebase';
+import { signInWithGoogle } from './platform/googleSignIn';
+import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
   deleteAccessRequestRecord,
   deleteChamberAct,
@@ -36,6 +40,7 @@ import type {
   UserPermissions,
 } from './types/legal';
 import { createDefaultCharterConfig } from './utils/defaultCharter';
+import { clearOfflineUserData, getOfflineAccessVerification, isOfflineVerificationValid, markOfflineAccessVerified, readOfflineSnapshot, saveOfflineSnapshot } from './services/offlineCache';
 import {
   canReadCharterConfig,
   canReadLawsCorpus,
@@ -51,6 +56,19 @@ import { LegislationRegistry } from './components/LegislationRegistry';
 import { CaseArchive } from './components/CaseArchive';
 import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
+import { DeviceManagementModal } from './components/DeviceManagementModal';
+
+function isTransientConnectionError(error: unknown): boolean {
+  const candidate = error as { code?: unknown; message?: unknown } | null;
+  const code = typeof candidate?.code === 'string' ? candidate.code.toLowerCase() : '';
+  const message = error instanceof Error ? error.message.toLowerCase() : String(candidate?.message || '').toLowerCase();
+  return [
+    'unavailable',
+    'deadline-exceeded',
+    'network-request-failed',
+    'auth/network-request-failed',
+  ].includes(code) || /failed to fetch|network error|network request failed|connection|соединени|временно недоступ|502|503|504/i.test(message);
+}
 
 const THEME_STORAGE_KEY = 'vs_orlando_theme_v1';
 
@@ -80,7 +98,10 @@ function AppContent() {
   chamberRef.current = chamber;
   const [syncLoading, setSyncLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [serviceRecovering, setServiceRecovering] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [deviceModalOpen, setDeviceModalOpen] = useState(false);
 
   const [allAccessRequests, setAllAccessRequests] = useState<AccessRequestRecord[]>([]);
   const [acts, setActs] = useState<LawAct[]>([]);
@@ -111,11 +132,27 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-    });
-    return unsub;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    void authPersistenceReady
+      .then(() => {
+        if (cancelled) return;
+        unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+          setUser(currentUser);
+          setAuthReady(true);
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setAuthError(error instanceof Error ? error.message : 'Не удалось восстановить авторизацию.');
+        setAuthReady(true);
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, []);
 
   const loadSession = useCallback(async (currentUser: User) => {
@@ -123,20 +160,127 @@ function AppContent() {
     setAuthError('');
     try {
       const session = await resolveUserAccessSession(currentUser);
+      if (session.access.status === 'approved' && !session.offline) {
+        await ensureDeviceSession(currentUser);
+        if (session.chamber) {
+          await markOfflineAccessVerified(currentUser.uid).catch(() => undefined);
+          await saveOfflineSnapshot(currentUser.uid, 'bootstrap', 'chamber', {
+            access: session.access,
+            chamber: session.chamber,
+          }).catch(() => undefined);
+        }
+      }
       setAccessRecord(session.access);
       setChamber(session.chamber);
+      setOfflineMode(session.offline === true);
+      setServiceRecovering(false);
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Не удалось проверить статус доступа.',
-      );
-      setAccessRecord(null);
-      setChamber(null);
+      if (isTransientConnectionError(err)) {
+        setApiReachable(false);
+        setOfflineMode(false);
+        setServiceRecovering(true);
+        setAuthError('');
+      } else {
+        await clearOfflineUserData(currentUser.uid).catch(() => undefined);
+        setServiceRecovering(false);
+        setOfflineMode(false);
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось проверить статус доступа.',
+        );
+        setAccessRecord(null);
+        setChamber(null);
+      }
     } finally {
       setAccessLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!serviceRecovering || !user || accessLoading) return;
+    const retryTimer = window.setTimeout(() => {
+      void loadSession(user);
+    }, 7000);
+    return () => window.clearTimeout(retryTimer);
+  }, [serviceRecovering, user, accessLoading, loadSession]);
+
+  useEffect(() => {
+    if (!user) return;
+    const handleOffline = () => {
+      void getOfflineAccessVerification(user.uid).then((verifiedAt) => {
+        if (isNetworkOnline()) return;
+        if (verifiedAt !== null && isOfflineVerificationValid(verifiedAt)) {
+          setOfflineMode(true);
+          setServiceRecovering(false);
+        } else {
+          setServiceRecovering(true);
+        }
+      }).catch(() => {
+        if (!isNetworkOnline()) setServiceRecovering(true);
+      });
+    };
+    const handleOnline = () => {
+      if (!isNetworkOnline()) {
+        handleOffline();
+        return;
+      }
+      setOfflineMode(false);
+      void loadSession(user);
+    };
+    const handleForeground = () => {
+      // A normal tab/window focus change must not restart access bootstrap.
+      // Re-check only when the service is already recovering or the device is offline.
+      if (!isNetworkOnline()) {
+        handleOffline();
+      } else if (serviceRecovering) {
+        void loadSession(user);
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleForeground);
+    if (!isNetworkOnline()) handleOffline();
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleForeground);
+    };
+  }, [user, loadSession, serviceRecovering]);
+
+  useEffect(() => {
+    if (!offlineMode || !user) return;
+    let cancelled = false;
+    let expiryTimer = 0;
+    void getOfflineAccessVerification(user.uid).then((verifiedAt) => {
+      if (cancelled) return;
+      if (verifiedAt === null || !isOfflineVerificationValid(verifiedAt)) {
+        setOfflineMode(false);
+        setServiceRecovering(true);
+        void clearOfflineUserData(user.uid);
+        return;
+      }
+      const remaining = Math.max(0, verifiedAt + 24 * 60 * 60 * 1000 - Date.now());
+      expiryTimer = window.setTimeout(() => {
+        setOfflineMode(false);
+        setServiceRecovering(true);
+        setActs([]);
+        setCases([]);
+        setCharter(createDefaultCharterConfig());
+        actsLoadedForChamberRef.current = null;
+        casesLoadedForChamberRef.current = null;
+        charterLoadedForChamberRef.current = null;
+        void clearOfflineUserData(user.uid);
+      }, remaining);
+    }).catch(() => {
+      setOfflineMode(false);
+      setServiceRecovering(true);
+    });
+    return () => {
+      cancelled = true;
+      if (expiryTimer) window.clearTimeout(expiryTimer);
+    };
+  }, [offlineMode, user]);
 
   // Resolve user access when auth state changes
   useEffect(() => {
@@ -145,6 +289,7 @@ function AppContent() {
     if (!user) {
       setAccessRecord(null);
       setChamber(null);
+      setOfflineMode(false);
       setAllAccessRequests([]);
       setActs([]);
       setActsFallbackMode(false);
@@ -166,11 +311,12 @@ function AppContent() {
 
   // Real-time watch of non-owner's own access request (instant unlock on approval / instant lock on revoke)
   useEffect(() => {
-    if (!authReady || !user || !accessRecord) return;
+    if (!authReady || !user || !accessRecord || offlineMode) return;
     if (isPrimaryOwnerEmail(user.email)) return;
 
     const unsub = subscribeMyAccessRequest(
-      user.uid,
+      user,
+      accessRecord.status,
       (updated) => {
         setAccessRecord(updated);
         if (updated.status === 'approved' && updated.chamberId) {
@@ -207,7 +353,7 @@ function AppContent() {
     );
 
     return unsub;
-  }, [authReady, user, accessRecord?.uid]);
+  }, [authReady, user, accessRecord?.uid, accessRecord?.status, offlineMode]);
 
   const permissions = useMemo<UserPermissions>(
     () => accessRecord?.permissions || createEmptyPermissions(),
@@ -239,13 +385,10 @@ function AppContent() {
   );
 
   const refreshUsage = useCallback(async () => {
-    if (!auth.currentUser || !isApprovedPortal) return;
+    if (!auth.currentUser || !isApprovedPortal || offlineMode) return;
     setUsageLoading(true);
     try {
-      const idToken = await auth.currentUser.getIdToken();
-      const res = await fetch('/api/usage', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
+      const res = await authenticatedApiFetch('/api/usage');
       if (res.ok) {
         const data = (await res.json()) as UsageSummaryResponse;
         setUsageSummary(data);
@@ -255,9 +398,10 @@ function AppContent() {
     } finally {
       setUsageLoading(false);
     }
-  }, [isApprovedPortal]);
+  }, [isApprovedPortal, offlineMode]);
 
   useEffect(() => {
+    if (offlineMode) return;
     if (!isApprovedPortal) {
       setUsageSummary(null);
       return;
@@ -267,7 +411,7 @@ function AppContent() {
       void refreshUsage();
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [isApprovedPortal, refreshUsage]);
+  }, [isApprovedPortal, refreshUsage, offlineMode]);
 
   const availableTabs = useMemo<NavTab[]>(() => {
     const tabs: NavTab[] = [];
@@ -308,14 +452,24 @@ function AppContent() {
       if (!idToken) throw new Error('Сессия авторизации истекла. Войдите повторно.');
       return fetchChamberActs(chamber.id, idToken);
     })()
-      .then((loadedActs) => {
+      .then(async (loadedActs) => {
         if (cancelled) return;
         setActs(loadedActs);
         setActsFallbackMode(isChamberActsLoadedViaClientFallback(chamber.id));
         actsLoadedForChamberRef.current = chamber.id;
+        if (!offlineMode && user) await saveOfflineSnapshot(user.uid, chamber.id, 'acts', loadedActs).catch(() => undefined);
       })
-      .catch((err) => {
+      .catch(async (err) => {
         if (cancelled) return;
+        if (offlineMode && user) {
+          const cached = await readOfflineSnapshot<LawAct[]>(user.uid, chamber.id, 'acts').catch(() => null);
+          if (cached) {
+            setActs(cached);
+            actsLoadedForChamberRef.current = chamber.id;
+            setAuthError('');
+            return;
+          }
+        }
         actsLoadedForChamberRef.current = null;
         setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить законодательную базу.');
       })
@@ -326,7 +480,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber?.id, canLoadLawsCorpus]);
+  }, [isApprovedPortal, chamber?.id, canLoadLawsCorpus, offlineMode, user]);
 
   // Load case archive only when the user opens it.
   useEffect(() => {
@@ -336,10 +490,19 @@ function AppContent() {
     let cancelled = false;
     casesLoadedForChamberRef.current = chamber.id;
     void fetchChamberCases(chamber.id)
-      .then((loadedCases) => {
-        if (!cancelled) setCases(loadedCases);
+      .then(async (loadedCases) => {
+        if (cancelled) return;
+        setCases(loadedCases);
+        if (!offlineMode && user) await saveOfflineSnapshot(user.uid, chamber.id, 'cases', loadedCases).catch(() => undefined);
       })
-      .catch((err) => {
+      .catch(async (err) => {
+        if (offlineMode && user) {
+          const cached = await readOfflineSnapshot<LegalCaseRecord[]>(user.uid, chamber.id, 'cases').catch(() => null);
+          if (cached && !cancelled) {
+            setCases(cached);
+            return;
+          }
+        }
         casesLoadedForChamberRef.current = null;
         if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить архив дел.');
       });
@@ -347,7 +510,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber?.id, activeTab, canViewArchive]);
+  }, [isApprovedPortal, chamber?.id, activeTab, canViewArchive, offlineMode, user]);
 
   // Load charter only when its tab is opened.
   useEffect(() => {
@@ -357,10 +520,19 @@ function AppContent() {
     let cancelled = false;
     charterLoadedForChamberRef.current = chamber.id;
     void fetchChamberCharter(chamber.id)
-      .then((loadedCharter) => {
-        if (!cancelled) setCharter(loadedCharter);
+      .then(async (loadedCharter) => {
+        if (cancelled) return;
+        setCharter(loadedCharter);
+        if (!offlineMode && user) await saveOfflineSnapshot(user.uid, chamber.id, 'charter', loadedCharter).catch(() => undefined);
       })
-      .catch((err) => {
+      .catch(async (err) => {
+        if (offlineMode && user) {
+          const cached = await readOfflineSnapshot<CharterConfig>(user.uid, chamber.id, 'charter').catch(() => null);
+          if (cached && !cancelled) {
+            setCharter(cached);
+            return;
+          }
+        }
         charterLoadedForChamberRef.current = null;
         if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Не удалось загрузить устав.');
       });
@@ -368,7 +540,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [isApprovedPortal, chamber?.id, activeTab, permissions]);
+  }, [isApprovedPortal, chamber?.id, activeTab, permissions, offlineMode, user]);
 
   // Load external AI settings only when the access/settings modal is opened.
   useEffect(() => {
@@ -403,12 +575,12 @@ function AppContent() {
       (err) => setAuthError(err.message),
     );
     return unsub;
-  }, [isApprovedPortal, canManageAccess, accessModalOpen]);
+  }, [isApprovedPortal, canManageAccess, accessModalOpen, chamber?.id]);
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogle();
     } catch (err) {
       setAuthError(
         err instanceof Error ? `Ошибка входа: ${err.message}` : 'Не удалось выполнить вход.',
@@ -418,9 +590,24 @@ function AppContent() {
 
   const handleSignOut = useCallback(async () => {
     setAuthError('');
-    await signOut(auth);
+    if (auth.currentUser) {
+      try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
+    }
+    if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
+    await signOutFromPlatform();
     setAccessModalOpen(false);
+    setDeviceModalOpen(false);
   }, []);
+
+  const handleGlobalSignOut = useCallback(async () => {
+    if (user) {
+      await clearStoredSession(user.uid).catch(() => undefined);
+      await clearOfflineUserData(user.uid).catch(() => undefined);
+    }
+    await signOutFromPlatform();
+    setAccessModalOpen(false);
+    setDeviceModalOpen(false);
+  }, [user]);
 
   const handleRefreshStatus = useCallback(async () => {
     if (!user) return;
@@ -429,13 +616,9 @@ function AppContent() {
 
   const notifyActsCacheInvalidated = useCallback(async (chamberId: string) => {
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      await fetch('/api/chambers/invalidate-cache', {
+      await authenticatedApiFetch('/api/chambers/invalidate-cache', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chamberId }),
       });
     } catch {
@@ -456,6 +639,7 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа к базе.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberAct(chamber.id, input, user.uid);
       setActs((prev) => {
         const filtered = prev.filter((a) => a.id !== saved.id);
@@ -463,17 +647,18 @@ function AppContent() {
       });
       await notifyActsCacheInvalidated(chamber.id);
     },
-    [user, chamber, notifyActsCacheInvalidated],
+    [user, chamber, notifyActsCacheInvalidated, offlineMode],
   );
 
   const handleDeleteAct = useCallback(
     async (actId: string) => {
       if (!user || !chamber) return;
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       await deleteChamberAct(chamber.id, actId);
       setActs((prev) => prev.filter((a) => a.id !== actId));
       void notifyActsCacheInvalidated(chamber.id);
     },
-    [user, chamber, notifyActsCacheInvalidated],
+    [user, chamber, notifyActsCacheInvalidated, offlineMode],
   );
 
   const handleSaveCase = useCallback(
@@ -490,6 +675,7 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа к базе.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberCase(chamber.id, {
         ...payload,
         authorId: user.uid,
@@ -498,17 +684,18 @@ function AppContent() {
       setCases((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
       return saved;
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleDeleteCase = useCallback(
     async (caseId: string) => {
       if (!user || !chamber) return;
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       await deleteChamberCase(chamber.id, caseId);
       setCases((prev) => prev.filter((c) => c.id !== caseId));
       setSelectedCase((prev) => (prev?.id === caseId ? null : prev));
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleSaveCharter = useCallback(
@@ -516,10 +703,11 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа к базе.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberCharter(chamber.id, next, user.uid);
       setCharter(saved);
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleUpdateUserAccess = useCallback(
@@ -527,25 +715,45 @@ function AppContent() {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа.');
       }
-      await updateAccessRequestPermissions(targetUid, chamber.id, status, nextPerms, user.uid);
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
+      await updateAccessRequestPermissions(targetUid, chamber.id, status, nextPerms);
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
 
   const handleDeleteAccessRequest = useCallback(async (targetUid: string) => {
+    if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
     await deleteAccessRequestRecord(targetUid);
-  }, []);
+  }, [offlineMode]);
 
   const handleToggleExternalAi = useCallback(
     async (enabled: boolean) => {
       if (!user || !chamber) {
         throw new Error('Нет активного доступа.');
       }
+      if (offlineMode) throw new Error('В офлайн-режиме изменения запрещены.');
       const saved = await saveChamberLlmSettings(chamber.id, enabled, user.uid);
       setAllowExternalAi(saved.allowExternalAi);
     },
-    [user, chamber],
+    [user, chamber, offlineMode],
   );
+
+  if (serviceRecovering) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-[#101014] text-white px-6">
+        <div className="w-full max-w-md rounded-2xl border border-[#2B2B35] bg-[#1B1B22] p-8 text-center shadow-2xl">
+          <div className="mb-8 font-mono text-xl font-bold tracking-[0.16em]">M<span className="text-[#E11D67]">·</span>PVS</div>
+          <div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-[3px] border-[#383842] border-t-[#E11D67]" />
+          <h1 className="mb-2 text-xl font-bold">Восстанавливаем соединение</h1>
+          <p className="text-sm leading-6 text-[#A1A1AA]">Сервер временно недоступен или перезапускается. Mini-PVS автоматически повторит подключение, не закрывайте страницу.</p>
+          <div className="mt-7 h-1 overflow-hidden rounded-full bg-[#30303A]">
+            <div className="h-full w-2/5 animate-pulse rounded-full bg-[#E11D67]" />
+          </div>
+          <p className="mt-4 text-xs text-[#71717A]">Следующая проверка через несколько секунд</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!authReady || !user || accessLoading || !isApprovedPortal || !chamber) {
     return (
@@ -568,11 +776,13 @@ function AppContent() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#121215] text-slate-900 dark:text-[#F3F4F6] transition-colors">
+      {offlineMode ? <div className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 px-4 py-2 text-center text-sm">Офлайн-режим: доступны только ранее загруженные данные. Изменения и запросы к ИИ отключены.</div> : null}
       <TopBar
         activeTab={activeTab}
         availableTabs={availableTabs}
         onSelectTab={setActiveTab}
         onOpenAccessModal={() => setAccessModalOpen(true)}
+        onOpenDevices={() => setDeviceModalOpen(true)}
         canManageAccess={canManageAccess}
         isOwner={isOwner}
         pendingCount={pendingCount}
@@ -610,16 +820,15 @@ function AppContent() {
           </div>
         ) : (
           <>
-            {activeTab === 'workbench' && canAnalyze && (
+            {activeTab === 'workbench' && canAnalyze && !offlineMode && (
               <LegalWorkbench
                 chamberId={chamber.id}
                 acts={acts}
-                fallbackActs={actsFallbackMode ? acts : undefined}
-                actsReady={authReady && !syncLoading}
+                      actsReady={authReady && !syncLoading}
                 charter={charter}
                 selectedCase={selectedCase}
                 canEditLaws={canEditLaws}
-                canEditArchive={canEditArchive}
+                canEditArchive={canEditArchive && !offlineMode}
                 isOwner={isOwner}
                 usageSummary={usageSummary}
                 onRefreshUsage={refreshUsage}
@@ -629,10 +838,13 @@ function AppContent() {
               />
             )}
 
+            {activeTab === 'workbench' && canAnalyze && offlineMode && (
+              <div className="mx-auto max-w-xl rounded-xl border border-amber-300 bg-amber-50 p-6 text-center text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">Рабочая область ИИ недоступна без интернета. Ранее загруженные нормативные акты доступны во вкладке «НПА».</div>
+            )}
             {activeTab === 'laws' && canViewLaws && (
               <LegislationRegistry
                 acts={acts}
-                canEdit={canEditLaws}
+                canEdit={canEditLaws && !offlineMode}
                 onSaveAct={handleSaveAct}
                 onDeleteAct={handleDeleteAct}
               />
@@ -656,7 +868,7 @@ function AppContent() {
             {activeTab === 'rules' && canViewCharter && (
               <RulesCharterView
                 charter={charter}
-                canEdit={canEditCharter}
+                canEdit={canEditCharter && !offlineMode}
                 onSaveCharter={handleSaveCharter}
               />
             )}
@@ -670,6 +882,13 @@ function AppContent() {
           <span>Материалы для ролевой игры</span>
         </div>
       </footer>
+
+      <DeviceManagementModal
+        isOpen={deviceModalOpen}
+        onClose={() => setDeviceModalOpen(false)}
+        user={user}
+        onGlobalSignOut={handleGlobalSignOut}
+      />
 
       <AccessManagementModal
         isOpen={accessModalOpen}
