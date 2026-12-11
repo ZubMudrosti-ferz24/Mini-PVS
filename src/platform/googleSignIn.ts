@@ -4,6 +4,10 @@ import {
   signInWithPopup,
 } from 'firebase/auth';
 import { auth, authPersistenceReady, googleProvider } from '../firebase';
+import { getNativePlatform } from './nativeBridge';
+import { saveServerAuth } from './serverAuth';
+import { apiFetch } from './apiTransport';
+import { getDeviceId, saveStoredSessionId } from '../services/sessionClient';
 import {
   clearNativeGoogleCredentialState,
   requestNativeGoogleTokens,
@@ -46,6 +50,31 @@ async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken?: stri
 export async function signInWithGoogle(): Promise<void> {
   await authPersistenceReady;
   const nativeTokens = await requestNativeGoogleTokensWithRecovery();
+  if (nativeTokens && getNativePlatform() === 'windows') {
+    if (!nativeTokens.accessToken) throw new Error('Google не вернул Access Token для серверной авторизации.');
+    const response = await apiFetch('/api/auth/windows-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ accessToken: nativeTokens.accessToken, deviceId: await getDeviceId() }),
+      cache: 'no-store',
+    });
+    const payload = await response.json().catch(() => ({})) as {
+      token?: string; expiresAtMs?: number; sessionId?: string;
+      user?: { uid?: string; email?: string; displayName?: string }; error?: string;
+    };
+    if (!response.ok || !payload.token || !payload.sessionId || !payload.user?.uid || !payload.user.email) {
+      throw new Error(payload.error || 'Сервер не смог создать сессию Mini-PVS.');
+    }
+    await saveStoredSessionId(payload.user.uid, payload.sessionId);
+    await saveServerAuth({
+      token: payload.token,
+      expiresAtMs: Number(payload.expiresAtMs || 0),
+      uid: payload.user.uid,
+      email: payload.user.email,
+      displayName: payload.user.displayName || payload.user.email.split('@')[0],
+    });
+    return;
+  }
   if (nativeTokens) {
     const credential = nativeTokens.accessToken
       ? GoogleAuthProvider.credential(null, nativeTokens.accessToken)
