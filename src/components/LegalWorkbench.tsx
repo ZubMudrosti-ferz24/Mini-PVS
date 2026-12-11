@@ -1187,8 +1187,8 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   return (
     <section aria-label="Рабочее место аналитика" className="space-y-6">
       {/* Workspace Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-[#2A2A33]">
-        <div>
+      <div className="mx-auto flex w-full max-w-[1500px] flex-col lg:flex-row lg:items-center justify-between gap-4 px-4 sm:px-8 lg:px-10 pb-4 border-b border-slate-200 dark:border-[#2A2A33]">
+        <div className="min-w-0 lg:pl-4 xl:pl-8">
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white text-balance">
             Судебная аналитика и подготовка актов
           </h1>
