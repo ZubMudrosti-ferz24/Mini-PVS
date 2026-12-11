@@ -831,14 +831,13 @@ function AppContent() {
   const pendingCount = allAccessRequests.filter((r) => r.status === 'pending').length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#121215] text-slate-900 dark:text-[#F3F4F6] transition-colors">
+    <div className="app-shell min-h-screen flex flex-col bg-slate-50 dark:bg-[#121215] text-slate-900 dark:text-[#F3F4F6] transition-colors">
       {offlineMode ? <div className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 px-4 py-2 text-center text-sm">Офлайн-режим: доступны только ранее загруженные данные. Изменения и запросы к ИИ отключены.</div> : null}
       <TopBar
         activeTab={activeTab}
         availableTabs={availableTabs}
         onSelectTab={setActiveTab}
         onOpenAccessModal={() => setAccessModalOpen(true)}
-        onOpenDevices={() => setDeviceModalOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         canManageAccess={canManageAccess}
         isOwner={isOwner}
@@ -944,6 +943,10 @@ function AppContent() {
         theme={theme}
         onThemeChange={setTheme}
         showUpdates={getNativePlatform() === 'windows'}
+        onOpenDevices={() => {
+          setSettingsOpen(false);
+          setDeviceModalOpen(true);
+        }}
       />
 
       <DeviceManagementModal
