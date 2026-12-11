@@ -819,6 +819,8 @@ function AppContent() {
         userEmail={user?.email || null}
         accessStatus={accessRecord?.status || null}
         authError={authError}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
         onRefreshStatus={handleRefreshStatus}
@@ -841,8 +843,6 @@ function AppContent() {
         canManageAccess={canManageAccess}
         isOwner={isOwner}
         pendingCount={pendingCount}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         usageSummary={usageSummary}
         usageLoading={usageLoading}
         onRefreshUsage={() => void refreshUsage()}
