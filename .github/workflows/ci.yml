@@ -30,6 +30,13 @@ jobs:
         run: node --check scripts/prepare-android.mjs
       - name: Android preparation tests
         run: node --test scripts/prepare-android.test.mjs
+      - name: Setup Java for Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Firestore Rules Emulator tests
+        run: npx --yes firebase-tools emulators:exec --only firestore --project demo-mini-pvs --config firebase-emulator.json "npm run test:firestore"
       - name: Tests
         run: npm test
       - name: Production build
