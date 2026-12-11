@@ -12,16 +12,16 @@ const listeners = new Set<() => void>();
 let installed = false;
 
 const SENSITIVE_KEY_VALUE =
-  /(["']?(?:access[_-]?token|id[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|authorization|password|code[_-]?verifier|oauth[_-]?code|oauth[_-]?state|state|token|secret|key|code)["']?\\s*[:=]\\s*["']?)[^"'&,\\s;}\\]]*/gi;
+  /(["']?(?:access[_-]?token|id[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|authorization|password|code[_-]?verifier|oauth[_-]?code|oauth[_-]?state|state|token|secret|key|code)["']?\s*[:=]\s*["']?)[^"'&,\s;}\]]*/gi;
 const SENSITIVE_URL_PARAMETER =
-  /([?&#](?:access[_-]?token|id[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|authorization|password|code[_-]?verifier|oauth[_-]?code|token|secret|key|code)=)[^&#\\s"'<>]*/gi;
+  /([?&#](?:access[_-]?token|id[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|authorization|password|code[_-]?verifier|oauth[_-]?code|oauth[_-]?state|state|token|secret|key|code)=)[^&#\s"'<>]*/gi;
 
 export function redactDiagnosticText(value: string): string {
   return value
     .replace(SENSITIVE_KEY_VALUE, '$1[REDACTED]')
     .replace(SENSITIVE_URL_PARAMETER, '$1[REDACTED]')
-    .replace(/Bearer\\s+[A-Za-z0-9._~+\\/-]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/[A-Za-z0-9_-]{30,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}/g, '[REDACTED_TOKEN]');
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g, '[REDACTED_TOKEN]');
 }
 
 function describe(value: unknown): string {
