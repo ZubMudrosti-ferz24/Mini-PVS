@@ -46,9 +46,9 @@ after(async () => {
 test('unauthenticated clients cannot read or write any protected document', async () => {
   const db = env.unauthenticatedContext().firestore();
   for (const documentPath of protectedDocuments) {
-    await assertFails(getDoc(doc(db, documentPath)), `anonymous read unexpectedly allowed: ${documentPath}`);
-    await assertFails(setDoc(doc(db, documentPath), { probe: true }), `anonymous write unexpectedly allowed: ${documentPath}`);
-    await assertFails(deleteDoc(doc(db, documentPath)), `anonymous delete unexpectedly allowed: ${documentPath}`);
+    await assertFails(getDoc(doc(db, documentPath)));
+    await assertFails(setDoc(doc(db, documentPath), { probe: true }));
+    await assertFails(deleteDoc(doc(db, documentPath)));
   }
 });
 
@@ -60,9 +60,9 @@ test('authenticated clients cannot read or write any protected document', async 
   }).firestore();
 
   for (const documentPath of protectedDocuments) {
-    await assertFails(getDoc(doc(db, documentPath)), `authenticated read unexpectedly allowed: ${documentPath}`);
-    await assertFails(setDoc(doc(db, documentPath), { probe: true }), `authenticated write unexpectedly allowed: ${documentPath}`);
-    await assertFails(deleteDoc(doc(db, documentPath)), `authenticated delete unexpectedly allowed: ${documentPath}`);
+    await assertFails(getDoc(doc(db, documentPath)));
+    await assertFails(setDoc(doc(db, documentPath), { probe: true }));
+    await assertFails(deleteDoc(doc(db, documentPath)));
   }
 });
 
