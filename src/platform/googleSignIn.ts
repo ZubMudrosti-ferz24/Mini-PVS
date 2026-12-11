@@ -21,7 +21,7 @@ function getErrorMessage(error: unknown): string {
   return String(error);
 }
 
-async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken?: string; accessToken?: string } | null> {
+async function requestNativeGoogleTokensWithRecovery(): Promise<{ idToken?: string; accessToken?: string; oauthCode?: string; codeVerifier?: string; redirectUri?: string; clientId?: string; clientSecret?: string } | null> {
   try {
     return await requestNativeGoogleTokens();
   } catch (error) {
@@ -51,11 +51,11 @@ export async function signInWithGoogle(): Promise<void> {
   await authPersistenceReady;
   const nativeTokens = await requestNativeGoogleTokensWithRecovery();
   if (nativeTokens && getNativePlatform() === 'windows') {
-    if (!nativeTokens.accessToken) throw new Error('Google не вернул Access Token для серверной авторизации.');
+    if (!nativeTokens.oauthCode || !nativeTokens.codeVerifier || !nativeTokens.redirectUri || !nativeTokens.clientId || !nativeTokens.clientSecret) throw new Error('Google не вернул данные OAuth для серверной авторизации.');
     const response = await apiFetch('/api/auth/windows-session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ accessToken: nativeTokens.accessToken, deviceId: await getDeviceId() }),
+      body: JSON.stringify({\n        code: nativeTokens.oauthCode,\n        codeVerifier: nativeTokens.codeVerifier,\n        redirectUri: nativeTokens.redirectUri,\n        clientId: nativeTokens.clientId,\n        clientSecret: nativeTokens.clientSecret,\n        deviceId: await getDeviceId(),\n      }),
       cache: 'no-store',
     });
     const payload = await response.json().catch(() => ({})) as {
