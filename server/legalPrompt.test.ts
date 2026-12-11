@@ -49,3 +49,23 @@ test('buildAnalyzeUserPrompt combines legislation context with case query', () =
   assert.match(userPrompt, /Истец обжалует штраф\./);
   assert.match(userPrompt, /Приложена квитанция\./);
 });
+
+test('системная инструкция всех режимов содержит протокол цитирования, даже при замене регламента', () => {
+  for (const mode of ['analysis', 'document', 'consultation'] as const) {
+    const base = buildSystemInstruction(mode);
+    assert.match(base, /ПРОТОКОЛ РАБОТЫ С НОРМАМИ/);
+    assert.match(base, /ДОСЛОВНАЯ цитата/);
+  }
+  const replaced = buildSystemInstruction('analysis', undefined, {
+    mode: 'custom_replace',
+    title: 'Свой регламент',
+    content: 'Пиши кратко.',
+  });
+  assert.match(replaced, /ПРОТОКОЛ РАБОТЫ С НОРМАМИ/);
+});
+
+test('пользовательский промпт напоминает перечитать блоки норм после данных', () => {
+  const p = buildAnalyzeUserPrompt({ legalContextText: 'БАЗА', userQuery: 'Вопрос.' });
+  assert.ok(p.indexOf('БАЗА') < p.indexOf('Вопрос.'));
+  assert.ok(p.indexOf('Вопрос.') < p.indexOf('ПЕРЕД ОТВЕТОМ'));
+});

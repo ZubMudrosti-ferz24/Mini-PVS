@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Eye, FileUp, Pencil, Plus, Trash2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Eye, FileUp, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   EDITION_STATUS_LABELS,
   HIERARCHY_LABELS,
@@ -8,6 +8,7 @@ import {
   type HierarchyLevel,
   type LawAct,
 } from '../types/legal';
+import { diagnoseAct, type ActDiagnostics } from '../utils/legalDiagnostics';
 
 interface LegislationRegistryProps {
   acts: LawAct[];
@@ -44,6 +45,19 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
   const [fullText, setFullText] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Диагностика разбора на статьи считается один раз на набор актов (разбор тяжёлый для больших текстов)
+  const diagnosticsByAct = useMemo(() => {
+    const map = new Map<string, ActDiagnostics>();
+    for (const act of acts) {
+      try {
+        map.set(act.id, diagnoseAct(act));
+      } catch {
+        // диагностика не должна ломать экран законодательства
+      }
+    }
+    return map;
+  }, [acts]);
 
   const filteredActs = acts.filter((act) => {
     const matchesHierarchy =
@@ -408,6 +422,34 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                   <span className="font-mono-tabular">
                     {act.articleCount} ст.
                   </span>
+                  {(() => {
+                    const diag = diagnosticsByAct.get(act.id);
+                    if (!diag) return null;
+                    const tone =
+                      diag.level === 'ok'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : diag.level === 'warn'
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-red-700 dark:text-red-400';
+                    return (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setInspectedAct(act)}
+                          title={diag.warnings.join('\n') || diag.summary}
+                          className={`inline-flex items-center gap-1 font-medium hover:underline ${tone}`}
+                        >
+                          {diag.level === 'ok' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          {diag.summary}
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -475,11 +517,47 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
+            {(() => {
+              const diag = diagnosticsByAct.get(inspectedAct.id);
+              if (!diag) return null;
+              const box =
+                diag.level === 'ok'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                  : diag.level === 'warn'
+                  ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200'
+                  : 'border-red-200 bg-red-50 text-red-900 dark:border-red-800/60 dark:bg-red-950/40 dark:text-red-200';
+              return (
+                <div className={`mx-5 mt-4 rounded-md border px-3 py-2.5 text-xs leading-relaxed ${box}`}>
+                  <div className="font-semibold">Проверка разбора: {diag.summary}</div>
+                  <div className="mt-1 font-mono-tabular">
+                    Статей: {diag.articleCount}
+                    {diag.repealedCount > 0 ? ` · утратили силу: ${diag.repealedCount}` : ''}
+                    {diag.withPartsCount > 0 ? ` · с разметкой частей/пунктов: ${diag.withPartsCount}` : ''}
+                    {diag.longest ? ` · самая длинная: ${diag.longest.number} (${diag.longest.chars.toLocaleString('ru-RU')} симв.)` : ''}
+                  </div>
+                  {diag.warnings.length > 0 && (
+                    <ul className="mt-1.5 list-disc pl-4 space-y-0.5">
+                      {diag.warnings.map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {diag.level !== 'ok' && canEdit && (
+                    <p className="mt-1.5">
+                      Исправьте оформление заголовков в тексте акта (кнопка «Изменить») и сохраните: акт будет разобран заново.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
             <div className="p-5 overflow-y-auto divide-y divide-slate-100 dark:divide-[#272730]">
               {inspectedAct.articles.map((art) => (
                 <div key={art.id} className="py-3 first:pt-0 last:pb-0">
                   <div className="text-xs font-mono-tabular font-semibold text-slate-800 dark:text-[#F43F85]">
                     {art.articleNumber} — {art.heading}
+                    {art.repealed && (
+                      <span className="ml-2 font-sans font-medium text-slate-500 dark:text-[#9CA3AF]">(утратила силу)</span>
+                    )}
                   </div>
                   <pre className="mt-1.5 text-sm text-slate-700 dark:text-[#E4E4E7] whitespace-pre-wrap font-sans leading-relaxed">
                     {art.content}
