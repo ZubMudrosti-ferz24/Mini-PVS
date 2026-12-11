@@ -203,3 +203,21 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("error while running Mini-PVS");
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::validate_key;
+
+    #[test]
+    fn accepts_namespaced_session_storage_key() {
+        assert!(validate_key("mini_pvs_session_v1:user-123").is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_and_unsafe_storage_keys() {
+        assert!(validate_key("").is_err());
+        assert!(validate_key("session/key").is_err());
+        assert!(validate_key("session key").is_err());
+    }
+}
