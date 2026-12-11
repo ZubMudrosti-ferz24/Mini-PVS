@@ -12,6 +12,7 @@ on:
       - feature/windows-update-check
       - feature/windows-update-diagnostics
       - feature/windows-staging-integration
+      - feature/windows-production
 
 permissions:
   contents: read
@@ -63,11 +64,11 @@ jobs:
       - name: Validate Windows app configuration
         shell: pwsh
         env:
-          VITE_API_BASE_URL: https://mini-pvs-staging.onrender.com
+          VITE_API_BASE_URL: https://mini-pvs-windows.onrender.com
           VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
         run: |
-          if ($env:VITE_API_BASE_URL -ne 'https://mini-pvs-staging.onrender.com') {
-            throw "Windows preview builds must target the staging API."
+          if ($env:VITE_API_BASE_URL -ne 'https://mini-pvs-windows.onrender.com') {
+            throw "Windows production builds must target the dedicated Windows API."
           }
           if ([string]::IsNullOrWhiteSpace($env:VITE_GOOGLE_DESKTOP_CLIENT_ID)) {
             throw "Repository variable VITE_GOOGLE_DESKTOP_CLIENT_ID is missing or empty."
@@ -110,7 +111,7 @@ jobs:
       - name: Build Windows installers
         run: npm run tauri:build
         env:
-          VITE_API_BASE_URL: https://mini-pvs-staging.onrender.com
+          VITE_API_BASE_URL: https://mini-pvs-windows.onrender.com
           VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
 
