@@ -47,3 +47,44 @@ body {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+
+/* Mini-PVS desktop visual refresh and theme presets */
+:root {
+  --app-accent: #e11d67;
+  --app-accent-soft: rgba(225, 29, 103, .12);
+  --app-radius: 14px;
+}
+:root[data-theme="ocean"] {
+  --app-accent: #38bdf8;
+  --app-accent-soft: rgba(56, 189, 248, .14);
+}
+:root[data-theme="violet"] {
+  --app-accent: #a78bfa;
+  --app-accent-soft: rgba(167, 139, 250, .14);
+}
+:root[data-theme="light"] {
+  --app-accent: #d9165e;
+  --app-accent-soft: rgba(217, 22, 94, .10);
+}
+body {
+  background-image: radial-gradient(ellipse at 12% 0%, rgba(225,29,103,.055), transparent 34%);
+  transition: background-color .2s ease, color .2s ease;
+}
+.dark body {
+  background-color: #101116;
+  background-image: radial-gradient(ellipse at 12% 0%, var(--app-accent-soft), transparent 36%),
+    radial-gradient(ellipse at 90% 12%, rgba(91, 95, 130, .08), transparent 32%);
+}
+:root[data-theme="ocean"].dark body {
+  background-color: #0b1420;
+}
+:root[data-theme="violet"].dark body {
+  background-color: #151020;
+}
+button, a, input, textarea, select {
+  transition-duration: .18s;
+}
+::selection {
+  background: var(--app-accent-soft);
+}
