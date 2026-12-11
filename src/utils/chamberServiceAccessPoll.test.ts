@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AccessBootstrapError, shouldRevokeOfflineGrantFromAccessPoll } from '../services/chamberService';
+import { shouldSignOutAfterSessionCreation } from './authRecovery';
 
 test('authenticated self-access polling revokes offline grant on 401 and 403', () => {
   assert.equal(shouldRevokeOfflineGrantFromAccessPoll(401, true), true);
@@ -22,4 +23,11 @@ test('access bootstrap preserves HTTP status for revoked-credential recovery', (
   assert.equal(error.name, 'AccessBootstrapError');
   assert.equal(error.status, 401);
   assert.equal(error.message, 'Требуется повторная авторизация.');
+});
+
+test('session creation signs out only when Firebase credentials are rejected', () => {
+  assert.equal(shouldSignOutAfterSessionCreation(401), true);
+  for (const status of [200, 400, 403, 404, 429, 500, 503]) {
+    assert.equal(shouldSignOutAfterSessionCreation(status), false);
+  }
 });
