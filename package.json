@@ -17,7 +17,7 @@
     "android:init": "cap add android",
     "android:sync": "cap sync android",
     "android:prepare": "node scripts/prepare-android.mjs && cap sync android",
-    "test:firestore": "tsx --test firestore.rules.emulator.test.ts"
+    "test:firestore": "tsx --test firestore.rules.emulator.test.ts server/integration/sessionLifecycle.emulator.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
