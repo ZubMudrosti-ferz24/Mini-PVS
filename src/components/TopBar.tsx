@@ -2,7 +2,6 @@ import React from 'react';
 import { Settings2 } from 'lucide-react';
 import type { UsageSummaryResponse } from '../types/legal';
 import { UsageIndicator } from './UsageIndicator';
-import { getNativePlatform } from '../platform/nativeBridge';
 
 export type NavTab = 'workbench' | 'laws' | 'archive' | 'rules';
 
