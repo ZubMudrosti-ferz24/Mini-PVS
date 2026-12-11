@@ -239,13 +239,90 @@ async fn google_oauth_sign_in(client_id: String) -> Result<GoogleAuthTokens, Str
         .map_err(|e| e.to_string())?
 }
 
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FirebaseHttpRequest {
+    url: String,
+    method: String,
+    headers: std::collections::HashMap<String, String>,
+    body: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FirebaseHttpResponse {
+    status: u16,
+    headers: std::collections::HashMap<String, String>,
+    body: String,
+}
+
+fn firebase_http_request_blocking(request: FirebaseHttpRequest) -> Result<FirebaseHttpResponse, String> {
+    let url = Url::parse(&request.url).map_err(|_| "Некорректный адрес Firebase.".to_string())?;
+    let host = url.host_str().unwrap_or_default();
+    let allowed_host = matches!(host, "identitytoolkit.googleapis.com" | "securetoken.googleapis.com");
+    if url.scheme() != "https" || !allowed_host || !url.path().starts_with("/v1/") || !url.username().is_empty() || url.password().is_some() {
+        return Err("Запрос заблокирован: разрешены только HTTPS API Firebase Authentication.".into());
+    }
+    if !request.method.eq_ignore_ascii_case("POST") {
+        return Err("Для Firebase Authentication разрешён только POST.".into());
+    }
+    if request.body.as_ref().is_some_and(|body| body.len() > 1_048_576) {
+        return Err("Тело запроса Firebase слишком большое.".into());
+    }
+
+    let client = Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(35))
+        .build()
+        .map_err(|error| format!("Не удалось подготовить сетевой клиент Firebase: {}", describe_http_error(&error)))?;
+
+    let mut builder = client.post(url);
+    for (name, value) in request.headers {
+        if matches!(name.to_ascii_lowercase().as_str(), "host" | "content-length" | "origin" | "referer" | "cookie") {
+            continue;
+        }
+        let header_name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| "Firebase передал некорректный HTTP-заголовок.".to_string())?;
+        let header_value = reqwest::header::HeaderValue::from_str(&value)
+            .map_err(|_| "Firebase передал некорректное значение HTTP-заголовка.".to_string())?;
+        builder = builder.header(header_name, header_value);
+    }
+    if let Some(body) = request.body {
+        builder = builder.body(body);
+    }
+
+    let response = builder.send()
+        .map_err(|error| format!("Системный сетевой запрос Firebase не выполнен: {}", describe_http_error(&error)))?;
+    let status = response.status().as_u16();
+    let mut headers = std::collections::HashMap::new();
+    for name in ["content-type", "retry-after"] {
+        if let Some(value) = response.headers().get(name).and_then(|value| value.to_str().ok()) {
+            headers.insert(name.to_string(), value.to_string());
+        }
+    }
+    let body = response.text()
+        .map_err(|error| format!("Не удалось прочитать ответ Firebase: {}", describe_http_error(&error)))?;
+    Ok(FirebaseHttpResponse { status, headers, body })
+}
+
+#[tauri::command]
+async fn firebase_http_request(request: FirebaseHttpRequest) -> Result<FirebaseHttpResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || firebase_http_request_blocking(request))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             secure_store_get,
             secure_store_set,
             secure_store_remove,
-            google_oauth_sign_in
+            google_oauth_sign_in,
+            firebase_http_request
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mini-PVS");
