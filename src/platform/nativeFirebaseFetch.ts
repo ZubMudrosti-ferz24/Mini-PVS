@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { diagnosticLog } from './diagnostics';
 
 interface NativeFirebaseResponse {
   status: number;
@@ -27,22 +28,31 @@ export function installNativeFirebaseFetch(): void {
 
     if (!isFirebaseAuthHost) return browserFetch(input, init);
 
-    const body = request.method === 'GET' || request.method === 'HEAD'
-      ? null
-      : await request.clone().text();
-    const headers = Object.fromEntries(request.headers.entries());
-    const result = await invoke<NativeFirebaseResponse>('firebase_http_request', {
-      request: {
-        url: request.url,
-        method: request.method,
-        headers,
-        body,
-      },
-    });
+    const route = `${request.method} ${url.hostname}${url.pathname}`;
+    diagnosticLog('INFO', 'firebase-native', `Перехвачен запрос Firebase: ${route}`);
 
-    return new Response(result.body || null, {
-      status: result.status,
-      headers: result.headers,
-    });
+    try {
+      const body = request.method === 'GET' || request.method === 'HEAD'
+        ? null
+        : await request.clone().text();
+      const headers = Object.fromEntries(request.headers.entries());
+      const result = await invoke<NativeFirebaseResponse>('firebase_http_request', {
+        request: {
+          url: request.url,
+          method: request.method,
+          headers,
+          body,
+        },
+      });
+
+      diagnosticLog('INFO', 'firebase-native', `Нативный транспорт Firebase ответил: ${route}, HTTP ${result.status}`);
+      return new Response(result.body || null, {
+        status: result.status,
+        headers: result.headers,
+      });
+    } catch (error) {
+      diagnosticLog('ERROR', 'firebase-native', `Ошибка нативного транспорта Firebase: ${route}`, error);
+      throw error;
+    }
   };
 }
