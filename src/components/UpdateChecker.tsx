@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { AlertCircle, CheckCircle2, Download, RefreshCw } from 'lucide-react';
+import { diagnosticLog } from '../platform/diagnostics';
 
 type CheckState =
   | { kind: 'idle' | 'checking' | 'installing' }
@@ -11,29 +12,104 @@ type CheckState =
   | { kind: 'update'; currentVersion: string; latestVersion: string }
   | { kind: 'error'; message: string };
 
+function errorDetails(error: unknown): Record<string, unknown> {
+  if (error instanceof Error) {
+    const value = error as Error & { code?: unknown; cause?: unknown };
+    return {
+      name: value.name,
+      message: value.message,
+      code: value.code,
+      cause: value.cause,
+      stack: value.stack,
+    };
+  }
+  return { value: String(error) };
+}
+
 export function UpdateChecker() {
   const [state, setState] = useState<CheckState>({ kind: 'idle' });
 
   const checkForUpdates = async () => {
     if (!isTauri()) {
-      setState({ kind: 'error', message: 'Автообновление доступно только в приложении Mini-PVS для Windows.' });
+      const message = 'Автообновление доступно только в приложении Mini-PVS для Windows.';
+      diagnosticLog('WARN', 'updater', 'Проверка обновлений вызвана вне Tauri', { userAgent: navigator.userAgent });
+      setState({ kind: 'error', message });
       return;
     }
 
+    const startedAt = Date.now();
+    diagnosticLog('INFO', 'updater', 'Пользователь запустил проверку обновлений');
     setState({ kind: 'checking' });
+
     try {
       const currentVersion = await getVersion();
+      diagnosticLog('INFO', 'updater', 'Получена установленная версия приложения', { currentVersion });
+
+      diagnosticLog('INFO', 'updater', 'Запрос манифеста обновления', {
+        endpoint: 'https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/latest/download/latest.json',
+      });
       const update = await check();
+
       if (!update) {
+        diagnosticLog('INFO', 'updater', 'Обновление не найдено: установленная версия актуальна', {
+          currentVersion,
+          durationMs: Date.now() - startedAt,
+        });
         setState({ kind: 'current', version: currentVersion });
         return;
       }
 
+      diagnosticLog('INFO', 'updater', 'Манифест получен: доступно обновление', {
+        currentVersion,
+        latestVersion: update.version,
+        date: update.date,
+        bodyPresent: Boolean(update.body),
+        durationMs: Date.now() - startedAt,
+      });
       setState({ kind: 'update', currentVersion, latestVersion: update.version });
       setState({ kind: 'installing' });
-      await update.downloadAndInstall();
+
+      let totalBytes: number | undefined;
+      let downloadedBytes = 0;
+      let nextProgressMark = 20;
+      diagnosticLog('INFO', 'updater', 'Начата загрузка и проверка подписи пакета', {
+        latestVersion: update.version,
+      });
+
+      await update.downloadAndInstall((event) => {
+        if (event.event === 'Started') {
+          totalBytes = event.data.contentLength;
+          diagnosticLog('INFO', 'updater', 'Сервер начал передачу пакета обновления', {
+            totalBytes: totalBytes ?? null,
+          });
+        } else if (event.event === 'Progress') {
+          downloadedBytes += event.data.chunkLength;
+          if (totalBytes && totalBytes > 0) {
+            const percent = Math.floor((downloadedBytes / totalBytes) * 100);
+            if (percent >= nextProgressMark) {
+              diagnosticLog('INFO', 'updater', 'Загрузка обновления', {
+                percent: Math.min(percent, 100),
+                downloadedBytes,
+                totalBytes,
+              });
+              nextProgressMark = Math.floor(percent / 20 + 1) * 20;
+            }
+          }
+        } else if (event.event === 'Finished') {
+          diagnosticLog('INFO', 'updater', 'Пакет загружен; установка завершена');
+        }
+      });
+
+      diagnosticLog('INFO', 'updater', 'Установка завершена, выполняется перезапуск приложения', {
+        latestVersion: update.version,
+        totalDurationMs: Date.now() - startedAt,
+      });
       await relaunch();
     } catch (error) {
+      diagnosticLog('ERROR', 'updater', 'Сбой проверки, загрузки, проверки подписи или установки обновления', {
+        durationMs: Date.now() - startedAt,
+        error: errorDetails(error),
+      });
       setState({
         kind: 'error',
         message: error instanceof Error ? error.message : 'Не удалось проверить или установить обновление.',
