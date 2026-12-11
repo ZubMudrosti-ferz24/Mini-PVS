@@ -9,6 +9,7 @@ on:
       - fix/windows-firebase-native-transport
       - fix/windows-firebase-native-diagnostics
       - feature/windows-server-auth
+      - feature/windows-update-check
 
 permissions:
   contents: read
