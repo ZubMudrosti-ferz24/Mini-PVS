@@ -239,7 +239,7 @@ jobs:
           $updaterUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($nsisInstaller.Name)"
           $manifest = @{
             version = $version
-            notes = "Mini-PVS $tag: тестирование автоматического обновления Windows."
+            notes = "Mini-PVS ${tag}: тестирование автоматического обновления Windows."
             pub_date = (Get-Date).ToUniversalTime().ToString("o")
             platforms = @{
               "windows-x86_64" = @{
