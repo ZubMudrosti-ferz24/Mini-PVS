@@ -12,7 +12,7 @@ const listeners = new Set<() => void>();
 let installed = false;
 
 const SENSITIVE_KEY_VALUE =
-  /(["']?(?:access[_-]?token|id[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|authorization|password|code[_-]?verifier|oauth[_-]?code|token|secret|key|code)["']?\\s*[:=]\\s*["']?)[^"'&,\\s;}\\]]*/gi;
+  /(["']?(?:access[_-]?token|id[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|authorization|password|code[_-]?verifier|oauth[_-]?code|oauth[_-]?state|state|token|secret|key|code)["']?\\s*[:=]\\s*["']?)[^"'&,\\s;}\\]]*/gi;
 const SENSITIVE_URL_PARAMETER =
   /([?&#](?:access[_-]?token|id[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|authorization|password|code[_-]?verifier|oauth[_-]?code|token|secret|key|code)=)[^&#\\s"'<>]*/gi;
 
@@ -32,7 +32,7 @@ function describe(value: unknown): string {
 
   try {
     const serialized = JSON.stringify(value, (key, item) =>
-      /token|secret|password|authorization|verifier|oauth.?code|api.?key|^key$/i.test(key)
+      /token|secret|password|authorization|verifier|oauth.?code|oauth.?state|api.?key|^key$|^state$/i.test(key)
         ? '[REDACTED]'
         : item,
     );
