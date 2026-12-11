@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { AlertCircle, CheckCircle2, Download, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../platform/apiTransport';
 
@@ -105,15 +106,25 @@ export function UpdateChecker() {
         </span>
       )}
       {state.kind === 'update' && (
-        <a
-          href={state.releaseUrl}
-          target="_blank"
-          rel="noreferrer"
+        <button
+          type="button"
+          onClick={() => {
+            if (isTauri()) {
+              void invoke('open_release_url', { url: state.releaseUrl }).catch((error: unknown) => {
+                setState({
+                  kind: 'error',
+                  message: error instanceof Error ? error.message : 'Не удалось открыть страницу релиза.',
+                });
+              });
+            } else {
+              window.open(state.releaseUrl, '_blank', 'noopener,noreferrer');
+            }
+          }}
           className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:underline whitespace-nowrap"
           title={`Установлена v${state.currentVersion}; доступна v${state.latestVersion}`}
         >
           <Download className="h-3.5 w-3.5" /> v{state.latestVersion}
-        </a>
+        </button>
       )}
       {state.kind === 'error' && (
         <span role="status" title={state.message} className="hidden lg:inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap max-w-44 truncate">
