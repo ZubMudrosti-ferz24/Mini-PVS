@@ -26,7 +26,7 @@ test('redacts credential fields in JSON-like messages', () => {
 
 test('redacts bearer credentials and JWT-shaped tokens in errors', () => {
   const jwt = 'a'.repeat(32) + '.' + 'b'.repeat(24) + '.' + 'c'.repeat(24);
-  const input = `OAuth failed: Bearer bearer-secret-value; token=${jwt}`;
+  const input = `OAuth failed: Bearer bearer-secret-value; ${jwt}`;
   const output = redactDiagnosticText(input);
 
   assert.equal(output.includes('bearer-secret-value'), false);
