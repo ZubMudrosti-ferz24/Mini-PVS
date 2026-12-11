@@ -50,7 +50,10 @@ async function waitForBackend(): Promise<boolean> {
     );
 
     const controller = new AbortController();
-    const requestTimeout = window.setTimeout(() => controller.abort(), 7000);
+    const requestTimeout = window.setTimeout(() => {
+      diagnosticLog('WARN', 'network', `Тайм-аут проверки API (попытка ${attempt}) после 20 секунд`);
+      controller.abort();
+    }, 20_000);
     try {
       const response = await apiFetch('/api/health', {
         method: 'GET',
