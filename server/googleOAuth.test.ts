@@ -64,7 +64,7 @@ test('exchangeGoogleOAuthCode sends PKCE code exchange to Google from the server
   });
   assert.equal(requestedUrl, 'https://oauth2.googleapis.com/token');
   assert.equal(submitted.value.get('code'), 'authorization-code-12345');
-  assert.equal(submitted?.get('code_verifier'), 'a'.repeat(43));
+  assert.equal(submitted.value.get('code_verifier'), 'a'.repeat(43));
   assert.equal(submitted?.get('redirect_uri'), 'http://127.0.0.1:43123');
   assert.equal(token, 'google-access-token-123456789');
 });
