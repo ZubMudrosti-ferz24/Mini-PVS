@@ -1,5 +1,6 @@
 name: Windows desktop build
 
+# Rebuild after updating the repository's Desktop OAuth client ID.
 on:
   workflow_dispatch:
   push:
