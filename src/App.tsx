@@ -57,6 +57,7 @@ import { CaseArchive } from './components/CaseArchive';
 import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
 import { DeviceManagementModal } from './components/DeviceManagementModal';
+import { DeveloperConsole } from './components/DeveloperConsole';
 
 function getSignInErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -930,6 +931,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AppContent />
+      <DeveloperConsole />
     </ErrorBoundary>
   );
 }
