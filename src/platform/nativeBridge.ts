@@ -60,7 +60,7 @@ export function getNativePlatform(): NativePlatform | 'web' {
 }
 
 /** Native Google sign-in; Windows prefers an access token while Android uses its ID token. */
-export async function requestNativeGoogleTokens(): Promise<{ idToken?: string; accessToken?: string } | null> {
+export async function requestNativeGoogleTokens(): Promise<{ idToken?: string; accessToken?: string; oauthCode?: string; codeVerifier?: string; redirectUri?: string; clientId?: string; clientSecret?: string } | null> {
   if (detectedPlatform === 'web') return null;
   if (detectedPlatform === 'windows') {
     const clientId = import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_ID;
