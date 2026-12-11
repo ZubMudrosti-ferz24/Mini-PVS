@@ -2,6 +2,9 @@ name: Windows desktop build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-post-auth-bootstrap
 
 permissions:
   contents: read
