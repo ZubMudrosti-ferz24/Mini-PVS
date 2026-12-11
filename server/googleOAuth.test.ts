@@ -50,7 +50,7 @@ test('verifyGoogleAccessToken rejects unverified email', async () => {
 
 test('exchangeGoogleOAuthCode sends PKCE code exchange to Google from the server', async () => {
   let requestedUrl = '';
-  let submitted: URLSearchParams | null = null;
+  const submitted = { value: new URLSearchParams() };
   const token = await exchangeGoogleOAuthCode({
     code: 'authorization-code-12345',
     codeVerifier: 'a'.repeat(43),
@@ -59,11 +59,11 @@ test('exchangeGoogleOAuthCode sends PKCE code exchange to Google from the server
     clientSecret: 'desktop-client-secret',
   }, async (input, init) => {
     requestedUrl = String(input);
-    submitted = new URLSearchParams(String(init?.body || ''));
+    submitted.value = new URLSearchParams(String(init?.body || ''));
     return new Response(JSON.stringify({ access_token: 'google-access-token-123456789' }), { status: 200 });
   });
   assert.equal(requestedUrl, 'https://oauth2.googleapis.com/token');
-  assert.equal(submitted?.get('code'), 'authorization-code-12345');
+  assert.equal(submitted.value.get('code'), 'authorization-code-12345');
   assert.equal(submitted?.get('code_verifier'), 'a'.repeat(43));
   assert.equal(submitted?.get('redirect_uri'), 'http://127.0.0.1:43123');
   assert.equal(token, 'google-access-token-123456789');
