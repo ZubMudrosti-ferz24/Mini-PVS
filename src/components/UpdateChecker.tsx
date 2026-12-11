@@ -94,7 +94,7 @@ export function UpdateChecker() {
       </button>
 
       {state.kind === 'current' && (
-        <span role="status" className="hidden 2xl:inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+        <span role="status" className="hidden lg:inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
           <CheckCircle2 className="h-3.5 w-3.5" /> v{state.version} актуальна
         </span>
       )}
@@ -110,7 +110,7 @@ export function UpdateChecker() {
         </a>
       )}
       {state.kind === 'error' && (
-        <span role="status" title={state.message} className="hidden 2xl:inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap max-w-44 truncate">
+        <span role="status" title={state.message} className="hidden lg:inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap max-w-44 truncate">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {state.message}
         </span>
       )}
