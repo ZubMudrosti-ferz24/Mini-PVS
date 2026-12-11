@@ -14,6 +14,7 @@ on:
       - feature/windows-staging-integration
       - feature/windows-production
       - feature/windows-auto-updater
+      - feature/windows-updater-bootstrap
       - feature/windows-settings-redesign
 
 permissions:
