@@ -54,19 +54,36 @@ export async function resolveUserAccessSession(user: User): Promise<UserAccessSe
       body: JSON.stringify({}),
       cache: 'no-store',
     });
-    const payload = await response.json().catch(() => ({})) as {
+    const responseText = await response.text();
+    let payload: {
       access?: AccessRequestRecord;
       chamber?: ChamberSummary | null;
       error?: string;
-    };
+    } = {};
+    try {
+      payload = responseText ? JSON.parse(responseText) as typeof payload : {};
+    } catch {
+      // Preserve a short, non-sensitive response excerpt for diagnostics.
+    }
     if (!response.ok || !payload.access) {
+      const contentType = response.headers.get('content-type') || 'не указан';
+      const serverMessage = typeof payload.error === 'string' && payload.error.trim()
+        ? payload.error.trim().slice(0, 240)
+        : responseText.trim().slice(0, 240) || 'пустой ответ';
+      const diagnostic = [
+        'Не удалось проверить статус доступа.',
+        'Запрос: POST /api/access/bootstrap',
+        `URL: ${response.url || 'неизвестен'}`,
+        `HTTP: ${response.status} ${response.statusText}`,
+        `Content-Type: ${contentType}`,
+        `Ответ сервера: ${serverMessage}`,
+      ].join(' | ');
       // A reachable browser can still receive a temporary 5xx/overload response
-      // while the hosted API is waking up. Treat it like a network failure so
-      // a recently verified, read-only offline snapshot can be used.
+      // while the hosted API is waking up. Keep retry behavior, but retain details.
       if ([408, 425, 429, 500, 502, 503, 504].includes(response.status)) {
-        throw new TypeError('Сервер временно недоступен.');
+        throw new TypeError(diagnostic);
       }
-      throw new AccessBootstrapError(payload.error || 'Не удалось проверить статус доступа.', response.status);
+      throw new AccessBootstrapError(diagnostic, response.status);
     }
     if (payload.access.status !== 'approved') {
       await clearOfflineUserData(user.uid).catch(() => undefined);

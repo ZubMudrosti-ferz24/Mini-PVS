@@ -13,3 +13,7 @@ android/local.properties
 android/**/build/
 android/captures/
 android/app/google-services.json
+
+# Tauri / Rust build output
+src-tauri/target/
+src-tauri/gen/

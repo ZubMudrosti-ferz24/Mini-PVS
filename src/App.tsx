@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { signOutFromPlatform } from './platform/platformAuth';
 import { isNetworkOnline, setApiReachable } from './platform/nativeLifecycle';
-import { auth, authPersistenceReady } from './firebase';
+import { authPersistenceReady } from './firebase';
+import { getNativePlatform } from './platform/nativeBridge';
+import { restoreServerAuth, subscribeServerAuth } from './platform/serverAuth';
 import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
@@ -58,6 +60,25 @@ import { CaseArchive } from './components/CaseArchive';
 import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
 import { DeviceManagementModal } from './components/DeviceManagementModal';
+import { DeveloperConsole } from './components/DeveloperConsole';
+import { diagnosticLog } from './platform/diagnostics';
+
+function getSignInErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error && typeof error === 'object') {
+    const candidate = error as { message?: unknown; error?: unknown; code?: unknown };
+    if (typeof candidate.message === 'string' && candidate.message.trim()) return candidate.message;
+    if (typeof candidate.error === 'string' && candidate.error.trim()) return candidate.error;
+    if (typeof candidate.code === 'string' && candidate.code.trim()) return candidate.code;
+    try {
+      return JSON.stringify(error);
+    } catch {
+      // Fall through to the generic message.
+    }
+  }
+  return 'Неизвестная ошибка. Проверьте подключение и повторите попытку.';
+}
 
 function isTransientConnectionError(error: unknown): boolean {
   const candidate = error as { code?: unknown; message?: unknown } | null;
@@ -137,9 +158,17 @@ function AppContent() {
     let unsubscribe: (() => void) | undefined;
 
     void authPersistenceReady
-      .then(() => {
+      .then(async () => {
         if (cancelled) return;
-        unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+        if (getNativePlatform() === 'windows') {
+          const currentUser = await restoreServerAuth();
+          if (cancelled) return;
+          setUser(currentUser);
+          setAuthReady(true);
+          unsubscribe = subscribeServerAuth((nextUser) => setUser(nextUser));
+          return;
+        }
+        unsubscribe = onAuthStateChanged((await import('./firebase')).auth, (currentUser) => {
           setUser(currentUser);
           setAuthReady(true);
         });
@@ -197,7 +226,7 @@ function AppContent() {
         setApiReachable(false);
         setOfflineMode(false);
         setServiceRecovering(true);
-        setAuthError('');
+        setAuthError(err instanceof Error ? err.message : 'Сетевая ошибка при проверке доступа.');
       } else {
         await clearOfflineUserData(currentUser.uid).catch(() => undefined);
         setServiceRecovering(false);
@@ -247,8 +276,6 @@ function AppContent() {
       void loadSession(user);
     };
     const handleForeground = () => {
-      // A normal tab/window focus change must not restart access bootstrap.
-      // Re-check only when the service is already recovering or the device is offline.
       if (!isNetworkOnline()) {
         handleOffline();
       } else if (serviceRecovering) {
@@ -407,7 +434,7 @@ function AppContent() {
   );
 
   const refreshUsage = useCallback(async () => {
-    if (!auth.currentUser || !isApprovedPortal || offlineMode) return;
+    if (!user || !isApprovedPortal || offlineMode) return;
     setUsageLoading(true);
     try {
       const res = await authenticatedApiFetch('/api/usage');
@@ -420,7 +447,7 @@ function AppContent() {
     } finally {
       setUsageLoading(false);
     }
-  }, [isApprovedPortal, offlineMode]);
+  }, [user, isApprovedPortal, offlineMode]);
 
   useEffect(() => {
     if (offlineMode) return;
@@ -470,7 +497,7 @@ function AppContent() {
     setSyncLoading(true);
 
     void (async () => {
-      const idToken = await auth.currentUser?.getIdToken();
+      const idToken = await user?.getIdToken();
       if (!idToken) throw new Error('Сессия авторизации истекла. Войдите повторно.');
       return fetchChamberActs(chamber.id, idToken);
     })()
@@ -601,21 +628,22 @@ function AppContent() {
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');
+    diagnosticLog('INFO', 'auth', 'Пользователь начал вход Google');
     try {
       await signInWithGoogle();
+      diagnosticLog('INFO', 'auth', 'Вход Google и Firebase завершён успешно');
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? `Ошибка входа: ${err.message}` : 'Не удалось выполнить вход.',
-      );
+      diagnosticLog('ERROR', 'auth', 'Ошибка входа Google', err);
+      setAuthError(`Ошибка входа: ${getSignInErrorMessage(err)}`);
     }
   }, []);
 
   const handleSignOut = useCallback(async () => {
     setAuthError('');
-    if (auth.currentUser) {
-      try { await revokeCurrentDeviceSession(auth.currentUser); } catch { /* Firebase sign-out still clears local access. */ }
+    if (user) {
+      try { await revokeCurrentDeviceSession(user); } catch { /* Local sign-out still clears access state. */ }
+      await clearOfflineUserData(user.uid).catch(() => undefined);
     }
-    if (auth.currentUser) await clearOfflineUserData(auth.currentUser.uid).catch(() => undefined);
     await signOutFromPlatform();
     setAccessModalOpen(false);
     setDeviceModalOpen(false);
@@ -768,6 +796,12 @@ function AppContent() {
           <div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-[3px] border-[#383842] border-t-[#E11D67]" />
           <h1 className="mb-2 text-xl font-bold">Восстанавливаем соединение</h1>
           <p className="text-sm leading-6 text-[#A1A1AA]">Сервер временно недоступен или перезапускается. Mini-PVS автоматически повторит подключение, не закрывайте страницу.</p>
+          {authError && (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-left text-xs leading-5 text-amber-100 break-words">
+              <div className="mb-1 font-semibold">Диагностика подключения</div>
+              {authError}
+            </div>
+          )}
           <div className="mt-7 h-1 overflow-hidden rounded-full bg-[#30303A]">
             <div className="h-full w-2/5 animate-pulse rounded-full bg-[#E11D67]" />
           </div>
@@ -933,6 +967,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AppContent />
+      <DeveloperConsole />
     </ErrorBoundary>
   );
 }
