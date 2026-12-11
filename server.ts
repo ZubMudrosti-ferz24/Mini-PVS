@@ -76,7 +76,7 @@ import { createEmptyPermissions, createFullOwnerPermissions, normalizePermission
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
 import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
 import { resolveAllowedCorsOrigin } from './server/cors';
-import { verifyGoogleAccessToken } from './server/googleOAuth';
+import { exchangeGoogleOAuthCode, verifyGoogleAccessToken } from './server/googleOAuth';
 import { createServerAuthSession, revokeServerAuthSession, revokeAllServerAuthSessions } from './server/serverAuthSession';
 import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
 import {
