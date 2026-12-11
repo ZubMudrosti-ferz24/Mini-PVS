@@ -30,6 +30,24 @@ export function installDiagnostics():void{
  window.addEventListener('unhandledrejection',e=>diagnosticLog('ERROR','promise','Необработанное отклонение Promise',e.reason));
  window.addEventListener('online',()=>diagnosticLog('INFO','network','Сеть доступна'));
  window.addEventListener('offline',()=>diagnosticLog('WARN','network','Сеть недоступна'));
+ window.addEventListener('securitypolicyviolation',e=>{
+  diagnosticLog('ERROR','csp','Браузер заблокировал сетевой или ресурсный запрос по CSP',{
+   directive:e.effectiveDirective,blockedURI:e.blockedURI,sourceFile:e.sourceFile,line:e.lineNumber
+  });
+ });
+ const originalFetch=window.fetch.bind(window);
+ window.fetch=async(...args:Parameters<typeof fetch>):Promise<Response>=>{
+  const input=args[0];
+  const rawUrl=typeof input==='string'?input:input instanceof URL?input.href:input.url;
+  let safeUrl=rawUrl;
+  try{const parsed=new URL(rawUrl,window.location.href);safeUrl=parsed.origin+parsed.pathname;}catch{}
+  const method=args[1]?.method||(input instanceof Request?input.method:'GET');
+  try{return await originalFetch(...args);}
+  catch(fetchError){
+   diagnosticLog('ERROR','fetch',`Сетевой запрос отклонён: ${method} ${safeUrl}`,fetchError);
+   throw fetchError;
+  }
+ };
  const warn=console.warn.bind(console),error=console.error.bind(console);
  console.warn=(...a:unknown[])=>{diagnosticLog('WARN','console',a.map(describe).join(' '));warn(...a);};
  console.error=(...a:unknown[])=>{diagnosticLog('ERROR','console',a.map(describe).join(' '));error(...a);};
