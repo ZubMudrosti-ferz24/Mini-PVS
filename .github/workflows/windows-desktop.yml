@@ -141,9 +141,9 @@ jobs:
           name: mini-pvs-windows-installers
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/*.exe.sig
             src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/nsis/*.nsis.zip
-            src-tauri/target/release/bundle/nsis/*.nsis.zip.sig
+            src-tauri/target/release/bundle/msi/*.msi.sig
           if-no-files-found: error
           retention-days: 14
 
@@ -160,19 +160,24 @@ jobs:
           $tag = "v$version"
           $nsisInstaller = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
           $msiInstaller = Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" | Select-Object -First 1
-          $updaterBundle = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.nsis.zip" | Select-Object -First 1
-          if (-not $nsisInstaller -or -not $msiInstaller -or -not $updaterBundle) {
-            throw "Expected NSIS .exe, MSI installer, and signed NSIS updater bundle."
+          if (-not $nsisInstaller -or -not $msiInstaller) {
+            throw "Expected NSIS .exe and MSI installer."
           }
-          $signaturePath = "$($updaterBundle.FullName).sig"
+          # Tauri v2 with createUpdaterArtifacts=true signs the installer itself.
+          # The NSIS .exe is both the downloadable installer and the updater payload.
+          $signaturePath = "$($nsisInstaller.FullName).sig"
+          $msiSignaturePath = "$($msiInstaller.FullName).sig"
           if (-not (Test-Path $signaturePath)) {
-            throw "Updater signature is missing: $signaturePath"
+            throw "NSIS updater signature is missing: $signaturePath"
+          }
+          if (-not (Test-Path $msiSignaturePath)) {
+            throw "MSI updater signature is missing: $msiSignaturePath"
           }
           $signature = (Get-Content $signaturePath -Raw).Trim()
           if ([string]::IsNullOrWhiteSpace($signature)) {
             throw "Updater signature is empty."
           }
-          $updaterUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($updaterBundle.Name)"
+          $updaterUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($nsisInstaller.Name)"
           $manifest = @{
             version = $version
             notes = "Mini-PVS $tag: автоматическое обновление приложения."
@@ -185,7 +190,7 @@ jobs:
             }
           } | ConvertTo-Json -Depth 6
           Set-Content -Path "latest.json" -Value $manifest -Encoding utf8
-          $assets = @($nsisInstaller, $msiInstaller, $updaterBundle, (Get-Item $signaturePath), (Get-Item "latest.json"))
+          $assets = @($nsisInstaller, $msiInstaller, (Get-Item $signaturePath), (Get-Item $msiSignaturePath), (Get-Item "latest.json"))
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
             throw "Release $tag already exists. Increment the version in src-tauri/tauri.conf.json before starting a new stable release; published releases are never overwritten."
