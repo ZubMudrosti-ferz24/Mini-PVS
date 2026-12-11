@@ -87,8 +87,8 @@ export function parseServiceAccountEnv(raw: string | undefined): ServiceAccount 
 }
 
 export function isFirebaseProjectCompatible(
-  serviceAccountProjectId: string,
-  clientProjectId: string,
+  serviceAccountProjectId: string | undefined,
+  clientProjectId: string | undefined,
 ): boolean {
   return Boolean(serviceAccountProjectId && clientProjectId)
     && serviceAccountProjectId === clientProjectId;
