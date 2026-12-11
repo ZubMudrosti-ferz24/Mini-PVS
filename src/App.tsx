@@ -160,6 +160,10 @@ function AppContent() {
     setAuthError('');
     try {
       const session = await resolveUserAccessSession(currentUser);
+      if (session.access.status !== 'approved' || !session.chamber) {
+        // A confirmed non-approved state invalidates every offline grant and snapshot.
+        await clearOfflineUserData(currentUser.uid).catch(() => undefined);
+      }
       if (session.access.status === 'approved' && !session.offline) {
         await ensureDeviceSession(currentUser);
         if (session.chamber) {
@@ -336,6 +340,10 @@ function AppContent() {
             });
           }
         } else {
+          // Realtime revocation must invalidate the offline grant as well as the visible UI.
+          void clearOfflineUserData(user.uid).catch(() => undefined);
+          setOfflineMode(false);
+          setServiceRecovering(false);
           setChamber(null);
           setActs([]);
           setCases([]);
