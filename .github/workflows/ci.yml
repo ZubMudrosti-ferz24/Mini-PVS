@@ -41,6 +41,9 @@ jobs:
         run: npm run build
 
   windows:
+    # The dedicated windows-desktop.yml workflow owns feature-branch preview builds.
+    # Keep this CI installer job for production main-branch pushes only.
+    if: github.ref == 'refs/heads/main'
     name: Windows desktop installers
     runs-on: windows-latest
     timeout-minutes: 45
