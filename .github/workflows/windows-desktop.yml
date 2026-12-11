@@ -7,6 +7,7 @@ on:
     branches:
       - feature/windows-post-auth-bootstrap
       - fix/windows-firebase-native-transport
+      - fix/windows-firebase-native-diagnostics
 
 permissions:
   contents: read
