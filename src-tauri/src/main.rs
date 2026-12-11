@@ -12,11 +12,12 @@ use url::Url;
 
 const SERVICE_NAME: &str = "Mini-PVS";
 
+// Session storage keys are namespaced as `mini_pvs_session_v1:<uid>` by the client.
 fn validate_key(key: &str) -> Result<(), String> {
     if key.is_empty() || key.len() > 128 {
         return Err("Invalid secure-storage key.".to_string());
     }
-    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')) {
         return Err("Invalid secure-storage key.".to_string());
     }
     Ok(())
@@ -30,6 +31,23 @@ fn secure_store_get(key: String) -> Result<Option<String>, String> {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_key;
+
+    #[test]
+    fn accepts_namespaced_session_storage_key() {
+        assert!(validate_key("mini_pvs_session_v1:user-123").is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_or_unsafe_storage_keys() {
+        assert!(validate_key("").is_err());
+        assert!(validate_key("mini_pvs/session").is_err());
+        assert!(validate_key(&"a".repeat(129)).is_err());
     }
 }
 
@@ -119,6 +137,34 @@ fn receive_oauth_code(listener: std::net::TcpListener, expected_state: String) -
     }
 }
 
+fn describe_http_error(error: &reqwest::Error) -> String {
+    let category = if error.is_timeout() {
+        "тайм-аут соединения"
+    } else if error.is_connect() {
+        "ошибка подключения или TLS"
+    } else if error.is_request() {
+        "ошибка формирования запроса"
+    } else if error.is_body() {
+        "ошибка передачи тела запроса"
+    } else if error.is_decode() {
+        "ошибка декодирования ответа"
+    } else {
+        "неизвестная сетевая ошибка"
+    };
+
+    let mut details = vec![error.to_string()];
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let detail = cause.to_string();
+        if !details.iter().any(|existing| existing == &detail) {
+            details.push(detail);
+        }
+        source = cause.source();
+    }
+
+    format!("{category}. Подробности: {}", details.join(" -> "))
+}
+
 fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, String> {
     if !client_id.ends_with(".apps.googleusercontent.com") || client_id.len() > 256 {
         return Err("Не настроен VITE_GOOGLE_DESKTOP_CLIENT_ID. Нужен OAuth-клиент типа Desktop app в Google Cloud.".into());
@@ -152,6 +198,7 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, 
     let code = receive_oauth_code(listener, state)?;
     let client = Client::builder()
         .https_only(true)
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
@@ -173,7 +220,7 @@ fn google_oauth_sign_in_blocking(client_id: String) -> Result<GoogleAuthTokens, 
             ("redirect_uri", redirect_uri.as_str()),
         ])
         .send()
-        .map_err(|e| format!("Не удалось обменять OAuth-код Google: {e}"))?;
+        .map_err(|e| format!("Не удалось обменять OAuth-код Google: {}", describe_http_error(&e)))?;
 
     let status = response.status();
     let payload: GoogleTokenResponse = response.json().map_err(|e| format!("Некорректный ответ Google OAuth: {e}"))?;

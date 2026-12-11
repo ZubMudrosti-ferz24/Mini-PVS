@@ -57,6 +57,8 @@ import { CaseArchive } from './components/CaseArchive';
 import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
 import { DeviceManagementModal } from './components/DeviceManagementModal';
+import { DeveloperConsole } from './components/DeveloperConsole';
+import { diagnosticLog } from './platform/diagnostics';
 
 function getSignInErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -246,8 +248,11 @@ function AppContent() {
       void loadSession(user);
     };
     const handleForeground = () => {
-      if (isNetworkOnline()) void loadSession(user);
-      else handleOffline();
+      if (!isNetworkOnline()) {
+        handleOffline();
+      } else if (serviceRecovering) {
+        void loadSession(user);
+      }
     };
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
@@ -258,7 +263,7 @@ function AppContent() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('focus', handleForeground);
     };
-  }, [user, loadSession]);
+  }, [user, loadSession, serviceRecovering]);
 
   useEffect(() => {
     if (!offlineMode || !user) return;
@@ -591,9 +596,12 @@ function AppContent() {
 
   const handleSignIn = useCallback(async () => {
     setAuthError('');
+    diagnosticLog('INFO', 'auth', 'Пользователь начал вход Google');
     try {
       await signInWithGoogle();
+      diagnosticLog('INFO', 'auth', 'Вход Google и Firebase завершён успешно');
     } catch (err) {
+      diagnosticLog('ERROR', 'auth', 'Ошибка входа Google', err);
       setAuthError(`Ошибка входа: ${getSignInErrorMessage(err)}`);
     }
   }, []);
@@ -927,6 +935,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AppContent />
+      <DeveloperConsole />
     </ErrorBoundary>
   );
 }

@@ -1,7 +1,11 @@
 name: Windows desktop build
 
+# Rebuild after updating the repository's Desktop OAuth client ID and diagnostics console.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/windows-post-auth-bootstrap
 
 permissions:
   contents: read
@@ -27,6 +31,9 @@ jobs:
 
       - name: Configure MSBuild environment
         uses: microsoft/setup-msbuild@v2
+      - name: Test native secure storage validation
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features
+
 
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
@@ -47,10 +54,57 @@ jobs:
           }
           Write-Host "Desktop OAuth secret is configured."
 
+      - name: Validate Windows app configuration
+        shell: pwsh
+        env:
+          VITE_API_BASE_URL: https://mini-pvs-staging.onrender.com
+          VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
+        run: |
+          if ($env:VITE_API_BASE_URL -ne 'https://mini-pvs-staging.onrender.com') {
+            throw "Windows preview builds must target the staging API."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:VITE_GOOGLE_DESKTOP_CLIENT_ID)) {
+            throw "Repository variable VITE_GOOGLE_DESKTOP_CLIENT_ID is missing or empty."
+          }
+          if ($env:VITE_GOOGLE_DESKTOP_CLIENT_ID -notlike '*.apps.googleusercontent.com') {
+            throw "VITE_GOOGLE_DESKTOP_CLIENT_ID does not look like a Google OAuth client ID."
+          }
+
+      - name: Prepare custom Windows app icon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check pillow
+          if ($LASTEXITCODE -ne 0) { throw "Could not install Pillow." }
+
+          $iconUrls = @(
+            'https://i.postimg.cc/6qx6Lq7R/Pvv5IOmf2Mk-Vrmw-YO-od-K97riu-Ai-Zdp13u-Nw-SJVi3t4u-NN8674VSEJj-TGSIKTa-UVt-YDE3Swg-Z7m-X8Nt1q-X5Rg.png',
+            'https://files.catbox.moe/4gq8ak.png'
+          )
+          $downloaded = $false
+          foreach ($url in $iconUrls) {
+            for ($attempt = 1; $attempt -le 4; $attempt++) {
+              Write-Host "Downloading app icon (attempt $attempt): $url"
+              & curl.exe --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 60 --user-agent "Mozilla/5.0 Mini-PVS-Windows-Builder" $url --output "mini-pvs-icon.png"
+              if ($LASTEXITCODE -eq 0 -and (Test-Path "mini-pvs-icon.png") -and (Get-Item "mini-pvs-icon.png").Length -gt 0) {
+                $downloaded = $true
+                break
+              }
+              Remove-Item "mini-pvs-icon.png" -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 2
+            }
+            if ($downloaded) { break }
+          }
+          if (-not $downloaded) { throw "Could not download the custom app icon from either configured image host." }
+
+          python -c "from PIL import Image; im=Image.open('mini-pvs-icon.png').convert('RGBA'); assert im.width == im.height, f'Icon must be square, got {im.size}'; im.save('src-tauri/icons/icon.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          if ($LASTEXITCODE -ne 0) { throw "Could not convert the custom app icon." }
+          if (-not (Test-Path "src-tauri/icons/icon.ico")) { throw "Custom icon file was not created." }
+
       - name: Build Windows installers
         run: npm run tauri:build
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_API_BASE_URL: https://mini-pvs-staging.onrender.com
           VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
 
