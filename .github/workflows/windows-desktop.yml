@@ -80,8 +80,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not install Pillow." }
 
           $iconUrls = @(
-            'https://files.catbox.moe/4gq8ak.png',
-            'https://i.postimg.cc/6qx6Lq7R/Pvv5IOmf2Mk-Vrmw-YO-od-K97riu-Ai-Zdp13u-Nw-SJVi3t4u-NN8674VSEJj-TGSIKTa-UVt-YDE3Swg-Z7m-X8Nt1q-X5Rg.png'
+            'https://i.postimg.cc/6qx6Lq7R/Pvv5IOmf2Mk-Vrmw-YO-od-K97riu-Ai-Zdp13u-Nw-SJVi3t4u-NN8674VSEJj-TGSIKTa-UVt-YDE3Swg-Z7m-X8Nt1q-X5Rg.png',
+            'https://files.catbox.moe/4gq8ak.png'
           )
           $downloaded = $false
           foreach ($url in $iconUrls) {
