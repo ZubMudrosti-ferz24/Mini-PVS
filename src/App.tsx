@@ -6,6 +6,7 @@ import { auth, authPersistenceReady } from './firebase';
 import { signInWithGoogle } from './platform/googleSignIn';
 import { authenticatedApiFetch, clearStoredSession, ensureDeviceSession, revokeCurrentDeviceSession } from './services/sessionClient';
 import {
+  AccessBootstrapError,
   deleteAccessRequestRecord,
   deleteChamberAct,
   deleteChamberCase,
@@ -179,6 +180,19 @@ function AppContent() {
       setOfflineMode(session.offline === true);
       setServiceRecovering(false);
     } catch (err) {
+      if (err instanceof AccessBootstrapError && err.status === 401) {
+        // A revoked Firebase refresh token can survive while the app was closed.
+        // Reset local credentials so the user can authenticate again after re-approval.
+        await clearStoredSession(currentUser.uid).catch(() => undefined);
+        await clearOfflineUserData(currentUser.uid).catch(() => undefined);
+        await signOutFromPlatform().catch(() => undefined);
+        setAccessRecord(null);
+        setChamber(null);
+        setOfflineMode(false);
+        setServiceRecovering(false);
+        setAuthError('');
+        return;
+      }
       if (isTransientConnectionError(err)) {
         setApiReachable(false);
         setOfflineMode(false);
