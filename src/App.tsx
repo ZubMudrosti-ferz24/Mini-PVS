@@ -61,6 +61,7 @@ import { RulesCharterView } from './components/RulesCharterView';
 import { AccessManagementModal } from './components/AccessManagementModal';
 import { DeviceManagementModal } from './components/DeviceManagementModal';
 import { DeveloperConsole } from './components/DeveloperConsole';
+import { SettingsPanel } from './components/SettingsPanel';
 import { diagnosticLog } from './platform/diagnostics';
 
 function getSignInErrorMessage(error: unknown): string {
@@ -97,7 +98,7 @@ const THEME_STORAGE_KEY = 'vs_orlando_theme_v1';
 function getInitialTheme(): ThemeMode {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
+    if (saved === 'light' || saved === 'dark' || saved === 'ocean' || saved === 'violet') return saved;
   } catch {
     // ignore storage errors
   }
@@ -124,6 +125,7 @@ function AppContent() {
   const [offlineMode, setOfflineMode] = useState(false);
   const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [deviceModalOpen, setDeviceModalOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [allAccessRequests, setAllAccessRequests] = useState<AccessRequestRecord[]>([]);
   const [acts, setActs] = useState<LawAct[]>([]);
@@ -137,11 +139,9 @@ function AppContent() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    root.dataset.theme = theme;
+    if (theme === 'light') root.classList.remove('dark');
+    else root.classList.add('dark');
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -819,8 +819,6 @@ function AppContent() {
         userEmail={user?.email || null}
         accessStatus={accessRecord?.status || null}
         authError={authError}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
         onRefreshStatus={handleRefreshStatus}
@@ -839,6 +837,7 @@ function AppContent() {
         onSelectTab={setActiveTab}
         onOpenAccessModal={() => setAccessModalOpen(true)}
         onOpenDevices={() => setDeviceModalOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         canManageAccess={canManageAccess}
         isOwner={isOwner}
         pendingCount={pendingCount}
@@ -938,6 +937,14 @@ function AppContent() {
           <span>Материалы для ролевой игры</span>
         </div>
       </footer>
+
+      <SettingsPanel
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onThemeChange={setTheme}
+        showUpdates={getNativePlatform() === 'windows'}
+      />
 
       <DeviceManagementModal
         isOpen={deviceModalOpen}
