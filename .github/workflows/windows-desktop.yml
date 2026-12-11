@@ -10,6 +10,7 @@ on:
       - fix/windows-firebase-native-diagnostics
       - feature/windows-server-auth
       - feature/windows-update-check
+      - feature/windows-update-diagnostics
 
 permissions:
   contents: read
