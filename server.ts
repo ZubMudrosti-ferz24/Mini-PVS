@@ -34,6 +34,7 @@ import {
 } from './server/citationCheckAi';
 import {
   fetchChamberAllowExternalAi,
+  clearAuthGuardCache,
   extractBearerToken,
   verifyAnalyzeAccess,
   verifyOwnerAccess,
@@ -453,6 +454,7 @@ app.put('/api/access-requests/:uid', async (req, res) => {
       permissions,
       reviewedBy: access.uid,
     });
+    clearAuthGuardCache(targetUid);
     res.json({ ok: true });
   } catch (error) {
     console.error('Failed to update user access:', error);
@@ -502,6 +504,7 @@ app.delete('/api/access-requests/:uid', async (req, res) => {
       permissions: revokedPermissions,
       reviewedBy: access.uid,
     });
+    clearAuthGuardCache(targetUid);
     await db.doc(`accessRequests/${targetUid}`).delete();
     res.json({ ok: true });
   } catch (error) {
