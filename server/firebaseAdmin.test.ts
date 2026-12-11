@@ -9,6 +9,10 @@ test('Firebase Admin uses the app-configured project when service account belong
   );
 });
 
+test('Firebase Admin trims configured project IDs before using them', () => {
+  assert.equal(resolveFirebaseAdminProjectId('  app-project  ', 'service-account-home-project'), 'app-project');
+});
+
 test('Firebase Admin falls back to service-account project only when app config is empty', () => {
   assert.equal(
     resolveFirebaseAdminProjectId('', 'service-account-home-project'),
