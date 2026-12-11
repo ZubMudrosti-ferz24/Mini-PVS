@@ -1,6 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Palette, RefreshCw, Settings2, X } from 'lucide-react';
+import { Check, Monitor, Palette, RefreshCw, Settings2, X } from 'lucide-react';
 import type { ThemeMode } from '../types/legal';
 import { UpdateChecker } from './UpdateChecker';
 
@@ -10,6 +10,7 @@ interface SettingsPanelProps {
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   showUpdates: boolean;
+  onOpenDevices: () => void;
 }
 
 const THEMES: Array<{
@@ -28,7 +29,7 @@ const THEMES: Array<{
 ];
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
-  isOpen, onClose, theme, onThemeChange, showUpdates,
+  isOpen, onClose, theme, onThemeChange, showUpdates, onOpenDevices,
 }) => (
   <AnimatePresence>
     {isOpen ? (
@@ -106,6 +107,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   );
                 })}
               </div>
+            </section>
+
+            <section className="border-t border-slate-200 pt-6 dark:border-white/10">
+              <div className="mb-2 flex items-center gap-2">
+                <Monitor className="h-4 w-4 text-[var(--app-accent)]" />
+                <h3 className="text-sm font-semibold">Устройства и сессии</h3>
+              </div>
+              <p className="mb-3 text-xs leading-5 text-slate-500 dark:text-slate-400">Просмотр активных входов и управление устройствами, на которых выполнен вход в аккаунт.</p>
+              <button
+                type="button"
+                onClick={onOpenDevices}
+                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/[.035] dark:text-slate-100 dark:hover:bg-white/[.07]"
+              >
+                <span>Открыть список устройств</span>
+                <Monitor className="h-4 w-4 text-[var(--app-accent)]" />
+              </button>
             </section>
 
             {showUpdates ? (
