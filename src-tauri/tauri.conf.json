@@ -39,7 +39,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "untrusted comment: minisign public key: A675101B56B72F76\nRWR2L7dWGxB1pqO6QheEnnsqnbGwNiFdONjBkqlWYveO/Ej+NSZPNmKA",
+      "pubkey": "RWR2L7dWGxB1pqO6QheEnnsqnbGwNiFdONjBkqlWYveO/Ej+NSZPNmKA",
       "endpoints": [
         "https://github.com/ZubMudrosti-ferz24/Mini-PVS/releases/latest/download/latest.json"
       ],
