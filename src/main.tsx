@@ -63,8 +63,8 @@ async function waitForBackend(): Promise<boolean> {
         const payload = await response.json().catch(() => null) as { ok?: boolean } | null;
         if (payload?.ok === true) return true;
       }
-    } catch {
-      // The hosting service may be waking up, restarting, or temporarily unreachable.
+    } catch (error) {
+      diagnosticLog('WARN', 'network', `Проверка API не удалась (попытка ${attempt})`, error);
     } finally {
       window.clearTimeout(requestTimeout);
     }
