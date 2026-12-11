@@ -157,6 +157,23 @@ export async function listUserDevices(uid: string): Promise<UserDeviceRecord[]> 
   }).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
 }
 
+export interface SessionVerificationState {
+  security?: { accessState?: unknown; sessionVersion?: unknown } | null;
+  session?: { status?: unknown; sessionVersion?: unknown; deviceId?: unknown } | null;
+  device?: { status?: unknown } | null;
+}
+
+/** Pure authorization decision shared by the Firestore-backed guard and its security tests. */
+export function isUserSessionStateValid(state: SessionVerificationState): boolean {
+  const security = state.security || {};
+  const session = state.session || {};
+  const device = state.device || {};
+  if (security.accessState === 'blocked' || session.status !== 'active') return false;
+  if (Number(session.sessionVersion) !== Number(security.sessionVersion || 0)) return false;
+  if (!safeId(session.deviceId) || device.status !== 'active') return false;
+  return true;
+}
+
 export async function verifyUserSession(uid: string, rawSessionId: unknown): Promise<boolean> {
   if (typeof rawSessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(rawSessionId)) return false;
   const db = getDb();
@@ -167,13 +184,15 @@ export async function verifyUserSession(uid: string, rawSessionId: unknown): Pro
   if (!sessionSnap.exists) return false;
   const security = securitySnap.data() || {};
   const session = sessionSnap.data() || {};
-  if (security.accessState === 'blocked' || session.status !== 'active') return false;
-  if (Number(session.sessionVersion) !== Number(security.sessionVersion || 0)) return false;
   const deviceId = safeId(session.deviceId);
   if (!deviceId) return false;
   const deviceRef = db.doc(`users/${uid}/devices/${deviceId}`);
   const deviceSnap = await deviceRef.get();
-  if (!deviceSnap.exists || deviceSnap.data()?.status !== 'active') return false;
+  if (!isUserSessionStateValid({
+    security,
+    session,
+    device: deviceSnap.exists ? deviceSnap.data() : null,
+  })) return false;
 
   // Keep the device list's activity timestamp useful without writing on every API call.
   const now = Date.now();
