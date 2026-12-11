@@ -55,7 +55,14 @@ export async function signInWithGoogle(): Promise<void> {
     const response = await apiFetch('/api/auth/windows-session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({\n        code: nativeTokens.oauthCode,\n        codeVerifier: nativeTokens.codeVerifier,\n        redirectUri: nativeTokens.redirectUri,\n        clientId: nativeTokens.clientId,\n        clientSecret: nativeTokens.clientSecret,\n        deviceId: await getDeviceId(),\n      }),
+      body: JSON.stringify({
+        code: nativeTokens.oauthCode,
+        codeVerifier: nativeTokens.codeVerifier,
+        redirectUri: nativeTokens.redirectUri,
+        clientId: nativeTokens.clientId,
+        clientSecret: nativeTokens.clientSecret,
+        deviceId: await getDeviceId(),
+      }),
       cache: 'no-store',
     });
     const payload = await response.json().catch(() => ({})) as {
