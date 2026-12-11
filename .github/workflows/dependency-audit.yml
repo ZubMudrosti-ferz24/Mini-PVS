@@ -1,0 +1,51 @@
+name: Dependency audit (diagnostic)
+
+on:
+  push:
+    branches:
+      - feature/dependency-audit
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies without modifying the repository
+        run: npm install --legacy-peer-deps --no-audit --no-fund --no-package-lock
+      - name: Run npm audit and print advisory details
+        shell: bash
+        run: |
+          npm audit --json > npm-audit.json || true
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const report = JSON.parse(fs.readFileSync('npm-audit.json', 'utf8'));
+          const meta = report.metadata?.vulnerabilities ?? {};
+          console.log('VULNERABILITY_TOTALS', JSON.stringify(meta));
+          for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
+            console.log('ADVISORY', JSON.stringify({
+              name,
+              severity: item.severity,
+              direct: item.isDirect,
+              range: item.range,
+              fixAvailable: item.fixAvailable,
+              via: item.via.map(v => typeof v === 'string' ? v : ({
+                title: v.title,
+                url: v.url,
+                range: v.range,
+                severity: v.severity
+              }))
+            }));
+          }
+          NODE
+      - name: Upload complete audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-report
+          path: npm-audit.json
+          retention-days: 7
