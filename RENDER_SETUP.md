@@ -18,7 +18,7 @@ EXT1_MODEL=@cf/google/gemma-4-26b-a4b-it
 EXT1_ROLE=both
 EXT1_MAX_INPUT_TOKENS=100000
 
-LLM_PRIORITY_MAIN=cloudflare,gemini-3.5-flash-lite,gemini-3.8-flash
+LLM_PRIORITY_MAIN=gemini-3.8-flash,cloudflare,gemini-3.5-flash-lite
 LLM_PRIORITY_FALLBACK=gemini-3.8-flash,cloudflare,gemini-3.5-flash-lite
 LLM_PRIORITY_CHECK=gemini-3.8-flash,cloudflare,gemini-3.5-flash-lite
 ```
@@ -45,3 +45,25 @@ One user request is charged to the existing daily request limit. Usage and audit
 5. Enable external AI for the intended chamber only if you want Cloudflare to be eligible.
 
 Render Free may sleep while idle. The first request after inactivity can take longer.
+
+
+## Чтение законов и ссылки на нормы
+
+Новые необязательные переменные (без них всё работает с безопасными значениями по умолчанию):
+
+```env
+LEGAL_READING_MODE=balanced   # economy / balanced / max: сколько текста законов получает нейросеть
+LEGAL_CONTEXT_MAX_CHARS=      # точный лимит в символах (15000..400000); обычно пусто
+LEGAL_PLANNER=1               # 0 = выключить подбор статей планировщиком
+LEGAL_AUTO_REPAIR=1           # 0 = выключить автоисправление ссылок после ответа
+```
+
+Что изменилось:
+- Если вся база помещается в лимит, она подаётся целиком; если нет, подаётся оглавление всей базы и самые нужные статьи (включая соседние и перекрёстные).
+- Каждая статья подписана этикеткой `[НОРМА ПК SA:ст.12 | …]`; нейросеть обязана приводить дословную цитату.
+- Сервер проверяет цитаты, номера, части и пункты кодом; при ошибках делает один проход исправления.
+- Окно «Законодательство» показывает «Проверку разбора» каждого акта.
+
+Расход токенов: режим `balanced` отправляет закона примерно вдвое больше, чем прежние 52 000 символов. Повторяющаяся часть кэшируется Gemini. Если токенов не хватает, поставьте `LEGAL_READING_MODE=economy`.
+
+Для чтения законов первой в `LLM_PRIORITY_MAIN` стоит Gemini, а Cloudflare Gemma остаётся резервом: Gemma 4 26B-A4B слабее держит длинные юридические тексты.

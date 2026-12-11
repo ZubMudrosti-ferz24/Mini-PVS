@@ -32,6 +32,11 @@ export interface RunHeavyModeOptions {
   onProgress?: (event: HeavyProgressEvent) => void;
   onStageComplete?: (stage: HeavyStageRecord) => void;
   runStage?: HeavyStageRunner;
+  /**
+   * Проверка ссылок на нормы в тексте стороны кодом. Возвращает короткую сводку проблем (или пустую строку).
+   * Сводка передаётся судье, чтобы он не опирался на неподтверждённые нормы.
+   */
+  summarizeCitationProblems?: (text: string) => string;
 }
 
 export interface HeavyModeOrchestrationResult {
@@ -74,7 +79,16 @@ export async function runHeavyModeOrchestration(
     signal,
     onProgress,
     onStageComplete,
+    summarizeCitationProblems,
   } = options;
+
+  const citationReport = (label: string, text: string): string => {
+    if (!summarizeCitationProblems) return '';
+    const summary = summarizeCitationProblems(text).trim();
+    return summary
+      ? `ПРОВЕРКА ССЫЛОК (${label}) КОДОМ ПО БАЗЕ: следующие ссылки НЕ подтверждены текстом статей. Не опирайся на них, а в мотивировке прямо укажи, что отклоняешь их и почему:\n${summary}`
+      : `ПРОВЕРКА ССЫЛОК (${label}) КОДОМ ПО БАЗЕ: замечаний нет.`;
+  };
 
   const baseRunner: HeavyStageRunner =
     options.runStage ||
@@ -138,10 +152,12 @@ export async function runHeavyModeOrchestration(
         commonCase,
         `ПОЗИЦИЯ ПРОКУРОРА:\n${prosecutor.text}`,
         `ПОЗИЦИЯ ЗАЩИТЫ:\n${defense.text}`,
+        citationReport('прокурор', prosecutor.text),
+        citationReport('защита', defense.text),
         externalDraft
           ? `ДОПОЛНИТЕЛЬНЫЙ ПРОЕКТ/МАТЕРИАЛ ДРУГОЙ МОДЕЛИ (проверь критически, не считай достоверным):\n${externalDraft}`
           : '',
-        'Подготовь итоговую независимую судебную оценку с мотивировкой и выводом.',
+        'Подготовь итоговую независимую судебную оценку с мотивировкой и выводом. Каждую применённую норму цитируй дословно из блоков [НОРМА …].',
       ]
         .filter(Boolean)
         .join('\n\n'),

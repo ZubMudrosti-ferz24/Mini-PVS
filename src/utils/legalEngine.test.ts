@@ -183,7 +183,7 @@ test('extractExplicitArticleNumbers captures article numbers while ignoring cale
   assert.equal(nums.includes('7.12.2026'), false);
 });
 
-test('buildLegalContext always uses selective retrieval, resolves 1-hop cross-references, and keeps deterministic act order', () => {
+test('buildLegalContext resolves 1-hop cross-references in selective mode, passes tiny corpus fully, and keeps deterministic act order', () => {
   assert.equal(DEFAULT_RETRIEVAL_CONTEXT_CHARS, 52_000);
 
   const pkText = [
@@ -229,8 +229,16 @@ test('buildLegalContext always uses selective retrieval, resolves 1-hop cross-re
     },
   ];
 
-  // Even when corpus is tiny (< 1000 chars), usedFullCorpus must be false and ст. 25 pulled via 1-hop cross-ref from ст. 10
-  const result = buildLegalContext(smallActs, 'Нарушена ст. 10 ПК SA при задержании');
+  // Крошечная база помещается в бюджет целиком: подаётся вся (режим «вся база»)
+  const fullResult = buildLegalContext(smallActs, 'Нарушена ст. 10 ПК SA при задержании');
+  assert.equal(fullResult.usedFullCorpus, true);
+  assert.equal(fullResult.mode, 'full');
+  assert.match(fullResult.contextText, /Статья 99\. Заключительные положения/);
+
+  // В режиме отбора ст. 25 подтягивается 1-шаговой перекрёстной ссылкой из ст. 10
+  const result = buildLegalContext(smallActs, 'Нарушена ст. 10 ПК SA при задержании', {
+    allowFullCorpus: false,
+  });
   assert.equal(result.usedFullCorpus, false);
   assert.match(result.contextText, /Статья 10\. Доказательства по делу/);
   assert.match(result.contextText, /Статья 25\. Бодикамера и допустимость записей/);
