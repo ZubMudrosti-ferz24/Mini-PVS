@@ -8,7 +8,7 @@ export type AnalysisMode = 'analysis' | 'document' | 'consultation';
 
 export type ChamberRole = 'owner' | 'editor' | 'analyst';
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'ocean' | 'violet';
 
 export type CharterMode = 'default' | 'custom_replace' | 'custom_append';
 

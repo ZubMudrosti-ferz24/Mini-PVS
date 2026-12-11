@@ -1,9 +1,7 @@
 import React from 'react';
-import { Moon, Sun } from 'lucide-react';
-import type { ThemeMode, UsageSummaryResponse } from '../types/legal';
+import { Settings2 } from 'lucide-react';
+import type { UsageSummaryResponse } from '../types/legal';
 import { UsageIndicator } from './UsageIndicator';
-import { UpdateChecker } from './UpdateChecker';
-import { getNativePlatform } from '../platform/nativeBridge';
 
 export type NavTab = 'workbench' | 'laws' | 'archive' | 'rules';
 
@@ -16,8 +14,7 @@ interface TopBarProps {
   canManageAccess: boolean;
   isOwner: boolean;
   pendingCount: number;
-  theme: ThemeMode;
-  onToggleTheme: () => void;
+  onOpenSettings: () => void;
   usageSummary: UsageSummaryResponse | null;
   usageLoading: boolean;
   onRefreshUsage: () => void;
@@ -39,8 +36,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   canManageAccess,
   isOwner,
   pendingCount,
-  theme,
-  onToggleTheme,
+  onOpenSettings,
   usageSummary,
   usageLoading,
   onRefreshUsage,
@@ -99,20 +95,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             onRefresh={onRefreshUsage}
           />
 
-          {getNativePlatform() === 'windows' ? <UpdateChecker /> : null}
 
           <button
             type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
-            title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-md border border-slate-200 dark:border-[#2E2E38] bg-slate-50 dark:bg-[#23232A] text-slate-700 dark:text-[#E4E4E7] hover:bg-slate-100 dark:hover:bg-[#2D2D36] transition-colors shrink-0"
+            onClick={onOpenSettings}
+            aria-label="Настройки"
+            title="Настройки"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-[#343442] bg-slate-50 dark:bg-[#22232D] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#303140] transition-colors shrink-0"
           >
-            {theme === 'dark' ? (
-              <Sun className="w-4 h-4" aria-hidden="true" />
-            ) : (
-              <Moon className="w-4 h-4" aria-hidden="true" />
-            )}
+            <Settings2 className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <button
