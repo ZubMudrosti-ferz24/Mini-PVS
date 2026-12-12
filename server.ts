@@ -2765,12 +2765,15 @@ app.post('/api/followup-stream', async (req, res) => {
       effectiveChamberId,
       accessCheck.idToken,
     );
+    const applicableChamberActs = incidentDate
+      ? selectActsForIncidentDate(chamberActs, incidentDate).acts
+      : chamberActs;
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
       effectiveChamberId,
     );
 
-    const mentionedExcerpts = extractFollowupSpecificExcerpts(question, chamberActs);
+    const mentionedExcerpts = extractFollowupSpecificExcerpts(question, applicableChamberActs);
     const systemInstruction = buildFollowupSystemInstruction();
     const userPrompt = buildFollowupUserPrompt({
       caseSummary: typeof caseSummary === 'string' ? caseSummary : '',
@@ -2805,7 +2808,10 @@ app.post('/api/followup-stream', async (req, res) => {
       );
 
       const finalText = (llmResult.text || lastText).trim();
-      const allSegments = flattenActsToSegments(chamberActs, Boolean(includeArchived));
+      const allSegments = flattenActsToSegments(
+        applicableChamberActs,
+        incidentDate ? true : Boolean(includeArchived),
+      );
       // В контекст уточнения реально попали только выдержки, выбранные по текущему вопросу.
       const passedSegments = allSegments.filter((segment) =>
         Boolean(segment.content) && mentionedExcerpts.includes(segment.content),
@@ -3150,7 +3156,13 @@ app.post('/api/verify-citations', async (req, res) => {
       accessCheck.idToken,
     );
 
-    const allSegments = flattenActsToSegments(chamberActs, includeArchived === true);
+    const applicableChamberActs = incidentDate
+      ? selectActsForIncidentDate(chamberActs, incidentDate).acts
+      : chamberActs;
+    const allSegments = flattenActsToSegments(
+      applicableChamberActs,
+      incidentDate ? true : includeArchived === true,
+    );
 
     const citedRefs = verifyCitationsAgainstPromptContext(answerText, allSegments, { allArticles: allSegments });
     const foundWithText = citedRefs.filter((c) => c.found && c.matchedContent);
