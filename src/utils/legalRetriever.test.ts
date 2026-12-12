@@ -7,6 +7,7 @@ import {
   extractStrictArticleNumbers,
   parseReadingMode,
   READING_MODE_CHARS,
+  selectActsForIncidentDate,
 } from './legalRetriever';
 import type { LawAct } from '../types/legal';
 
@@ -154,4 +155,49 @@ test('planner act hints must identify a specific act and cannot match by vague a
     plannerHints: { articles: [{ act: 'ПК', article: '7' }], terms: [] },
   });
   assert.ok(!result.selectedArticles.some((article) => article.articleNumber === 'Ст. 7'));
+});
+
+test('temporal selection chooses the edition effective on the event date, including currently archived editions', () => {
+  const oldEdition = {
+    ...makeAct('pc-old', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Старая редакция нормы.'),
+    editionStatus: 'archived' as const,
+    effectiveFrom: '2026-01-01',
+    effectiveTo: '2026-10-31',
+  };
+  const currentEdition = {
+    ...makeAct('pc-new', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Новая редакция нормы.'),
+    editionDate: '2026-11-01',
+    effectiveFrom: '2026-11-01',
+  };
+  const selected = selectActsForIncidentDate([oldEdition, currentEdition], '2026-10-15');
+  assert.deepEqual(selected.acts.map((act) => act.id), ['pc-old']);
+  assert.equal(selected.warnings.length, 0);
+});
+
+test('temporal selection fails closed when an edition has no confirmed effective date', () => {
+  const undated = makeAct('pc-undated', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Текст нормы.');
+  const selected = selectActsForIncidentDate([undated], '2026-10-15');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /отсутствует или некорректна/);
+});
+
+test('temporal selection excludes overlapping editions instead of guessing', () => {
+  const first = {
+    ...makeAct('law-a', 'Закон SA', 'Закон', 3, 'Статья 1. Первый текст.'),
+    effectiveFrom: '2026-01-01',
+    effectiveTo: '2026-12-31',
+  };
+  const second = {
+    ...makeAct('law-b', 'Закон SA', 'Закон', 3, 'Статья 1. Второй текст.'),
+    effectiveFrom: '2026-06-01',
+  };
+  const selected = selectActsForIncidentDate([first, second], '2026-07-01');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /пересекающиеся интервалы/);
+});
+
+test('temporal selection rejects impossible calendar dates', () => {
+  const selected = selectActsForIncidentDate([], '2026-02-30');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /неверном формате/);
 });
