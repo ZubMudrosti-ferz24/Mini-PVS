@@ -112,13 +112,15 @@ export function parseAiVerificationJson(rawText: string): AiCitationCheckItem[] 
     rows = parsed;
   } else if (parsed && typeof parsed === 'object') {
     const record = parsed as Record<string, unknown>;
+    let selectedArray = false;
     for (const key of arrayKeys) {
       if (Array.isArray(record[key])) {
         rows = record[key] as unknown[];
+        selectedArray = true;
         break;
       }
     }
-    if (!rows.length) {
+    if (!selectedArray) {
       const arrayValues = Object.values(record).filter(Array.isArray) as unknown[][];
       if (arrayValues.length === 1) rows = arrayValues[0];
     }
