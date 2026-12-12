@@ -62,6 +62,10 @@ test('unknown explicit act abbreviations never cross-match an article from anoth
     assert.equal(refs[0].found, false);
     assert.equal(refs[0].status, 'missing');
   }
+  const known = verifyCitationsAgainstPromptContext('Применяется ПК SA ст. 12.', articles, { allArticles: articles });
+  assert.equal(known.length, 1);
+  assert.equal(known[0].found, true);
+  assert.equal(known[0].matchedShortCode, 'ПК SA');
 });
 
 test('verifier captures short verbatim quotations after a citation', () => {
