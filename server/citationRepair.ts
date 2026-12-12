@@ -12,6 +12,7 @@ export interface RepairRunner {
     system: string;
     prompt: string;
     compactPromptBuilder?: (maxInputTokens: number) => { system?: string; prompt: string } | null;
+    signal?: AbortSignal;
   }): Promise<LlmGenerateResult>;
 }
 
@@ -135,9 +136,10 @@ export async function repairCitationsIfNeeded(params: {
   allSegments: PassedArticleSegment[];
   system: string;
   enabled: boolean;
+  signal?: AbortSignal;
   run: RepairRunner;
 }): Promise<RepairOutcome> {
-  const { text, verified, selectedArticles, allSegments, system, enabled, run } = params;
+  const { text, verified, selectedArticles, allSegments, system, enabled, signal, run } = params;
   const problems = verified.filter(isProblemCitation);
   const base: RepairOutcome = {
     text,
@@ -147,6 +149,7 @@ export async function repairCitationsIfNeeded(params: {
     problemsAfter: problems.length,
   };
   if (!enabled) return { ...base, skippedReason: 'disabled' };
+  if (signal?.aborted) throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
   if (problems.length === 0) return { ...base, skippedReason: 'no-problems' };
 
   const articles = collectArticlesForRepair(problems, selectedArticles, allSegments);
@@ -160,6 +163,7 @@ export async function repairCitationsIfNeeded(params: {
     result = await run({
       system,
       prompt,
+      signal,
       compactPromptBuilder: (maxInputTokens) => {
         const promptBudget = Math.floor(maxInputTokens * 2.1) - system.length - 800;
         if (promptBudget < text.length + 1200) return null;
