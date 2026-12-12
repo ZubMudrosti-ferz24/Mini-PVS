@@ -22,7 +22,8 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "windows:build": "npm run build && tauri build",
-    "dev:client": "vite --host 127.0.0.1 --port 1420 --strictPort"
+    "dev:client": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "eval:legal": "node scripts/legal-eval.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
