@@ -90,8 +90,23 @@ interface AnalyzeResponse {
     matchedRefs: MatchedArticleRef[];
     warnings: string[];
     totalCorpusChars: number;
+    readingMode?: 'full' | 'selected';
+    totalArticles?: number;
+    includedArticleCount?: number;
+    omitted?: Array<{ actTitle: string; shortCode: string; articleNumber: string; reason: 'budget' | 'partial' }>;
   };
 }
+
+const CITATION_STATUS_LABELS: Record<NonNullable<VerifiedCitationRef['status']>, string> = {
+  verbatim: 'Подтверждена дословно',
+  confirmed: 'Статья найдена (цитаты для проверки нет)',
+  quote_mismatch: 'Цитата не совпадает с текстом статьи',
+  not_in_prompt: 'Ссылка по памяти: текст статьи модели не передавался',
+  part_missing: 'Указанных части или пункта в статье нет',
+  repealed: 'Статья утратила силу',
+  ambiguous: 'Неоднозначная ссылка: акт не указан',
+  missing: 'Такой статьи нет в базе',
+};
 
 const MAX_QUERY_CHARS = 30_000;
 const MAX_IMPORTED_DOCUMENT_CHARS = 100_000;
@@ -665,6 +680,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             streamedLatestText = data.text;
             setOutput(data.text);
           }
+        },
+        onProgress: (progress) => {
+          if (progress.label) setStreamingStatus(progress.label);
         },
         onDone: (rawDone) => {
           receivedDone = true;
@@ -1626,9 +1644,11 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     </span>
                   )}
                   {contextMeta && (
-                    <span>
+                    <span title="Сколько статей из базы реально передано нейросейти в этом запросе">
                       {contextMeta.usedFullCorpus
-                        ? `Актуальный корпус (${contextMeta.includedActTitles.length} НПА)`
+                        ? `Прочитана вся база: ${contextMeta.totalArticles ?? ''} ст. из ${contextMeta.includedActTitles.length} НПА`
+                        : contextMeta.totalArticles
+                        ? `Прочитано ${contextMeta.includedArticleCount ?? 0} из ${contextMeta.totalArticles} ст. (${contextMeta.includedActTitles.length} НПА)`
                         : `Статьи из ${contextMeta.includedActTitles.length} НПА`}
                     </span>
                   )}
@@ -2037,33 +2057,46 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 {verifiedCitations.length > 0 && (
                   <div className="space-y-2">
                     <div className="font-medium text-slate-700 dark:text-[#D4D4D8]">
-                      Сверка упоминаний норм с переданной базой ({verifiedCitations.filter((c) => c.found).length} найдено · {verifiedCitations.filter((c) => !c.found).length} не найдено):
+                      Сверка ссылок на нормы: подтверждено дословно {verifiedCitations.filter((c) => c.status === 'verbatim').length} · требуют проверки {verifiedCitations.filter((c) => (c.status ? c.status !== 'verbatim' && c.status !== 'confirmed' : !c.found)).length} из {verifiedCitations.length}:
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {verifiedCitations.map((cit) =>
-                        cit.found ? (
+                      {verifiedCitations.map((cit) => {
+                        const status = cit.status || (cit.found ? 'confirmed' : 'missing');
+                        const good = status === 'verbatim' || status === 'confirmed';
+                        const warn = status === 'confirmed';
+                        const tone = good
+                          ? warn
+                            ? 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/30 text-sky-800 dark:text-sky-300'
+                            : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                          : status === 'quote_mismatch' || status === 'not_in_prompt' || status === 'part_missing' || status === 'repealed' || status === 'ambiguous'
+                          ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/40 text-amber-900 dark:text-amber-300'
+                          : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/30 text-red-700 dark:text-red-300';
+                        const label = CITATION_STATUS_LABELS[status];
+                        const note = cit.statusNote && !good ? ` ${cit.statusNote}` : '';
+                        return (
                           <button
                             key={cit.id}
                             type="button"
+                            disabled={!cit.matchedContent}
                             aria-expanded={activeCitationId === cit.id}
+                            title={`${label}.${note}`}
                             onClick={() =>
                               setActiveCitationId((prev) => (prev === cit.id ? null : cit.id))
                             }
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-medium transition-colors text-left"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border font-medium transition-colors text-left ${tone} ${cit.matchedContent ? '' : 'cursor-default'}`}
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>{cit.rawCitation}</span>
+                            {good ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>
+                              {cit.rawCitation}
+                              {good ? '' : ` — ${label}`}
+                            </span>
                           </button>
-                        ) : (
-                          <span
-                            key={cit.id}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 font-medium"
-                          >
-                            <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>{cit.rawCitation} — Нормы нет в загруженной базе, проверьте вручную</span>
-                          </span>
-                        ),
-                      )}
+                        );
+                      })}
                     </div>
 
                     {activeCitationId &&
