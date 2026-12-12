@@ -570,6 +570,74 @@ test('configured NVIDIA priority is applied before Gemini for main tier', async 
   assert.equal(result.meta.model, nvidiaSlot.model);
 });
 
+test('NVIDIA HTTP 202 responses are polled without resubmitting inference', async () => {
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+
+  const makePendingFetch = (pendingPolls: number) => {
+    const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+    let polls = 0;
+    const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const method = String(init?.method || 'GET');
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      calls.push({ url: String(url), method, body });
+      if (method === 'POST') {
+        return new Response(JSON.stringify({ status: 'pending' }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json', 'nvcf-reqid': 'req-12345678' },
+        });
+      }
+      polls++;
+      if (polls <= pendingPolls) {
+        return new Response(JSON.stringify({ status: 'pending' }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'Ответ после ожидания NVIDIA' } }],
+        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    return { calls, mockFetch };
+  };
+
+  const nonStream = makePendingFetch(1);
+  const result = await callOpenAiCompatibleProvider({
+    slot: nvidiaSlot,
+    prompt: 'Проверь норму.',
+    maxOutputTokens: 4096,
+    timeoutMs: 10_000,
+  }, nonStream.mockFetch);
+  assert.equal(result.text, 'Ответ после ожидания NVIDIA');
+  assert.equal(nonStream.calls.filter((call) => call.method === 'POST').length, 1);
+  assert.equal(nonStream.calls.filter((call) => call.method === 'GET').length, 2);
+  assert.equal(nonStream.calls[1].url, 'https://integrate.api.nvidia.com/v1/status/req-12345678');
+
+  const stream = makePendingFetch(0);
+  const streamed = await callOpenAiStreamProvider({
+    slot: nvidiaSlot,
+    prompt: 'Проверь норму.',
+    maxOutputTokens: 4096,
+    timeoutMs: 10_000,
+  }, stream.mockFetch);
+  assert.equal(streamed.text, 'Ответ после ожидания NVIDIA');
+  assert.equal(stream.calls.filter((call) => call.method === 'POST').length, 1);
+  assert.equal(stream.calls[0].body.stream, true);
+  assert.equal(stream.calls.filter((call) => call.method === 'GET').length, 1);
+});
+
 test('testExternalSlotConnection uses chat completions POST for Cloudflare Workers AI', async () => {
   const cloudflareSlot = {
     slot: 1 as const,
