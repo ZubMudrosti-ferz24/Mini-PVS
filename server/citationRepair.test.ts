@@ -86,6 +86,17 @@ test('исправление отклоняется, если стало не л
   assert.match(failing.skippedReason || '', /repair-failed/);
 });
 
+test('compact repair prompt trims article evidence but never truncates the original answer', () => {
+  const longArticle = seg('ПК SA', '99', 'А'.repeat(5000));
+  const original = '## Вывод\\n' + 'Текст ответа. '.repeat(1200);
+  const compact = buildRepairPrompt(original, [], [longArticle], { maxChars: original.length + 2500 });
+  assert.ok(compact);
+  assert.ok(compact.length <= original.length + 2500);
+  assert.ok(compact.includes(original));
+  assert.ok(compact.includes('[…]'));
+  assert.equal(buildRepairPrompt(original, [], [longArticle], { maxChars: 1000 }), null);
+});
+
 test('без проблем или при выключенной опции модель не вызывается', async () => {
   let calls = 0;
   const run = async () => { calls++; return fakeResult('x'); };
@@ -96,5 +107,5 @@ test('без проблем или при выключенной опции мо
   assert.equal(calls, 0);
   assert.equal(a.repaired, false);
   assert.equal(b.skippedReason, 'disabled');
-  assert.match(buildRepairPrompt(bad, verified.filter((v) => v.status !== 'verbatim'), []), /подходящих статей в базе не найдено/);
+  assert.match(buildRepairPrompt(bad, verified.filter((v) => v.status !== 'verbatim'), []) || '', /подходящих статей в базе не найдено/);
 });
