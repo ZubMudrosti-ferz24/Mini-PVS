@@ -1,6 +1,9 @@
 import { Type } from '@google/genai';
 import type { PlannerHints } from '../src/utils/legalRetriever';
 
+export const MAX_PLANNER_TOC_CHARS = 12_000;
+export const MAX_PLANNER_CASE_CHARS = 5_000;
+
 export const PLANNER_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -38,6 +41,8 @@ export function extractTableOfContents(contextText: string): string {
 }
 
 export function buildPlannerPrompt(tableOfContents: string, caseText: string): string {
+  const boundedToc = tableOfContents.slice(0, MAX_PLANNER_TOC_CHARS);
+  const boundedCase = caseText.slice(0, MAX_PLANNER_CASE_CHARS);
   return `Ты — юридический планировщик. Тебе дано ОГЛАВЛЕНИЕ базы законов штата San Andreas (Orlando) и материалы дела. Текстов статей ты не видишь.
 Определи, какие нормы понадобятся для разбора, ТОЛЬКО по оглавлению. Не выдумывай статьи, которых в оглавлении нет. Не анализируй дело и не делай выводов.
 Верни JSON с полями:
@@ -45,10 +50,10 @@ export function buildPlannerPrompt(tableOfContents: string, caseText: string): s
 - articles: статьи из оглавления (акт и номер), которые стоит прочитать (включая общие нормы: определения, подсудность, сроки, допустимость доказательств, полномочия органа, если они есть в оглавлении);
 - terms: юридические термины и синонимы, под которыми нужные нормы описаны в законе (не слова из рассказа).
 
-${tableOfContents}
+${boundedToc}
 
 === МАТЕРИАЛЫ ДЕЛА ===
-${caseText.slice(0, 7000)}`;
+${boundedCase}`;
 }
 
 function cleanStrings(value: unknown, max: number, maxLen = 120): string[] {
@@ -85,8 +90,10 @@ export function parsePlannerOutput(raw: string): PlannerHints | null {
       if (!item || typeof item !== 'object') continue;
       const it = item as Record<string, unknown>;
       const article = typeof it.article === 'string' ? it.article.replace(/^(?:ст\.?|статья)\s*/i, '').trim() : '';
-      if (!article || !/^\d/.test(article)) continue;
-      articles.push({ act: typeof it.act === 'string' ? it.act.trim() : undefined, article: article.toLowerCase() });
+      const act = typeof it.act === 'string' ? it.act.trim() : '';
+      // Без кода/названия акта одинаковые номера статей могут попасть из разных НПА.
+      if (!article || !/^\d/.test(article) || !act) continue;
+      articles.push({ act, article: article.toLowerCase() });
       if (articles.length >= 25) break;
     }
   }
