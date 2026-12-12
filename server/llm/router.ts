@@ -236,6 +236,9 @@ export async function generateWithRouter(
   let hadGeminiRateLimit = false;
 
   for (const step of candidates) {
+    if (params.signal?.aborted) {
+      throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+    }
     if (isForbiddenPaidModel(step.model)) {
       ownerWarnings.push(
         `Модель ${step.model} запрещена в бесплатном режиме и была пропущена.`,
@@ -290,6 +293,8 @@ export async function generateWithRouter(
                 prompt: promptToSend,
                 maxOutputTokens: params.maxOutputTokens,
                 temperature: params.temperature,
+                timeoutMs: params.timeoutMs,
+                signal: params.signal,
               })
             : await callGemini({
                 apiKey: step.apiKey || '',
@@ -301,6 +306,7 @@ export async function generateWithRouter(
                 temperature: params.temperature,
                 responseMimeType: params.responseMimeType,
                 responseSchema: params.responseSchema,
+                signal: params.signal,
               });
 
         const isPrimaryCandidate =
@@ -324,6 +330,9 @@ export async function generateWithRouter(
           },
         };
       } catch (err) {
+        if (params.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+        }
         const classified = classifyProviderError(err);
         // Diagnostic: shows in Render Logs why a model was skipped (no keys or prompts are logged).
         console.warn(
