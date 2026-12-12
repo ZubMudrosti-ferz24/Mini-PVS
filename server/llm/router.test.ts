@@ -769,6 +769,32 @@ test('testExternalSlotConnection uses chat completions POST for Cloudflare Worke
   assert.equal(capturedBody.max_tokens, 5);
 });
 
+test('generateStreamWithRouter forwards JSON response mode to OpenAI-compatible providers', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig({
+    geminiApiKey: '',
+    geminiApiKeyBackup: '',
+    externalSlots: [makeTestConfig().externalSlots[0]],
+  });
+  let receivedMimeType: string | undefined;
+  const result = await generateStreamWithRouter(
+    { prompt: 'Верни JSON', tier: 'main', allowExternal: true, responseMimeType: 'application/json' },
+    { onChunk: () => undefined },
+    {
+      config: cfg,
+      callOpenAiStream: async (params) => {
+        receivedMimeType = params.responseMimeType;
+        return {
+          text: '{"ok":true}',
+          usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 },
+        };
+      },
+    },
+  );
+  assert.equal(receivedMimeType, 'application/json');
+  assert.equal(result.text, '{"ok":true}');
+});
+
 test('generateWithRouter forwards AbortSignal to non-streaming provider and stops before fallback when already aborted', async () => {
   clearQuarantine();
   const controller = new AbortController();
