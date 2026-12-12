@@ -521,6 +521,7 @@ export async function generateStreamWithRouter(
                 prompt: promptToSend,
                 maxOutputTokens: params.maxOutputTokens,
                 temperature: params.temperature,
+                responseMimeType: params.responseMimeType,
                 signal: params.signal,
                 onText,
               })
