@@ -1571,7 +1571,7 @@ app.post('/api/analyze', async (req, res) => {
 
     let rawText = llmResult.text.trim();
     let structuredUsed = false;
-    if (tryStructuredAnalysis && llmResult.meta.providerType !== 'openai-compatible') {
+    if (tryStructuredAnalysis) {
       const formatted = formatStructuredAnalysisToMarkdown(rawText);
       if (formatted) {
         rawText = formatted;
@@ -2482,7 +2482,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       let rawText = llmResult.text.trim();
       let structuredUsed = false;
 
-      if (tryStructured && llmResult.meta.providerType !== 'openai-compatible') {
+      if (tryStructured) {
         const formatted = llmResult.aborted
           ? formatPartialStructuredAnalysisToMarkdown(rawText)
           : formatStructuredAnalysisToMarkdown(rawText);
