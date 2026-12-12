@@ -180,13 +180,18 @@ async function buildContextWithPlanner(args: {
   chamberActs: LawAct[];
   queryText: string;
   includeArchived: boolean;
+  incidentDate?: string;
   maxContextChars: number;
   allowExternal: boolean;
   chamberId: string;
   uid: string;
   userEmail: string;
 }): Promise<{ contextResult: ReturnType<typeof buildLegalContext>; plannerHints: PlannerHints | null }> {
-  const baseOptions = { maxContextChars: args.maxContextChars, includeArchived: args.includeArchived };
+  const baseOptions = {
+    maxContextChars: args.maxContextChars,
+    includeArchived: args.includeArchived,
+    incidentDate: args.incidentDate,
+  };
   const first = buildLegalContext(args.chamberActs, args.queryText, baseOptions);
   if (first.mode === 'full' || !first.tableOfContentsIncluded || !isPlannerEnabled()) {
     return { contextResult: first, plannerHints: null };
