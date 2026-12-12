@@ -2888,11 +2888,10 @@ ${blocksPayload}`,
       cleaned = text.trim();
     }
 
-    if (!hasSameLegalTextIntegrity(text, cleaned)) {
-      res.status(422).json({
-        error: 'Редактура отклонена: модель изменила ссылку на норму или текст в кавычках. Исходный текст сохранён.',
-      });
-      return;
+    const integrityRejected = !hasSameLegalTextIntegrity(text, cleaned);
+    if (integrityRejected) {
+      // Keep the original document intact, but continue recording provider usage.
+      cleaned = text.trim();
     }
 
     console.log(
@@ -2930,9 +2929,13 @@ ${blocksPayload}`,
 
     res.json({
       text: cleaned,
-      styleAudit: auditAiCliches(cleaned),
-      alreadyClean: false,
-      editedParagraphs: scan.problematicIndices.length,
+      styleAudit: integrityRejected ? scan.audit : auditAiCliches(cleaned),
+      alreadyClean: integrityRejected,
+      integrityRejected,
+      message: integrityRejected
+        ? 'Редактура отклонена: модель изменила ссылку на норму или текст в кавычках. Исходный текст сохранён.'
+        : undefined,
+      editedParagraphs: integrityRejected ? 0 : scan.problematicIndices.length,
       totalParagraphs: scan.paragraphs.length,
       usage: llmResult.usage,
       meta: {
