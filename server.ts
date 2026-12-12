@@ -194,7 +194,7 @@ async function buildContextWithPlanner(args: {
     const result = await generateWithRouter({
       prompt: buildPlannerPrompt(toc, args.queryText),
       thinking: 'LOW',
-      maxOutputTokens: 1500,
+      maxOutputTokens: 4096,
       temperature: 0.1,
       responseMimeType: 'application/json',
       responseSchema: PLANNER_RESPONSE_SCHEMA,
