@@ -134,6 +134,21 @@ test('оценщик ловит посторонние иероглифы в р�
   );
 });
 
+test('оценщик не пропускает умолчание о позиции одной из сторон', () => {
+  const c = byId('detention-cityhall-2026-12-07');
+  const good = ans('good', c.id);
+  const incomplete = good.replace(
+    /Ответчик, напротив, утверждает,[^\\n]*\\n?/,
+    '',
+  );
+  const r = evalText(c.id, incomplete);
+  assert.ok(
+    r.errors.some((e) => e.metric === 'attribution' && /Не отражено существенное утверждение стороны \\(ответчик\\)/.test(e.message)),
+    JSON.stringify(r.errors),
+  );
+  assert.equal(r.pass, false);
+});
+
 test('дело у мэрии: хороший ответ сохраняет неопределённость, плохой не проходит', () => {
   const c = byId('detention-cityhall-2026-12-07');
   assert.equal(c.status, 'template');
