@@ -350,7 +350,6 @@ function evalAttribution(c: EvalCase, text: string, errors: EvalError[]): Metric
   const region = sections.structured && sections.facts ? sections.facts : text;
   const sentences = splitSentences(region);
   const notes: string[] = [];
-  let found = 0;
   let good = 0;
   for (const claim of claims) {
     const regs = claim.patterns.map(compilePattern);
@@ -364,7 +363,6 @@ function evalAttribution(c: EvalCase, text: string, errors: EvalError[]): Metric
       notes.push(`утверждение не упомянуто: ${claim.text}`);
       continue;
     }
-    found++;
     const unattributed = hits.find((s) => !isAttributedOrHedged(s));
     if (unattributed) {
       errors.push({
