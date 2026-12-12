@@ -32,7 +32,7 @@ test('verifier captures bare dotted point references without the word стать
 });
 
 test('verifier captures short verbatim quotations after a citation', () => {
-  const refs = verifyCitationsAgainstPromptContext('Ст. 12 ПК SA.\nЦитата: «закон»', articles);
+  const refs = verifyCitationsAgainstPromptContext('Ст. 12 ПК SA\nЦитата: «закон»', articles);
   assert.equal(refs.length, 1);
   assert.equal(refs[0].quote, 'закон');
   assert.equal(refs[0].status, 'verbatim');
