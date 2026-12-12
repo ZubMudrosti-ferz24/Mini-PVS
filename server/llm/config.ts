@@ -9,7 +9,7 @@ import type {
 export const DEFAULT_MODEL_MAIN = 'gemini-3.5-flash-lite';
 export const DEFAULT_MODEL_FALLBACK = 'gemini-3.8-flash';
 export const DEFAULT_MODEL_CHECK = 'gemini-3.8-flash';
-export const DEFAULT_PRIORITY_MAIN = ['cloudflare', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+export const DEFAULT_PRIORITY_MAIN = ['gemini-3.8-flash', 'cloudflare', 'gemini-3.5-flash-lite'];
 export const DEFAULT_PRIORITY_FALLBACK = ['gemini-3.8-flash', 'cloudflare', 'gemini-3.5-flash-lite'];
 export const DEFAULT_PRIORITY_CHECK = ['gemini-3.8-flash', 'cloudflare', 'gemini-3.5-flash-lite'];
 
