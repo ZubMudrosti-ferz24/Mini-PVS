@@ -153,7 +153,7 @@ test('callOpenAiCompatibleProvider omits thinking parameter and strips <think> f
   assert.equal('thinkingConfig' in capturedBody, false);
 });
 
-test('NVIDIA Nemotron slot enables provider-side reasoning without changing other OpenAI-compatible providers', async () => {
+test('NVIDIA Nemotron disables hidden reasoning and reports streamed usage without changing other providers', async () => {
   const nvidiaSlot = {
     slot: 2 as const,
     name: 'NVIDIA NIM',
