@@ -164,7 +164,7 @@ export function formatNormMarkdown(n: StructuredNorm): string {
     : [n.article, n.act].filter(Boolean).join(' ').trim();
   const rel = n.relevance ? ` — ${n.relevance.trim()}` : '';
   const quote = cleanQuote(n.quote);
-  return `- **${ref}**${rel}${quote ? `\n  Цитата: «${quote}»` : ''}`;
+  return `**${ref}**${rel}${quote ? `\nЦитата: «${quote}»` : ''}`;
 }
 
 export function formatElementCheckMarkdown(c: StructuredElementCheck): string {
