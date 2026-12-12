@@ -133,3 +133,25 @@ test('debate mode respects AbortSignal between rounds and records completed stag
   // Round 1 finished (2 stages), Round 2 did not start
   assert.equal(completedNames.length, 2);
 });
+
+test('судья получает сводку непроверенных ссылок сторон', async () => {
+  const prompts: Record<string, string> = {};
+  const runStage = async (stage: { name: string; system: string; prompt: string }) => {
+    prompts[stage.name] = stage.prompt;
+    return {
+      text: stage.name === 'Прокурор' ? 'Ст. 999 ПК SA нарушена' : 'Текст стороны',
+      usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 },
+      meta: { provider: 'p', providerType: 'gemini', model: 'm', fallbackUsed: false, externalUsed: false },
+    } as never;
+  };
+  await runHeavyModeOrchestration({
+    baseSystem: 'sys',
+    commonCase: 'дело',
+    allowExternal: false,
+    runStage,
+    summarizeCitationProblems: (text) => (text.includes('999') ? '1. ст. 999 ПК SA: Такой статьи нет в загруженной базе.' : ''),
+  });
+  assert.match(prompts['Судья'], /ПРОВЕРКА ССЫЛОК \(прокурор\)[\s\S]*ст\. 999 ПК SA/);
+  assert.match(prompts['Судья'], /ПРОВЕРКА ССЫЛОК \(защита\) КОДОМ ПО БАЗЕ: замечаний нет/);
+  assert.doesNotMatch(prompts['Прокурор'], /ПРОВЕРКА ССЫЛОК/);
+});
