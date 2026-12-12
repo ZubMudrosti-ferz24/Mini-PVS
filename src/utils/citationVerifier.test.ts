@@ -56,14 +56,12 @@ test('an unrelated nearby act mention does not resolve an otherwise ambiguous ci
 });
 
 test('unknown explicit act abbreviations never cross-match an article from another act', () => {
-  const refs = verifyCitationsAgainstPromptContext(
-    'Применяется ст. 12 КЗоСС.',
-    articles,
-    { allArticles: articles },
-  );
-  assert.equal(refs.length, 1);
-  assert.equal(refs[0].found, false);
-  assert.equal(refs[0].status, 'missing');
+  for (const text of ['Применяется ст. 12 КЗоСС.', 'Применяется КЗоСС ст. 12.']) {
+    const refs = verifyCitationsAgainstPromptContext(text, articles, { allArticles: articles });
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0].found, false);
+    assert.equal(refs[0].status, 'missing');
+  }
 });
 
 test('verifier captures short verbatim quotations after a citation', () => {
