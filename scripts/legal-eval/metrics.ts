@@ -124,14 +124,17 @@ function evalNorms(c: EvalCase, refs: VerifiedCitationRef[], errors: EvalError[]
 
 /** Detects obvious source-integrity defects that citation matching alone cannot catch. */
 function addCitationIntegrityErrors(text: string, errors: EvalError[]): void {
-  const foreign = /[\u3400-\u9fff\u3040-\u30ff]/u.exec(text);
-  if (foreign) {
-    const start = Math.max(0, foreign.index - 70);
+  const suspiciousSentence = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .find((sentence) =>
+      /[\u3400-\u9fff\u3040-\u30ff]{2,}/u.test(sentence) && /[а-яё]/iu.test(sentence),
+    );
+  if (suspiciousSentence) {
     errors.push({
       metric: 'citations',
       severity: 'critical',
-      message: 'В юридическом тексте обнаружен посторонний иероглифический фрагмент; требуется ручная проверка генерации.',
-      evidence: text.slice(start, Math.min(text.length, foreign.index + 100)).replace(/\s+/g, ' '),
+      message: 'В русскоязычном юридическом предложении обнаружен посторонний иероглифический фрагмент; требуется ручная проверка генерации.',
+      evidence: suspiciousSentence.slice(0, 240).replace(/\s+/g, ' '),
     });
   }
 
