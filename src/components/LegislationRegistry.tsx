@@ -43,6 +43,8 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
   const [shortCode, setShortCode] = useState('');
   const [hierarchyLevel, setHierarchyLevel] = useState<HierarchyLevel>(3);
   const [editionDate, setEditionDate] = useState('');
+  const [effectiveFrom, setEffectiveFrom] = useState('');
+  const [effectiveTo, setEffectiveTo] = useState('');
   const [editionStatus, setEditionStatus] = useState<EditionStatus>('active');
   const [fullText, setFullText] = useState('');
   const [formError, setFormError] = useState('');
@@ -79,6 +81,8 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
     setShortCode('');
     setHierarchyLevel(3);
     setEditionDate(new Date().toISOString().slice(0, 10));
+    setEffectiveFrom('');
+    setEffectiveTo('');
     setEditionStatus('active');
     setFullText('');
     setFormError('');
@@ -91,6 +95,8 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
     setShortCode(act.shortCode);
     setHierarchyLevel(act.hierarchyLevel);
     setEditionDate(act.editionDate);
+    setEffectiveFrom(act.effectiveFrom || '');
+    setEffectiveTo(act.effectiveTo || '');
     setEditionStatus(act.editionStatus);
     setFullText(act.fullText);
     setFormError('');
@@ -138,6 +144,14 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
       setFormError('Вставьте или загрузите текст нормативного акта (минимум 20 символов).');
       return;
     }
+    if (effectiveTo && !effectiveFrom) {
+      setFormError('Нельзя указать дату окончания действия без даты вступления редакции в силу.');
+      return;
+    }
+    if (effectiveFrom && effectiveTo && effectiveTo < effectiveFrom) {
+      setFormError('Дата окончания действия не может быть раньше даты вступления редакции в силу.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -147,6 +161,8 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
         shortCode: shortCode.trim(),
         hierarchyLevel,
         editionDate: editionDate.trim() || 'Не указана',
+        effectiveFrom: effectiveFrom || undefined,
+        effectiveTo: effectiveTo || undefined,
         editionStatus,
         fullText: fullText.trim(),
       });
@@ -244,6 +260,33 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                 onChange={(e) => setEditionDate(e.target.value)}
                 placeholder="2026-12-01"
                 className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#D9165E]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="act-effective-from" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                Действует с (подтверждённая дата)
+              </label>
+              <input
+                id="act-effective-from"
+                type="date"
+                value={effectiveFrom}
+                onChange={(e) => setEffectiveFrom(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="act-effective-to" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                Действует по (включительно)
+              </label>
+              <input
+                id="act-effective-to"
+                type="date"
+                value={effectiveTo}
+                min={effectiveFrom || undefined}
+                onChange={(e) => setEffectiveTo(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
               />
             </div>
 
