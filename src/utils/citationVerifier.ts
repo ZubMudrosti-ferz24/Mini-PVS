@@ -153,6 +153,14 @@ function extractActHintText(afterWindow: string, beforeWindow: string): string {
   if (afterMatch && afterMatch[0].trim().length >= 2) {
     return afterMatch[0].trim();
   }
+  // Неизвестная аббревиатура акта сразу после номера статьи тоже считается явным указанием акта.
+  // Иначе ссылка «ст. 12 КЗоСС» могла ошибочно совпасть с единственной ст. 12 другого переданного кодекса.
+  const codeMatch = /^\\s*([A-ZА-ЯЁ][A-ZА-ЯЁa-zа-яё0-9._-]{1,15})(?=$|[\\s.,;:])/u.exec(afterWindow);
+  if (codeMatch) {
+    const code = codeMatch[1];
+    const uppercaseCount = (code.match(/[A-ZА-ЯЁ]/g) || []).length;
+    if (uppercaseCount >= 2 || /[0-9._-]/.test(code)) return code;
+  }
   const beforeMatch =
     /(?:кодекса|кодекс|закона|закон|конституции|конституция|УК|ПК|УПК|ГК|АК|ТК|КоАП)\s*(?:штата\s+)?(?:San\s+Andreas|Сан-Андреас|SA|Orlando)?$/i.exec(
       beforeWindow.trim(),
