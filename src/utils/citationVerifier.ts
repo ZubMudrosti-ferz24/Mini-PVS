@@ -384,6 +384,7 @@ export function verifyCitationsAgainstPromptContext(
       clauseHint: clausePrefix || undefined,
       actHint: actHint || undefined,
       found,
+      matchedActId: matchedSegment?.actId,
       matchedActTitle: matchedSegment?.actTitle,
       matchedShortCode: matchedSegment?.shortCode,
       matchedArticleLabel: matchedSegment?.articleNumber,
