@@ -11,6 +11,15 @@ test('оглавление вырезается из контекста до в�
   assert.match(buildPlannerPrompt(toc, 'Дело'), /МАТЕРИАЛЫ ДЕЛА/);
 });
 
+test('размер запроса планировщику ограничен даже при большой базе и фабуле', () => {
+  const toc = 'ОГЛАВЛЕНИЕ\\n' + 'Статья 1 — Заголовок\\n'.repeat(2000);
+  const caseText = 'Материалы дела. '.repeat(2000);
+  const prompt = buildPlannerPrompt(toc, caseText);
+  assert.ok(prompt.length < 20_000);
+  assert.ok(prompt.includes('ОГЛАВЛЕНИЕ'));
+  assert.ok(prompt.includes('МАТЕРИАЛЫ ДЕЛА'));
+});
+
 test('ответ планировщика разбирается устойчиво: markdown-обёртка, «ст.», мусор', () => {
   const out = parsePlannerOutput('```json\n{"issues":["допустимость доказательств"],"articles":[{"act":"ПК SA","article":"ст. 12.1"},{"act":"УК SA","article":"абв"}],"terms":["превышение полномочий"]}\n```');
   assert.deepEqual(out?.articles, [{ act: 'ПК SA', article: '12.1' }]);
