@@ -189,7 +189,7 @@ export function hasCitationProblems(refs: VerifiedCitationRef[]): boolean {
 }
 
 // «Цитата: «текст»» сразу после ссылки на норму (до следующей ссылки)
-const QUOTE_AFTER_CITATION_REGEX = /Цитата\s*:\s*[«\"“]([\s\S]{12,900}?)[»\"”]/i;
+const QUOTE_AFTER_CITATION_REGEX = /Цитата\s*:\s*[«\"“]([\s\S]{4,900}?)[»\"”]/i;
 
 function mergeRefs(existing: VerifiedCitationRef, incoming: VerifiedCitationRef): VerifiedCitationRef {
   const exProblem = isProblemCitation(existing);
