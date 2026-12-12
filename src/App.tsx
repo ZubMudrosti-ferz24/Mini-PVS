@@ -685,6 +685,7 @@ function AppContent() {
       editionDate: string;
       effectiveFrom?: string;
       effectiveTo?: string;
+      effectiveSource?: string;
       editionStatus: EditionStatus;
       fullText: string;
     }) => {
