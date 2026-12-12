@@ -370,14 +370,89 @@ export class HttpStatusError extends Error {
   }
 }
 
-function isNvidiaNemotronSlot(slot: ExternalSlotConfig): boolean {
+function isNvidiaIntegrateSlot(slot: ExternalSlotConfig): boolean {
   try {
-    const host = new URL(slot.baseUrl).hostname.toLowerCase();
-    return host === 'integrate.api.nvidia.com' &&
-      slot.model.toLowerCase().startsWith('nvidia/nemotron-3.5-super-vl');
+    return new URL(slot.baseUrl).hostname.toLowerCase() === 'integrate.api.nvidia.com';
   } catch {
     return false;
   }
+}
+
+function isNvidiaNemotronSlot(slot: ExternalSlotConfig): boolean {
+  return isNvidiaIntegrateSlot(slot) &&
+    slot.model.toLowerCase().startsWith('nvidia/nemotron-3.5-super-vl');
+}
+
+async function resolveNvidiaPendingResponse(
+  response: Response,
+  slot: ExternalSlotConfig,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
+  if (response.status !== 202) return response;
+  if (!isNvidiaIntegrateSlot(slot)) {
+    throw new Error(`${slot.name}: провайдер вернул HTTP 202 (запрос принят, ответ ещё не готов)`);
+  }
+
+  let requestId = response.headers.get('nvcf-reqid') || response.headers.get('x-nvcf-reqid') || '';
+  if (!requestId) {
+    try {
+      const pendingBody = await response.json() as { requestId?: string; request_id?: string };
+      requestId = pendingBody.requestId || pendingBody.request_id || '';
+    } catch {
+      // The documented request ID is normally returned in the nvcf-reqid response header.
+    }
+  } else {
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  if (!requestId || !/^[a-zA-Z0-9-]{8,64}$/.test(requestId)) {
+    throw new Error(`${slot.name}: NVIDIA приняла запрос (202), но не вернула корректный nvcf-reqid`);
+  }
+
+  const base = new URL(slot.baseUrl);
+  const location = response.headers.get('location');
+  const pollUrl = location
+    ? new URL(location, `${base.origin}${base.pathname.replace(/\\/$/, '')}/`)
+    : new URL(`status/${encodeURIComponent(requestId)}`, `${base.origin}${base.pathname.replace(/\\/$/, '')}/`);
+  if (pollUrl.origin !== base.origin) {
+    throw new Error(`${slot.name}: NVIDIA вернула адрес опроса статуса на другом домене; запрос не перенаправлен`);
+  }
+
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if (signal.aborted) throw signal.reason || new Error('NVIDIA status polling aborted');
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, 1500);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal.reason || new Error('NVIDIA status polling aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+    const polled = await fetchImpl(pollUrl.toString(), {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${slot.apiKey}`,
+      },
+      signal,
+    });
+    if (polled.status === 202) {
+      await polled.body?.cancel().catch(() => undefined);
+      continue;
+    }
+    if (polled.status === 404) {
+      const detail = await polled.text().catch(() => '');
+      throw new Error(`${slot.name}: NVIDIA status endpoint не нашёл принятый запрос (${detail.slice(0, 180)})`);
+    }
+    return polled;
+  }
+
+  throw new Error(`${slot.name}: NVIDIA не завершила принятый запрос до истечения лимита ожидания (request ${requestId})`);
 }
 
 export async function callOpenAiCompatibleProvider(
@@ -417,15 +492,17 @@ export async function callOpenAiCompatibleProvider(
     body.max_tokens = maxOutputTokens;
   }
 
-  const response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${slot.apiKey}`,
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: timeoutSignal,
   });
+  response = await resolveNvidiaPendingResponse(response, slot, timeoutSignal, fetchImpl);
 
   if (!response.ok) {
     let errDetail = `HTTP ${response.status}`;
@@ -549,7 +626,7 @@ export async function callOpenAiStreamProvider(
     ? AbortSignal.any([signal, timeoutSignal])
     : timeoutSignal;
 
-  const response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+  let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -558,6 +635,7 @@ export async function callOpenAiStreamProvider(
     body: JSON.stringify(body),
     signal: combinedSignal,
   });
+  response = await resolveNvidiaPendingResponse(response, slot, combinedSignal, fetchImpl);
 
   if (!response.ok) {
     let errDetail = `HTTP ${response.status}`;
