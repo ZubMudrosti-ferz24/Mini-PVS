@@ -294,6 +294,7 @@ export async function generateWithRouter(
                 maxOutputTokens: params.maxOutputTokens,
                 temperature: params.temperature,
                 timeoutMs: params.timeoutMs,
+                responseMimeType: params.responseMimeType,
                 signal: params.signal,
               })
             : await callGemini({
