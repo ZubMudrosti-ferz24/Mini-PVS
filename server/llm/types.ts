@@ -14,6 +14,8 @@ export interface ExternalSlotConfig {
   model: string;
   role: ExternalRole;
   maxInputTokens: number;
+  /** Maximum simultaneous requests routed through this slot (process-local). */
+  maxConcurrentRequests?: number;
   configured: boolean;
 }
 
