@@ -25,3 +25,13 @@ test('citation verification prompt requires JSON object with items array', () =>
   assert.match(prompt, /"items":\s*\[/);
   assert.match(prompt, /JSON-объект/);
 });
+
+test('citation checker preserves the requested array when the JSON object has other arrays', () => {
+  const parsed = parseAiVerificationJson(JSON.stringify({
+    items: [{ norm: 'ст. 3', claim: 'c', verdict: 'contradicts', comment: 'err' }],
+    diagnostics: ['model returned structured output'],
+  }));
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].norm, 'ст. 3');
+  assert.equal(parsed[0].verdict, 'contradicts');
+});
