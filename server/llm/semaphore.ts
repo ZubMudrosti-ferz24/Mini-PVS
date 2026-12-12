@@ -13,31 +13,37 @@ export function acquireSlotSemaphore(key: string, limit: number, signal?: AbortS
   const state = slotSemaphores.get(key) || { active: 0, limit: Math.max(1, limit), queue: [] };
   state.limit = Math.max(1, limit);
   slotSemaphores.set(key, state);
-  const makeRelease = () => {
+
+  const makeRelease = (): (() => void) => {
     let released = false;
     return () => {
       if (released) return;
       released = true;
       state.active = Math.max(0, state.active - 1);
-      while (state.active < state.limit && state.queue.length) {
-        const waiter = state.queue.shift()!;
-        if (waiter.signal?.aborted) {
-          waiter.signal.removeEventListener('abort', waiter.onAbort!);
-          waiter.reject(new DOMException('Generation stopped.', 'AbortError'));
-          continue;
-        }
-        waiter.signal?.removeEventListener('abort', waiter.onAbort!);
-        state.active += 1;
-        waiter.resolve(makeRelease());
-        break;
-      }
+      drainQueue();
       if (state.active === 0 && state.queue.length === 0) slotSemaphores.delete(key);
     };
   };
-  if (state.active < state.limit) {
+
+  const drainQueue = () => {
+    while (state.active < state.limit && state.queue.length > 0) {
+      const waiter = state.queue.shift()!;
+      if (waiter.signal?.aborted) {
+        waiter.signal.removeEventListener('abort', waiter.onAbort!);
+        waiter.reject(new DOMException('Generation stopped.', 'AbortError'));
+        continue;
+      }
+      waiter.signal?.removeEventListener('abort', waiter.onAbort!);
+      state.active += 1;
+      waiter.resolve(makeRelease());
+    }
+  };
+
+  if (state.active < state.limit && state.queue.length === 0) {
     state.active += 1;
     return Promise.resolve(makeRelease());
   }
+
   return new Promise((resolve, reject) => {
     const waiter: SemaphoreWaiter = { resolve, reject, signal };
     if (signal) {
@@ -50,6 +56,7 @@ export function acquireSlotSemaphore(key: string, limit: number, signal?: AbortS
       signal.addEventListener('abort', waiter.onAbort, { once: true });
     }
     state.queue.push(waiter);
+    // A raised limit may free capacity immediately, but existing waiters stay FIFO.
+    drainQueue();
   });
 }
-
