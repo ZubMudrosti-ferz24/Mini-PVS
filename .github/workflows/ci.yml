@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - "feature/**"
+      - "fix/**"
   pull_request:
     branches:
       - main
       - "feature/**"
+      - "port/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
