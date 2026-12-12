@@ -540,6 +540,31 @@ test('router rebuilds shorter context or skips external slot exceeding maxInputT
   assert.equal(res.meta.compacted, true);
 });
 
+test('checker excludes the writer provider family before same-family fallback slots', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig({
+    externalSlots: [
+      { ...makeTestConfig().externalSlots[0], slot: 1, name: 'Mistral writer', role: 'both' },
+      { ...makeTestConfig().externalSlots[0], slot: 2, name: 'Mistral secondary', role: 'checker' },
+      { ...makeTestConfig().externalSlots[2], slot: 3, name: 'Groq checker', role: 'checker' },
+    ],
+  });
+  const calls: string[] = [];
+  const result = await generateWithRouter(
+    { prompt: 'Проверь ответ', tier: 'check', allowExternal: true, preferDifferentFromProvider: 'Mistral writer' },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        calls.push(slot.name);
+        return { text: slot.name, usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+      callGemini: async () => ({ text: 'Gemini', usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } }),
+    },
+  );
+  assert.deepEqual(calls, ['Groq checker']);
+  assert.equal(result.meta.provider, 'Groq checker');
+});
+
 test('checker tier prefers different provider when requested and testExternalSlotConnection checks /models', async () => {
   clearQuarantine();
   const cfg = makeTestConfig();
