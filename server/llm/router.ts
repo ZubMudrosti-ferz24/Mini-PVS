@@ -152,13 +152,26 @@ function knownProviderFamily(value: string): string | undefined {
   return KNOWN_PROVIDER_FAMILIES.find(([, pattern]) => pattern.test(value.toLowerCase()))?.[0];
 }
 
+function modelProviderFamily(model: string): string | undefined {
+  const normalized = model.toLowerCase();
+  if (/^(?:gemini|gemma)-/.test(normalized)) return 'google';
+  if (/^(?:nvidia\\/)?(?:nemotron|llama-nemotron)/.test(normalized)) return 'nvidia';
+  if (/^(?:mistral|mixtral|codestral|ministral|devstral)/.test(normalized)) return 'mistral';
+  if (/^grok-/.test(normalized)) return 'xai';
+  if (/^(?:gpt-|o[134](?:-|$)|chatgpt)/.test(normalized)) return 'openai';
+  if (/^deepseek-/.test(normalized)) return 'deepseek';
+  return undefined;
+}
+
 function providerFamily(providerLabel: string, slot?: ExternalSlotConfig): string {
   const host = slot
     ? (() => { try { return new URL(slot.baseUrl).hostname.toLowerCase(); } catch { return ''; } })()
     : '';
   const label = slot?.name.toLowerCase() || providerLabel.toLowerCase();
-  // Gateway identity takes precedence over a model-vendor display label.
-  return knownProviderFamily(host) || knownProviderFamily(label) || host || label || 'unknown-external';
+  // Known gateway identity wins; for unknown custom proxies, infer a well-known
+  // model family to avoid falsely treating a proxied Gemini/Mistral model as independent.
+  return knownProviderFamily(host) || knownProviderFamily(label) ||
+    (slot ? modelProviderFamily(slot.model) : undefined) || host || label || 'unknown-external';
 }
 
 function buildCandidates(
