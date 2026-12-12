@@ -665,7 +665,8 @@ export function buildLegalContext(
     tocText = buildTableOfContents(activePool, actCodes, tocBudget);
     usedChars += tocText.length + 1;
 
-    // Do not stop relevance-ranked retrieval at an arbitrary low count: the context budget is the primary limit.\n    const MAX_RANKED_ARTICLES = 90;
+    // Лимит релевантных статей не должен преждевременно обрезать выборку: главный ограничитель — бюджет контекста.
+    const MAX_RANKED_ARTICLES = 90;
     let rankedTaken = 0;
 
     for (const s of scored) {
