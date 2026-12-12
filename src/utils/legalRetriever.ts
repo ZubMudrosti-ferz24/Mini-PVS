@@ -247,7 +247,7 @@ function buildNormBlock(params: {
 }
 
 function blockOverheadChars(normId: string, act: LawAct): number {
-  return 140 + normId.length * 2 + act.title.length + act.editionDate.length + (act.effectiveFrom?.length || 0) + (act.effectiveTo?.length || 0);
+  return 140 + normId.length * 2 + act.title.length + act.editionDate.length + (act.effectiveFrom?.length || 0) + (act.effectiveTo?.length || 0) + (act.effectiveSource?.length || 0);
 }
 
 function buildTableOfContents(
