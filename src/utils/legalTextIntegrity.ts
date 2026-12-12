@@ -1,6 +1,7 @@
 export interface LegalTextIntegrityFingerprint {
   citations: string[];
   quotedText: string[];
+  verificationMarkers: string[];
 }
 const LEGAL_REFERENCE_REGEX = /(?:ст\.?|стать(?:я|и|е|ю|ях|ям)|ч\.?|част(?:ь|и)|п\.?|пункт(?:а|е|у)?|подпункт(?:а|е|у)?)\s*№?\s*\d+(?:[.\-]\d+)*[а-яa-z]?/giu;
 const QUOTED_TEXT_REGEX = /«[^»]{1,1200}»|“[^”]{1,1200}”|"[^"]{1,1200}"/gu;
@@ -23,6 +24,10 @@ export function getLegalTextIntegrityFingerprint(text: string): LegalTextIntegri
       return `${prefix}:${parsed[2]}`;
     }),
     quotedText: Array.from(text.matchAll(QUOTED_TEXT_REGEX), (match) => match[0]),
+    verificationMarkers: Array.from(
+      text.matchAll(/\[ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ\]/giu),
+      (match) => match[0].toLocaleUpperCase('ru-RU'),
+    ),
   };
 }
 export function hasSameLegalTextIntegrity(before: string, after: string): boolean {
