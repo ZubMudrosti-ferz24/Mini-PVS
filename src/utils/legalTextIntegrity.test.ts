@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { getLegalTextIntegrityFingerprint, hasSameLegalTextIntegrity } from './legalTextIntegrity';
 test('legal text fingerprint keeps article, part and point references', () => {
   const fingerprint = getLegalTextIntegrityFingerprint('По ч. 2 ст. 12 и п. 2.10 Закона «О полиции».');
-  assert.deepEqual(fingerprint.citations, ['ч. 2', 'ст. 12', 'п. 2.10']);
+  assert.deepEqual(fingerprint.citations, ['ч:2', 'ст:12', 'п:2.10']);
 });
 test('humanization may rephrase prose but cannot alter legal references or quoted text', () => {
   const before = 'Важно отметить, что ч. 2 ст. 12 ПК применяется. Цитата: «текст нормы без изменений».';
