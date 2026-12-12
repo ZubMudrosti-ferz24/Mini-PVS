@@ -1747,8 +1747,12 @@ app.post('/api/followup-stream', async (req, res) => {
 
       const finalText = (llmResult.text || lastText).trim();
       const allSegments = flattenActsToSegments(chamberActs, Boolean(includeArchived));
+      // В контекст уточнения реально попали только выдержки, выбранные по текущему вопросу.
+      const passedSegments = allSegments.filter((segment) =>
+        Boolean(segment.content) && mentionedExcerpts.includes(segment.content),
+      );
       const verifiedCitations = finalText
-        ? verifyCitationsAgainstPromptContext(finalText, allSegments)
+        ? verifyCitationsAgainstPromptContext(finalText, passedSegments, { allArticles: allSegments })
         : [];
 
       console.log(
@@ -2089,11 +2093,13 @@ app.post('/api/verify-citations', async (req, res) => {
           articleNumber: art.articleNumber,
           heading: art.heading,
           content: art.content,
+          repealed: art.repealed,
+          parts: art.parts,
         });
       }
     }
 
-    const citedRefs = verifyCitationsAgainstPromptContext(answerText, allSegments);
+    const citedRefs = verifyCitationsAgainstPromptContext(answerText, allSegments, { allArticles: allSegments });
     const foundWithText = citedRefs.filter((c) => c.found && c.matchedContent);
 
     if (foundWithText.length === 0) {
