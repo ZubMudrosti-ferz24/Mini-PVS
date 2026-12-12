@@ -196,7 +196,7 @@ function buildCandidates(
 
   if (params.tier === 'check') {
     const writerLabel = params.preferDifferentFromProvider;
-    if (writerLabel) {
+    if (writerLabel && params.allowExternal) {
       const writerSlot = config.externalSlots.find((slot) =>
         slot.name.toLowerCase() === writerLabel.toLowerCase() ||
         slot.model.toLowerCase() === writerLabel.toLowerCase(),
