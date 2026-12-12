@@ -1242,10 +1242,10 @@ async function finalizeAnswerCitations(args: {
 
 function extractFollowupSpecificExcerpts(question: string, acts: LawAct[]): string {
   const mentionedNumbers = new Set<string>();
-  const artRegex = /(?:ст\.?|статья|статье|статью|статьи|article)\s*([0-9]+(?:\.[0-9]+)*)/gi;
+  const artRegex = /(?:ст\.?|статья|статье|статью|статьи|article)\s*([0-9]+(?:\.[0-9]+)*)|(?:п\.|пункт[аеу]?)\s*([0-9]+\.\d+(?:\.\d+)*)\b(?!\s*ч\.)/gi;
   let m: RegExpExecArray | null;
   while ((m = artRegex.exec(question)) !== null) {
-    mentionedNumbers.add(m[1]);
+    mentionedNumbers.add(m[1] || m[2]);
   }
   if (mentionedNumbers.size === 0) return '';
 
