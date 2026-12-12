@@ -124,32 +124,32 @@ function evalNorms(c: EvalCase, refs: VerifiedCitationRef[], errors: EvalError[]
 
 /** Detects obvious source-integrity defects that citation matching alone cannot catch. */
 function addCitationIntegrityErrors(text: string, errors: EvalError[]): void {
-  const foreign = /[\\u3400-\\u9fff\\u3040-\\u30ff]/u.exec(text);
+  const foreign = /[\u3400-\u9fff\u3040-\u30ff]/u.exec(text);
   if (foreign) {
     const start = Math.max(0, foreign.index - 70);
     errors.push({
       metric: 'citations',
       severity: 'critical',
       message: 'В юридическом тексте обнаружен посторонний иероглифический фрагмент; требуется ручная проверка генерации.',
-      evidence: text.slice(start, Math.min(text.length, foreign.index + 100)).replace(/\\s+/g, ' '),
+      evidence: text.slice(start, Math.min(text.length, foreign.index + 100)).replace(/\s+/g, ' '),
     });
   }
 
   // Example of a wrong citation label: "ч. 1 ст. 16" followed by a quotation
   // whose opening identifies itself as "ч. 2". Only compare an explicit quote
   // opening, not cross-references mentioned later inside the quoted provision.
-  const citationBlock = /(?:часть\\s*(\\d+)\\s+статьи?\\s*(\\d+)|ч\\.\\s*(\\d+)\\s*ст\\.\\s*(\\d+))[\\s\\S]{0,500}?цитата\\s*:\\s*[«"“]([\\s\\S]{4,900}?)[»"”]/giu;
+  const citationBlock = /(?:часть\s*(\d+)\s+статьи?\s*(\d+)|ч\.\s*(\d+)\s*ст\.\s*(\d+))[\s\S]{0,500}?цитата\s*:\s*[«"“]([\s\S]{4,900}?)[»"”]/giu;
   let match: RegExpExecArray | null;
   while ((match = citationBlock.exec(text)) !== null) {
     const labelledPart = match[1] || match[3];
     const article = match[2] || match[4];
     const quote = match[5].trim();
-    const quoteOpening = /^(?:ч\\.|часть)\\s*(\\d+)\\b/i.exec(quote);
+    const quoteOpening = /^(?:ч\.|часть)\s*(\d+)\b/i.exec(quote);
     if (quoteOpening && quoteOpening[1] !== labelledPart) {
       errors.push({
         metric: 'citations',
         severity: 'critical',
-        message: `Реквизит части не совпадает с началом цитаты: указана ч. ${labelledPart} ст. ${article}, а цитата начинается с ч. ${quoteOpening[1]}.`,
+        message: \`Реквизит части не совпадает с началом цитаты: указана ч. \${labelledPart} ст. \${article}, а цитата начинается с ч. \${quoteOpening[1]}.\`,
         evidence: match[0].slice(0, 260),
       });
     }
