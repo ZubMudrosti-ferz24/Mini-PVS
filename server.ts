@@ -2149,12 +2149,20 @@ async function finalizeAnswerCitations(args: {
   onProgress?: (label: string) => void;
 }): Promise<{ text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string }> {
   const allSegments = flattenActsToSegments(args.chamberActs, args.includeArchived);
-  // In debate mode, verify and repair only the judge's final answer. Earlier rounds
-  // are retained as supporting history but must not contaminate the final citation status.
+  // Verify and repair the judge's final decision only. Party submissions and hidden
+  // debate rounds remain in the document, but cannot contaminate the judge's citation status.
   const { mainContent, roundsContent } = splitDebateOutput(args.text);
-  const answerText = mainContent || args.text;
-  const reattachRounds = (finalText: string) =>
-    roundsContent ? `${finalText}\n\n${DEBATE_ROUNDS_MARKER}\n${roundsContent}` : finalText;
+  const sourceMain = mainContent || args.text;
+  const judgeHeading = '# Итоговая оценка судьи';
+  const judgeStart = sourceMain.lastIndexOf(judgeHeading);
+  const answerPrefix = judgeStart >= 0 ? sourceMain.slice(0, judgeStart) : '';
+  const answerText = judgeStart >= 0 ? sourceMain.slice(judgeStart) : sourceMain;
+  const reattachRounds = (finalText: string) => {
+    const rebuiltMain = answerPrefix ? `${answerPrefix}${finalText}` : finalText;
+    return roundsContent
+      ? `${rebuiltMain}\n\n${DEBATE_ROUNDS_MARKER}\n${roundsContent}`
+      : rebuiltMain;
+  };
   const verified = verifyCitationsAgainstPromptContext(answerText, args.contextResult.selectedArticles, {
     allArticles: allSegments,
   });
