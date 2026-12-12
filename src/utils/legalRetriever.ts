@@ -312,9 +312,10 @@ export function selectActsForIncidentDate(
   const groups = new Map<string, LawAct[]>();
   for (const act of acts) {
     const code = act.shortCode.trim().toLocaleLowerCase('ru-RU');
-    const key = code && code !== 'нпа'
-      ? `code:${code}`
-      : `title:${act.title.trim().toLocaleLowerCase('ru-RU')}`;
+    const title = act.title.trim().toLocaleLowerCase('ru-RU');
+    const key = title && title !== 'без названия'
+      ? `title:${title}`
+      : `code:${code || 'unknown'}`;
     const group = groups.get(key) || [];
     group.push(act);
     groups.set(key, group);
