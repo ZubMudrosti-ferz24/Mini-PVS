@@ -214,7 +214,7 @@ export function verifyCitationsAgainstPromptContext(
 
   // Matches optional prefix "п. 2 ч. 1 " followed by "ст. 14" / "статья 12.3" / "статьи 5.1"
   const citationRegexSource =
-    /((?:(?:п\.|пункт[аеу]?|ч\.|част[ьи])\s*[\dа-яa-z]+(?:\.\d+)*\s*,?\s*){0,3})?(ст\.?|стать[яиею]|статьях|статьям|п\.|пункт[аеу]?)\s*№?\s*(\d+(?:[.\-]\d+)*[а-яa-z]?)/gi;
+    /((?:(?:п\.|пункт[аеу]?|ч\.|част[ьи])\s*[«\"']?\s*[\dа-яa-z]+(?:\.\d+)*\s*[»\"']?\s*,?\s*){0,3})?(ст\.?|стать[яиею]|статьях|статьям|п\.|пункт[аеу]?)\s*№?\s*(\d+(?:[.\-]\d+)*[а-яa-z]?)/gi;
   const citationRegex = new RegExp(citationRegexSource.source, 'gi');
 
   // Build unique act descriptors from the articles passed in the prompt
@@ -377,7 +377,7 @@ export function verifyCitationsAgainstPromptContext(
     }
 
     const dedupeKey = matchedSegment
-      ? `found:${matchedSegment.actId}:${normalizeArtDigits(matchedSegment.articleNumber)}`
+      ? `found:${matchedSegment.actId}:${normalizeArtDigits(matchedSegment.articleNumber)}:${clausePrefix.toLowerCase()}`
       : `missing:${articleNum}:${actHint.toLowerCase()}`;
 
     const ref: VerifiedCitationRef = {
