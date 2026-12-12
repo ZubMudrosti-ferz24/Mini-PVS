@@ -180,7 +180,7 @@ test('temporal selection fails closed when an edition has no confirmed effective
   const undated = makeAct('pc-undated', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Текст нормы.');
   const selected = selectActsForIncidentDate([undated], '2026-10-15');
   assert.deepEqual(selected.acts, []);
-  assert.match(selected.warnings.join(' '), /отсутствует или некорректна/);
+  assert.match(selected.warnings.join(' '), /отсутствует источник|не указана или некорректна дата действия/);
 });
 
 test('temporal selection excludes overlapping editions instead of guessing', () => {
