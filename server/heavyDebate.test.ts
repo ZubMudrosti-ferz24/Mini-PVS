@@ -171,7 +171,7 @@ test('debate judge treats unresolved citations as UNVERIFIED_SOURCE, not as refu
     summarizeCitationProblems: () => 'ст. 999 ПК SA: статья не найдена в переданном контексте',
     runStage: async (stage) => {
       prompts[stage.name] = stage.prompt;
-      return makeMockResult(\`Ответ:\${stage.name}\`);
+      return makeMockResult(`Ответ:${stage.name}`);
     },
   });
 
