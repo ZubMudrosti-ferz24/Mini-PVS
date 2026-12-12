@@ -112,7 +112,8 @@ export function cleanQueryForSearch(text: string): string {
     .replace(DATE_PATTERN_REGEX, ' ')
     .replace(MONEY_PATTERN_REGEX, ' ')
     .replace(TIME_PATTERN_REGEX, ' ')
-    .replace(LONG_NUMBER_REGEX, ' ');
+    .replace(LONG_NUMBER_REGEX, ' ')
+    .replace(/[ \t]{2,}/g, ' ');
 }
 
 /** Номера статей, названные явно: «ст. 12.3», «статья 14», «статьи 5.1», «ст. 7а». Без «голых» чисел. */
