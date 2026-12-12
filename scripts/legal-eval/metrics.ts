@@ -356,6 +356,11 @@ function evalAttribution(c: EvalCase, text: string, errors: EvalError[]): Metric
     const regs = claim.patterns.map(compilePattern);
     const hits = sentences.filter((s) => regs.some((re) => re.test(normalizeRu(s))));
     if (hits.length === 0) {
+      errors.push({
+        metric: 'attribution',
+        severity: claim.critical ? 'critical' : 'major',
+        message: `Не отражено существенное утверждение стороны (${claim.party}): ${claim.text}.`,
+      });
       notes.push(`утверждение не упомянуто: ${claim.text}`);
       continue;
     }
@@ -372,8 +377,7 @@ function evalAttribution(c: EvalCase, text: string, errors: EvalError[]): Metric
       good++;
     }
   }
-  if (found === 0) return { score: null, notes: [...notes, 'ни одно из утверждений сторон не упомянуто'] };
-  return { score: round(good / found), notes: [...notes, `корректно отделено: ${good} из ${found}`] };
+  return { score: round(good / claims.length), notes: [...notes, `корректно отражено и отделено: ${good} из ${claims.length}`] };
 }
 
 export function evaluateAnswer(input: EvaluateInput): CaseResult {
