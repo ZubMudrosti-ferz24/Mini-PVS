@@ -155,6 +155,31 @@ test('callOpenAiCompatibleProvider omits thinking parameter and strips <think> f
   assert.equal('thinkingConfig' in capturedBody, false);
 });
 
+test('OpenAI-compatible provider requests JSON mode and retries without response_format only when unsupported', async () => {
+  const slot = makeTestConfig().externalSlots[0];
+  const bodies: Array<Record<string, unknown>> = [];
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    bodies.push(body);
+    if (bodies.length === 1) {
+      return new Response(JSON.stringify({ error: { message: 'response_format is not supported' } }), {
+        status: 400, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"ok":true}' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  const result = await callOpenAiCompatibleProvider({
+    slot, prompt: 'Верни JSON', responseMimeType: 'application/json',
+  }, mockFetch);
+  assert.equal(result.text, '{"ok":true}');
+  assert.deepEqual(bodies[0].response_format, { type: 'json_object' });
+  assert.equal('response_format' in bodies[1], false);
+});
+
 test('NVIDIA Nemotron disables hidden reasoning and reports streamed usage without changing other providers', async () => {
   const nvidiaSlot = {
     slot: 2 as const,
