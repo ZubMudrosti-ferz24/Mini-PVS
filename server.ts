@@ -2486,6 +2486,7 @@ app.post('/api/analyze-stream', async (req, res) => {
             tier: 'main',
             allowExternal,
             compactPromptBuilder: buildCompactPrompt,
+            signal: abortController.signal,
           });
           if (fallbackPlain.text.trim()) {
             llmResult = fallbackPlain;
