@@ -17,3 +17,6 @@ android/app/google-services.json
 # Tauri / Rust build output
 src-tauri/target/
 src-tauri/gen/
+
+# Результаты оценки юридического ядра
+eval-results/
