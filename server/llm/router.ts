@@ -320,7 +320,7 @@ export async function generateWithRouter(
         const releaseSlot = step.slot
           ? await acquireSlotSemaphore(`external-slot:${step.slot.slot}`, step.slot.maxConcurrentRequests ?? 2, params.signal)
           : undefined;
-        let result;
+        let result: Awaited<ReturnType<typeof callOpenAi>>;
         try {
           result = await (
             step.providerType === 'openai-compatible' && step.slot
@@ -557,7 +557,7 @@ export async function generateStreamWithRouter(
         const releaseSlot = step.slot
           ? await acquireSlotSemaphore(`external-slot:${step.slot.slot}`, step.slot.maxConcurrentRequests ?? 2, params.signal)
           : undefined;
-        let result;
+        let result: Awaited<ReturnType<typeof callOpenAiStream>>;
         try {
           result = await (
             step.providerType === 'openai-compatible' && step.slot
@@ -606,6 +606,23 @@ export async function generateStreamWithRouter(
           },
         };
       } catch (err) {
+        if (params.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return {
+            text: '',
+            usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+            meta: {
+              provider: step.providerLabel,
+              providerType: step.providerType,
+              slot: step.slot?.slot,
+              model: step.model,
+              fallbackUsed: !isPrimaryCandidate,
+              externalUsed: step.providerType === 'openai-compatible',
+              warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+              attempted,
+            },
+            aborted: true,
+          };
+        }
         if (err instanceof ProviderStreamAbortedError) {
           return {
             text: err.partialText,
