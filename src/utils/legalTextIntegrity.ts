@@ -20,7 +20,7 @@ export function getLegalTextIntegrityFingerprint(text: string): LegalTextIntegri
             : rawPrefix.startsWith('пункт') || rawPrefix.startsWith('п')
               ? 'п'
               : rawPrefix;
-      return \`\${prefix}:\${parsed[2]}\`;
+      return `${prefix}:${parsed[2]}`;
     }),
     quotedText: Array.from(text.matchAll(QUOTED_TEXT_REGEX), (match) => match[0]),
   };
