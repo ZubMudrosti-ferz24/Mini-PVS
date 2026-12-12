@@ -65,6 +65,7 @@ interface LegalWorkbenchProps {
     mode: AnalysisMode;
     documentType: string;
     inputFacts: string;
+    incidentDate?: string;
     outputMarkdown: string;
     citedActs: string[];
     matchedRefs?: MatchedArticleRef[];
@@ -135,6 +136,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   );
   const [title, setTitle] = useState<string>(selectedCase?.title || '');
   const [query, setQuery] = useState<string>(selectedCase?.inputFacts || '');
+  const [incidentDate, setIncidentDate] = useState<string>(selectedCase?.incidentDate || '');
   const [isDocumentImport, setIsDocumentImport] = useState<boolean>(false);
   const activeQueryLimit = isDocumentImport ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
   const [extraNotes, setExtraNotes] = useState<string>('');
@@ -314,6 +316,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       setDocumentType(selectedCase.documentType || DOCUMENT_TYPES[0]);
       setTitle(selectedCase.title);
       setQuery(selectedCase.inputFacts);
+      setIncidentDate(selectedCase.incidentDate || '');
       setIsDocumentImport(false);
       setOutput(selectedCase.outputMarkdown);
       setActiveCaseId(selectedCase.id);
@@ -577,6 +580,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           writerProvider: writerProvider || '',
           isAutoStrict,
           includeArchived,
+          incidentDate: incidentDate || undefined,
         }),
       });
       const data = await response.json();
@@ -651,6 +655,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           isDocumentImport,
           extraNotes,
           includeArchived,
+          incidentDate: incidentDate || undefined,
         }),
         signal: controller.signal,
       });
@@ -766,6 +771,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           extraNotes,
           externalDraft,
           includeArchived,
+          incidentDate: incidentDate || undefined,
           debateMode,
         }),
         signal: controller.signal,
@@ -901,6 +907,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           history: historyPayload,
           question: trimmedQuestion,
           includeArchived,
+          incidentDate: incidentDate || undefined,
         }),
         signal: controller.signal,
       });
@@ -1162,6 +1169,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
         mode,
         documentType: mode === 'document' ? documentType : '',
         inputFacts: query.trim(),
+        incidentDate: incidentDate || undefined,
         outputMarkdown: fullText,
         citedActs: contextMeta?.includedActTitles || [],
         matchedRefs: contextMeta?.matchedRefs,
@@ -1473,16 +1481,32 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             )}
 
             <div className="space-y-2">
+              <div>
+                <label htmlFor="incident-date" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                  Дата события (для выбора применимой редакции)
+                </label>
+                <input
+                  id="incident-date"
+                  type="date"
+                  value={incidentDate}
+                  onChange={(e) => setIncidentDate(e.target.value)}
+                  className="w-full max-w-xs px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
+                />
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
+                  При указании даты будут выбраны только редакции с заполненным и подтверждённым интервалом действия. Если даты редакции не указаны, система не подменит их текущей редакцией.
+                </p>
+              </div>
               <div className="flex items-center gap-2">
                 <input
                   id="include-archived"
                   type="checkbox"
                   checked={includeArchived}
+                  disabled={Boolean(incidentDate)}
                   onChange={(e) => setIncludeArchived(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 dark:border-[#3A3A46] accent-[#D9165E]"
                 />
                 <label htmlFor="include-archived" className="text-xs text-slate-700 dark:text-[#A1A1AA]">
-                  Учитывать архивные редакции актов
+                  Учитывать архивные редакции актов (если дата события не указана)
                 </label>
               </div>
               <div className="flex items-center gap-2">
