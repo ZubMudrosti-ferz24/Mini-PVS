@@ -527,6 +527,49 @@ test('configured Cloudflare priority is applied before Gemini for main tier', as
 });
 
 
+test('configured NVIDIA priority is applied before Gemini for main tier', async () => {
+  clearQuarantine();
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+  const cfg = makeTestConfig({
+    modelMain: 'gemini-3.5-flash-lite',
+    priorityMain: ['nvidia', 'gemini-3.5-flash-lite'],
+    externalSlots: [makeTestConfig().externalSlots[0], nvidiaSlot, makeTestConfig().externalSlots[2]],
+  });
+  const calls: string[] = [];
+  const result = await generateWithRouter(
+    { prompt: 'Проверь фабулу дела', tier: 'main', allowExternal: true },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        calls.push(slot.name);
+        return {
+          text: 'Ответ NVIDIA',
+          usage: { promptTokens: 10, candidatesTokens: 5, cachedTokens: 0, totalTokens: 15 },
+        };
+      },
+      callGemini: async ({ model }) => {
+        calls.push(model);
+        return {
+          text: 'Ответ Gemini',
+          usage: { promptTokens: 10, candidatesTokens: 5, cachedTokens: 0, totalTokens: 15 },
+        };
+      },
+    },
+  );
+  assert.deepEqual(calls, ['NVIDIA NIM']);
+  assert.equal(result.meta.provider, 'NVIDIA NIM');
+  assert.equal(result.meta.model, nvidiaSlot.model);
+});
+
 test('testExternalSlotConnection uses chat completions POST for Cloudflare Workers AI', async () => {
   const cloudflareSlot = {
     slot: 1 as const,
