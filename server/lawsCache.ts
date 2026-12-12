@@ -301,6 +301,8 @@ export async function getChamberActsCached(
         shortCode: String(fields.shortCode?.stringValue || 'НПА'),
         hierarchyLevel,
         editionDate: String(fields.editionDate?.stringValue || 'Не указана'),
+        effectiveFrom: String(fields.effectiveFrom?.stringValue || '') || undefined,
+        effectiveTo: String(fields.effectiveTo?.stringValue || '') || undefined,
         editionStatus,
         articleCount: articles.length,
         charCount: fullText.length,
