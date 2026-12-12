@@ -721,10 +721,10 @@ ${safeExtraNotes}`,
         matchedRefs: citationContextResult.matchedRefs,
         warnings: citationContextResult.warnings,
         totalCorpusChars: citationContextResult.totalCorpusChars,
-        readingMode: citationContextResult.mode,
-        totalArticles: citationContextResult.totalArticles,
-        includedArticleCount: citationContextResult.includedArticleCount,
-        omitted: citationContextResult.omitted,
+        readingMode: contextResult.mode,
+        totalArticles: contextResult.totalArticles,
+        includedArticleCount: contextResult.includedArticleCount,
+        omitted: contextResult.omitted,
       },
     });
   } catch (err) {
@@ -1533,10 +1533,10 @@ ${safeExtraNotes}`,
 
       let finalDisplayText = rawText || lastRendered;
       let verifiedCitations: VerifiedCitationRef[] = [];
+      const citationContextResult = llmResult.meta.compacted && compactContextResultForResponse
+        ? compactContextResultForResponse
+        : contextResult;
       if (finalDisplayText) {
-        const citationContextResult = llmResult.meta.compacted && compactContextResultForResponse
-          ? compactContextResultForResponse
-          : contextResult;
         const finalized = await finalizeAnswerCitations({
           text: finalDisplayText,
           contextResult: citationContextResult,
@@ -1609,10 +1609,10 @@ ${safeExtraNotes}`,
           matchedRefs: citationContextResult.matchedRefs,
           warnings: citationContextResult.warnings,
           totalCorpusChars: citationContextResult.totalCorpusChars,
-        readingMode: contextResult.mode,
-        totalArticles: contextResult.totalArticles,
-        includedArticleCount: contextResult.includedArticleCount,
-        omitted: contextResult.omitted,
+        readingMode: citationContextResult.mode,
+        totalArticles: citationContextResult.totalArticles,
+        includedArticleCount: citationContextResult.includedArticleCount,
+        omitted: citationContextResult.omitted,
         },
       });
       res.end();
