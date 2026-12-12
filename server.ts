@@ -5,8 +5,18 @@ import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
 import {
   buildLegalContext,
-  DEFAULT_RETRIEVAL_CONTEXT_CHARS,
+  type PlannerHints,
+  parseReadingMode,
+  READING_MODE_CHARS,
 } from './src/utils/legalRetriever';
+import { buildActCodes, buildNormId } from './src/utils/normRef';
+import { repairCitationsIfNeeded } from './server/citationRepair';
+import {
+  buildPlannerPrompt,
+  extractTableOfContents,
+  parsePlannerOutput,
+  PLANNER_RESPONSE_SCHEMA,
+} from './server/legalPlanner';
 import {
   auditAiCliches,
   extractRewrittenParagraphBlocks,
@@ -24,6 +34,8 @@ import {
   ANALYSIS_RESPONSE_SCHEMA,
 } from './server/legalPrompt';
 import {
+  describeCitationProblems,
+  isProblemCitation,
   verifyCitationsAgainstPromptContext,
   type PassedArticleSegment,
 } from './src/utils/citationVerifier';
@@ -78,7 +90,14 @@ import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/acce
 import { resolveAllowedCorsOrigin } from './server/cors';
 import { exchangeGoogleOAuthCode, verifyGoogleAccessToken } from './server/googleOAuth';
 import { createServerAuthSession, revokeServerAuthSession, revokeAllServerAuthSessions } from './server/serverAuthSession';
-import type { AnalysisMode, CharterConfig, EditionStatus, HierarchyLevel, LawAct } from './src/types/legal';
+import type {
+  AnalysisMode,
+  CharterConfig,
+  EditionStatus,
+  HierarchyLevel,
+  LawAct,
+  VerifiedCitationRef,
+} from './src/types/legal';
 import {
   createUserSession,
   getSessionDetails,
@@ -137,12 +156,76 @@ const MAX_QUERY_CHARS = 30_000;
 const MAX_IMPORTED_DOCUMENT_CHARS = 100_000;
 const MAX_EXTRA_NOTES_CHARS = 30_000;
 
+/**
+ * Сколько символов закона подаём в модель.
+ * LEGAL_CONTEXT_MAX_CHARS (15 000..400 000) задаёт точное значение;
+ * иначе работает LEGAL_READING_MODE: economy (52k) / balanced (110k, по умолчанию) / max (260k).
+ */
 function getRetrievalMaxChars(): number {
   const parsed = Number(process.env.LEGAL_CONTEXT_MAX_CHARS);
-  if (!Number.isFinite(parsed) || parsed < 15_000 || parsed > 80_000) {
-    return DEFAULT_RETRIEVAL_CONTEXT_CHARS;
+  if (Number.isFinite(parsed) && parsed >= 15_000 && parsed <= 400_000) {
+    return Math.floor(parsed);
   }
-  return Math.floor(parsed);
+  return READING_MODE_CHARS[parseReadingMode(process.env.LEGAL_READING_MODE)];
+}
+
+function isPlannerEnabled(): boolean {
+  return process.env.LEGAL_PLANNER !== '0';
+}
+
+async function buildContextWithPlanner(args: {
+  chamberActs: LawAct[];
+  queryText: string;
+  includeArchived: boolean;
+  maxContextChars: number;
+  allowExternal: boolean;
+  chamberId: string;
+  uid: string;
+  userEmail: string;
+}): Promise<{ contextResult: ReturnType<typeof buildLegalContext>; plannerHints: PlannerHints | null }> {
+  const baseOptions = { maxContextChars: args.maxContextChars, includeArchived: args.includeArchived };
+  const first = buildLegalContext(args.chamberActs, args.queryText, baseOptions);
+  if (first.mode === 'full' || !first.tableOfContentsIncluded || !isPlannerEnabled()) {
+    return { contextResult: first, plannerHints: null };
+  }
+  try {
+    const toc = extractTableOfContents(first.contextText);
+    if (!toc) return { contextResult: first, plannerHints: null };
+    const result = await generateWithRouter({
+      prompt: buildPlannerPrompt(toc, args.queryText),
+      thinking: 'LOW',
+      maxOutputTokens: 1500,
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema: PLANNER_RESPONSE_SCHEMA,
+      tier: 'check',
+      allowExternal: args.allowExternal,
+    });
+    void writeAuditLogEntry(args.chamberId, {
+      uid: args.uid, userEmail: args.userEmail, mode: 'планировщик норм',
+      provider: result.meta.provider, providerType: result.meta.providerType, model: result.meta.model,
+      fallbackUsed: result.meta.fallbackUsed, externalUsed: result.meta.externalUsed,
+      promptTokens: result.usage.promptTokens, cachedTokens: result.usage.cachedTokens,
+      candidatesTokens: result.usage.candidatesTokens, totalTokens: result.usage.totalTokens,
+    });
+    await recordUsageSuccess({
+      userEmail: args.userEmail, mode: 'планировщик норм', model: result.meta.model, provider: result.meta.provider,
+      promptTokens: result.usage.promptTokens, cachedTokens: result.usage.cachedTokens,
+      candidatesTokens: result.usage.candidatesTokens, totalTokens: result.usage.totalTokens,
+      hadRateLimit429: Boolean(result.meta.hadRateLimit429),
+    });
+    const hints = parsePlannerOutput(result.text);
+    if (!hints) return { contextResult: first, plannerHints: null };
+    const second = buildLegalContext(args.chamberActs, args.queryText, { ...baseOptions, plannerHints: hints });
+    return { contextResult: second, plannerHints: hints };
+  } catch (err) {
+    console.warn('Legal planner skipped:', err instanceof Error ? err.message : String(err));
+    return { contextResult: first, plannerHints: null };
+  }
+}
+
+function isAutoRepairEnabled(): boolean {
+  return process.env.LEGAL_AUTO_REPAIR !== '0';
 }
 
 app.get('/api/access/status', async (req, res) => {
@@ -1387,14 +1470,16 @@ app.post('/api/analyze', async (req, res) => {
 
     const retrievalMaxChars = getRetrievalMaxChars();
     const safeExtraNotes = typeof extraNotes === 'string' ? extraNotes : '';
-    const contextResult = buildLegalContext(
+    const { contextResult, plannerHints } = await buildContextWithPlanner({
       chamberActs,
-      `${query}\n${safeExtraNotes}`,
-      {
-        maxContextChars: retrievalMaxChars,
-        includeArchived: Boolean(includeArchived),
-      },
-    );
+      queryText: `${query}\n${safeExtraNotes}`,
+      includeArchived: Boolean(includeArchived),
+      maxContextChars: retrievalMaxChars,
+      allowExternal,
+      chamberId: effectiveChamberId,
+      uid: accessCheck.uid,
+      userEmail: accessCheck.email,
+    });
 
     const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
@@ -1422,6 +1507,7 @@ app.post('/api/analyze', async (req, res) => {
         {
           maxContextChars: Math.min(retrievalMaxChars, availableContextChars),
           includeArchived: Boolean(includeArchived),
+          plannerHints,
         },
       );
       return {
@@ -1517,11 +1603,22 @@ app.post('/api/analyze', async (req, res) => {
       `[LLM usage] route=/api/analyze user=${accessCheck.email} mode=${mode} structured=${structuredUsed} provider=${llmResult.meta.provider} model=${llmResult.meta.model} input=${llmResult.usage.promptTokens} cached=${llmResult.usage.cachedTokens} output=${llmResult.usage.candidatesTokens} total=${llmResult.usage.totalTokens}`,
     );
 
+    const finalized = await finalizeAnswerCitations({
+      text: rawText,
+      contextResult,
+      chamberActs,
+      includeArchived: Boolean(includeArchived),
+      system: systemInstruction,
+      allowExternal,
+      mode,
+      chamberId: effectiveChamberId,
+      uid: accessCheck.uid,
+      userEmail: accessCheck.email,
+      allowRepair: true,
+    });
+    rawText = finalized.text;
+    const verifiedCitations = finalized.verifiedCitations;
     const styleAudit = auditAiCliches(rawText);
-    const verifiedCitations = verifyCitationsAgainstPromptContext(
-      rawText,
-      contextResult.selectedArticles,
-    );
 
     void writeAuditLogEntry(effectiveChamberId, {
       uid: accessCheck.uid,
@@ -1570,6 +1667,10 @@ app.post('/api/analyze', async (req, res) => {
         matchedRefs: contextResult.matchedRefs,
         warnings: contextResult.warnings,
         totalCorpusChars: contextResult.totalCorpusChars,
+        readingMode: contextResult.mode,
+        totalArticles: contextResult.totalArticles,
+        includedArticleCount: contextResult.includedArticleCount,
+        omitted: contextResult.omitted,
       },
     });
   } catch (err) {
@@ -1664,11 +1765,16 @@ async function prepareHeavyModeContext(req: express.Request) {
     accessCheck.idToken,
   );
   const allowExternal = await fetchChamberAllowExternalAi(accessCheck.idToken, effectiveChamberId);
-  const contextResult = buildLegalContext(
+  const { contextResult } = await buildContextWithPlanner({
     chamberActs,
-    `${query}\n${extraNotes}`,
-    { maxContextChars: getRetrievalMaxChars(), includeArchived: Boolean(includeArchived) },
-  );
+    queryText: `${query}\n${extraNotes}`,
+    includeArchived: Boolean(includeArchived),
+    maxContextChars: getRetrievalMaxChars(),
+    allowExternal,
+    chamberId: effectiveChamberId,
+    uid: accessCheck.uid,
+    userEmail: accessCheck.email,
+  });
   const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
   const commonCase = [
@@ -1689,6 +1795,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     debateMode: Boolean(debateMode),
     externalDraft,
     contextResult,
+    allArticleSegments: flattenActsToSegments(chamberActs, Boolean(includeArchived)),
     commonCase,
     baseSystem,
   };
@@ -1731,6 +1838,7 @@ function buildHeavyResponsePayload(
   orchestration: Awaited<ReturnType<typeof runHeavyModeOrchestration>>,
   contextResult: ReturnType<typeof buildLegalContext>,
   isOwner: boolean,
+  allArticleSegments?: PassedArticleSegment[],
 ) {
   const { mainContent } = splitDebateOutput(orchestration.text);
   const checkTarget = mainContent || orchestration.text;
@@ -1740,6 +1848,7 @@ function buildHeavyResponsePayload(
     verifiedCitations: verifyCitationsAgainstPromptContext(
       checkTarget,
       contextResult.selectedArticles,
+      { allArticles: allArticleSegments },
     ),
     usage: orchestration.stages.reduce(
       (sum, stage) => ({
@@ -1766,6 +1875,10 @@ function buildHeavyResponsePayload(
       matchedRefs: contextResult.matchedRefs,
       warnings: contextResult.warnings,
       totalCorpusChars: contextResult.totalCorpusChars,
+        readingMode: contextResult.mode,
+        totalArticles: contextResult.totalArticles,
+        includedArticleCount: contextResult.includedArticleCount,
+        omitted: contextResult.omitted,
     },
   };
 }
@@ -1791,6 +1904,12 @@ app.post('/api/heavy-mode', async (req, res) => {
       externalDraft: prep.externalDraft,
       allowExternal: prep.allowExternal,
       debateMode: prep.debateMode,
+      summarizeCitationProblems: (text) =>
+        describeCitationProblems(
+          verifyCitationsAgainstPromptContext(text, prep.contextResult.selectedArticles, {
+            allArticles: prep.allArticleSegments,
+          }),
+        ),
       onStageComplete: (stage) => {
         pendingUsageRecords.push(
           recordCompletedHeavyStage(stage, prep.effectiveChamberId, prep.accessCheck, modePrefix),
@@ -1799,7 +1918,7 @@ app.post('/api/heavy-mode', async (req, res) => {
     });
     await Promise.allSettled(pendingUsageRecords);
 
-    res.json(buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner));
+    res.json(buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments));
   } catch (err) {
     await Promise.allSettled(pendingUsageRecords);
     if (err instanceof LlmExhaustedError && err.status === 429) void recordQuotaHit429();
@@ -1850,6 +1969,12 @@ app.post('/api/heavy-mode-stream', async (req, res) => {
       externalDraft: prep.externalDraft,
       allowExternal: prep.allowExternal,
       debateMode: prep.debateMode,
+      summarizeCitationProblems: (text) =>
+        describeCitationProblems(
+          verifyCitationsAgainstPromptContext(text, prep.contextResult.selectedArticles, {
+            allArticles: prep.allArticleSegments,
+          }),
+        ),
       signal: abortController.signal,
       onProgress: (progress) => {
         writeSseEvent(res, 'progress', progress);
@@ -1866,7 +1991,7 @@ app.post('/api/heavy-mode-stream', async (req, res) => {
       writeSseEvent(
         res,
         'done',
-        buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner),
+        buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments),
       );
       res.end();
     }
@@ -1933,8 +2058,14 @@ function initSseResponse(
 
 function flattenActsToSegments(acts: LawAct[], includeArchived = false): PassedArticleSegment[] {
   const segments: PassedArticleSegment[] = [];
+  const actCodes = buildActCodes(
+    [...acts].sort((a, b) =>
+      a.hierarchyLevel !== b.hierarchyLevel ? a.hierarchyLevel - b.hierarchyLevel : a.id.localeCompare(b.id),
+    ),
+  );
   for (const act of acts) {
     if (!includeArchived && act.editionStatus === 'archived') continue;
+    const code = actCodes.get(act.id) || act.shortCode;
     for (const art of act.articles) {
       segments.push({
         actId: act.id,
@@ -1944,10 +2075,105 @@ function flattenActsToSegments(acts: LawAct[], includeArchived = false): PassedA
         articleNumber: art.articleNumber,
         heading: art.heading,
         content: art.content,
+        normId: buildNormId(code, art.articleNumber),
+        repealed: art.repealed || undefined,
+        parts: art.parts,
       });
     }
   }
   return segments;
+}
+
+/**
+ * Проверка ссылок кодом + один автоматический проход исправления, если найдены ошибки.
+ * Никогда не бросает исключение: при сбое возвращает исходный текст с результатами проверки.
+ */
+async function finalizeAnswerCitations(args: {
+  text: string;
+  contextResult: ReturnType<typeof buildLegalContext>;
+  chamberActs: LawAct[];
+  includeArchived: boolean;
+  system: string;
+  allowExternal: boolean;
+  mode: string;
+  chamberId: string;
+  uid: string;
+  userEmail: string;
+  allowRepair: boolean;
+  onProgress?: (label: string) => void;
+}): Promise<{ text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string }> {
+  const allSegments = flattenActsToSegments(args.chamberActs, args.includeArchived);
+  const verified = verifyCitationsAgainstPromptContext(args.text, args.contextResult.selectedArticles, {
+    allArticles: allSegments,
+  });
+  if (!args.allowRepair || !isAutoRepairEnabled() || verified.every((v) => !isProblemCitation(v))) {
+    return { text: args.text, verifiedCitations: verified };
+  }
+
+  args.onProgress?.('Проверяю ссылки на нормы и исправляю найденные ошибки…');
+  try {
+    const outcome = await repairCitationsIfNeeded({
+      text: args.text,
+      verified,
+      selectedArticles: args.contextResult.selectedArticles,
+      allSegments,
+      system: args.system,
+      enabled: true,
+      run: ({ system, prompt }) =>
+        generateWithRouter({
+          system,
+          prompt,
+          thinking: 'MEDIUM',
+          maxOutputTokens: 9000,
+          temperature: 0.1,
+          tier: 'main',
+          allowExternal: args.allowExternal,
+        }),
+    });
+
+    if (outcome.result) {
+      const r = outcome.result;
+      console.log(
+        `[LLM usage] route=citation-repair user=${args.userEmail} repaired=${outcome.repaired} before=${outcome.problemsBefore} after=${outcome.problemsAfter} provider=${r.meta.provider} model=${r.meta.model} input=${r.usage.promptTokens} output=${r.usage.candidatesTokens}`,
+      );
+      void writeAuditLogEntry(args.chamberId, {
+        uid: args.uid,
+        userEmail: args.userEmail,
+        mode: `${args.mode} (правка ссылок)`,
+        provider: r.meta.provider,
+        providerType: r.meta.providerType,
+        model: r.meta.model,
+        fallbackUsed: r.meta.fallbackUsed,
+        externalUsed: r.meta.externalUsed,
+        promptTokens: r.usage.promptTokens,
+        cachedTokens: r.usage.cachedTokens,
+        candidatesTokens: r.usage.candidatesTokens,
+        totalTokens: r.usage.totalTokens,
+      });
+      await recordUsageSuccess({
+        userEmail: args.userEmail,
+        mode: `${args.mode} (правка ссылок)`,
+        model: r.meta.model,
+        provider: r.meta.provider,
+        promptTokens: r.usage.promptTokens,
+        cachedTokens: r.usage.cachedTokens,
+        candidatesTokens: r.usage.candidatesTokens,
+        totalTokens: r.usage.totalTokens,
+        hadRateLimit429: Boolean(r.meta.hadRateLimit429),
+      });
+    }
+    if (outcome.repaired) {
+      return {
+        text: outcome.text,
+        verifiedCitations: outcome.verified,
+        repairNote: `Ссылки на нормы автоматически исправлены: проблем ${outcome.problemsBefore} → ${outcome.problemsAfter}.`,
+      };
+    }
+    return { text: args.text, verifiedCitations: verified };
+  } catch (err) {
+    console.warn('Citation repair failed:', err instanceof Error ? err.message : String(err));
+    return { text: args.text, verifiedCitations: verified };
+  }
 }
 
 function extractFollowupSpecificExcerpts(question: string, acts: LawAct[]): string {
@@ -2055,14 +2281,16 @@ app.post('/api/analyze-stream', async (req, res) => {
 
     const retrievalMaxChars = getRetrievalMaxChars();
     const safeExtraNotes = typeof extraNotes === 'string' ? extraNotes : '';
-    const contextResult = buildLegalContext(
+    const { contextResult, plannerHints } = await buildContextWithPlanner({
       chamberActs,
-      `${query}\n${safeExtraNotes}`,
-      {
-        maxContextChars: retrievalMaxChars,
-        includeArchived: Boolean(includeArchived),
-      },
-    );
+      queryText: `${query}\n${safeExtraNotes}`,
+      includeArchived: Boolean(includeArchived),
+      maxContextChars: retrievalMaxChars,
+      allowExternal,
+      chamberId: effectiveChamberId,
+      uid: accessCheck.uid,
+      userEmail: accessCheck.email,
+    });
 
     const normalizedCharter = await loadAuthoritativeChamberCharter(effectiveChamberId);
 
@@ -2089,6 +2317,7 @@ app.post('/api/analyze-stream', async (req, res) => {
         {
           maxContextChars: Math.min(retrievalMaxChars, availableContextChars),
           includeArchived: Boolean(includeArchived),
+          plannerHints,
         },
       );
       return {
@@ -2211,11 +2440,28 @@ app.post('/api/analyze-stream', async (req, res) => {
         return;
       }
 
-      const finalDisplayText = rawText || lastRendered;
+      let finalDisplayText = rawText || lastRendered;
+      let verifiedCitations: VerifiedCitationRef[] = [];
+      if (finalDisplayText) {
+        const finalized = await finalizeAnswerCitations({
+          text: finalDisplayText,
+          contextResult,
+          chamberActs,
+          includeArchived: Boolean(includeArchived),
+          system: systemInstruction,
+          allowExternal,
+          mode,
+          chamberId: effectiveChamberId,
+          uid: accessCheck.uid,
+          userEmail: accessCheck.email,
+          // Прерванный пользователем ответ не «чиним»: он и так неполный
+          allowRepair: !llmResult.aborted,
+          onProgress: (label) => writeSseEvent(res, 'progress', { label }),
+        });
+        finalDisplayText = finalized.text;
+        verifiedCitations = finalized.verifiedCitations;
+      }
       const styleAudit = finalDisplayText ? auditAiCliches(finalDisplayText) : null;
-      const verifiedCitations = finalDisplayText
-        ? verifyCitationsAgainstPromptContext(finalDisplayText, contextResult.selectedArticles)
-        : [];
 
       console.log(
         `[LLM usage] route=/api/analyze-stream user=${accessCheck.email} mode=${mode} aborted=${Boolean(llmResult.aborted)} structured=${structuredUsed} provider=${llmResult.meta.provider} model=${llmResult.meta.model} input=${llmResult.usage.promptTokens} cached=${llmResult.usage.cachedTokens} output=${llmResult.usage.candidatesTokens} total=${llmResult.usage.totalTokens}`,
@@ -2269,6 +2515,10 @@ app.post('/api/analyze-stream', async (req, res) => {
           matchedRefs: contextResult.matchedRefs,
           warnings: contextResult.warnings,
           totalCorpusChars: contextResult.totalCorpusChars,
+        readingMode: contextResult.mode,
+        totalArticles: contextResult.totalArticles,
+        includedArticleCount: contextResult.includedArticleCount,
+        omitted: contextResult.omitted,
         },
       });
       res.end();
@@ -2788,8 +3038,8 @@ app.post('/api/verify-citations', async (req, res) => {
     try {
       llmResult = await generateWithRouter({
         prompt: verifyPrompt,
-        thinking: 'LOW',
-        maxOutputTokens: 1800,
+        thinking: 'MEDIUM',
+        maxOutputTokens: 4500,
         temperature: 0.1,
         responseMimeType: 'application/json',
         responseSchema: CITATION_CHECK_RESPONSE_SCHEMA,
@@ -2801,8 +3051,8 @@ app.post('/api/verify-citations', async (req, res) => {
       if (err instanceof LlmClientFatalError && err.status === 400) {
         llmResult = await generateWithRouter({
           prompt: verifyPrompt,
-          thinking: 'LOW',
-          maxOutputTokens: 1800,
+          thinking: 'MEDIUM',
+          maxOutputTokens: 4500,
           temperature: 0.1,
           tier: 'check',
           allowExternal,
