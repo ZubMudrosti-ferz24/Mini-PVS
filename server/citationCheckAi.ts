@@ -2,20 +2,26 @@ import { Type } from '@google/genai';
 import type { AiCitationCheckItem, AiClaimVerdict, VerifiedCitationRef } from '../src/types/legal';
 
 export const CITATION_CHECK_RESPONSE_SCHEMA = {
-  type: Type.ARRAY,
-  items: {
-    type: Type.OBJECT,
-    properties: {
-      norm: { type: Type.STRING, description: 'Название акта и номер статьи/пункта.' },
-      claim: { type: Type.STRING, description: 'Утверждение из аналитического ответа со ссылкой на эту норму.' },
-      verdict: {
-        type: Type.STRING,
-        description: 'Строго одно из значений: confirmed, not_confirmed, contradicts.',
+  type: Type.OBJECT,
+  properties: {
+    items: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          norm: { type: Type.STRING, description: 'Название акта и номер статьи/пункта.' },
+          claim: { type: Type.STRING, description: 'Утверждение из аналитического ответа со ссылкой на эту норму.' },
+          verdict: {
+            type: Type.STRING,
+            description: 'Строго одно из значений: confirmed, not_confirmed, contradicts.',
+          },
+          comment: { type: Type.STRING, description: 'Краткое пояснение (1-2 предложения) по тексту статьи.' },
+        },
+        required: ['norm', 'claim', 'verdict', 'comment'],
       },
-      comment: { type: Type.STRING, description: 'Краткое пояснение (1-2 предложения) по тексту статьи.' },
     },
-    required: ['norm', 'claim', 'verdict', 'comment'],
   },
+  required: ['items'],
 };
 
 export function buildCitationVerificationPrompt(
@@ -40,7 +46,7 @@ export function buildCitationVerificationPrompt(
 Вся остальная база намеренно не передаётся. Не придумывай нормы.
 
 Проверяй не только наличие нормы, но и условия: не пропущены ли исключения, примечания, сроки и оговорки статьи; не приписано ли норме то, чего в ней нет. Если рядом с текстом статьи есть предупреждение об утрате силы, обязательно укажи, что ссылаться на неё как на действующую норму нельзя.
-Для каждой проверяемой ссылки верни JSON-массив объектов с полями:
+Для каждой проверяемой ссылки верни объект JSON с обязательным массивом в поле "items": {"items":[{"norm":"...","claim":"...","verdict":"confirmed|not_confirmed|contradicts","comment":"..."}]}.
 - "norm": строка (например, "ст. 14 ПК SA")
 - "claim": краткая суть утверждения из ответа, опирающегося на эту норму
 - "verdict": строго одно из:
@@ -49,7 +55,7 @@ export function buildCitationVerificationPrompt(
   - "contradicts" (статья говорит иное)
 - "comment": короткое пояснение (1-2 предложения) без воды
 
-Верни ТОЛЬКО валидный JSON-массив, без markdown-обёрток.
+Верни ТОЛЬКО валидный JSON-объект формата {"items":[...]}, без markdown-обёрток. Не возвращай массив на верхнем уровне.
 
 === ТЕКСТЫ ПРОЦИТИРОВАННЫХ СТАТЕЙ ИЗ БАЗЫ ===
 ${articlesBlock}
@@ -92,11 +98,23 @@ export function parseAiVerificationJson(rawText: string): AiCitationCheckItem[] 
     return [];
   }
 
-  const rows = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
-    ? (parsed as { items: unknown[] }).items
-    : [];
+  const arrayKeys = ['items', 'results', 'checks', 'verdicts', 'data'] as const;
+  let rows: unknown[] = [];
+  if (Array.isArray(parsed)) {
+    rows = parsed;
+  } else if (parsed && typeof parsed === 'object') {
+    const record = parsed as Record<string, unknown>;
+    for (const key of arrayKeys) {
+      if (Array.isArray(record[key])) {
+        rows = record[key] as unknown[];
+        break;
+      }
+    }
+    if (!rows.length) {
+      const arrayValues = Object.values(record).filter(Array.isArray) as unknown[][];
+      if (arrayValues.length === 1) rows = arrayValues[0];
+    }
+  }
 
   const items: AiCitationCheckItem[] = [];
   for (const row of rows) {
