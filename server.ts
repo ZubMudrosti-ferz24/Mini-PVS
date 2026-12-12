@@ -1801,6 +1801,8 @@ async function prepareHeavyModeContext(req: express.Request) {
     debateMode: Boolean(debateMode),
     externalDraft,
     contextResult,
+    chamberActs,
+    includeArchived: Boolean(includeArchived),
     allArticleSegments: flattenActsToSegments(chamberActs, Boolean(includeArchived)),
     commonCase,
     baseSystem,
@@ -1845,14 +1847,17 @@ function buildHeavyResponsePayload(
   contextResult: ReturnType<typeof buildLegalContext>,
   isOwner: boolean,
   allArticleSegments?: PassedArticleSegment[],
+  finalized?: { text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string },
 ) {
-  const { mainContent } = splitDebateOutput(orchestration.text);
-  const checkTarget = mainContent || orchestration.text;
+  const responseText = finalized?.text ?? orchestration.text;
+  const { mainContent } = splitDebateOutput(responseText);
+  const checkTarget = mainContent || responseText;
   return {
-    text: orchestration.text,
+    text: responseText,
+    repairNote: finalized?.repairNote,
     styleAudit: auditAiCliches(checkTarget),
-    verifiedCitations: verifyCitationsAgainstPromptContext(
-      checkTarget,
+    verifiedCitations: finalized?.verifiedCitations ?? verifyCitationsAgainstPromptContext(
+      responseText,
       contextResult.selectedArticles,
       { allArticles: allArticleSegments },
     ),
@@ -1924,7 +1929,22 @@ app.post('/api/heavy-mode', async (req, res) => {
     });
     await Promise.allSettled(pendingUsageRecords);
 
-    res.json(buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments));
+    const finalized = await finalizeAnswerCitations({
+      text: orchestration.text,
+      contextResult: prep.contextResult,
+      chamberActs: prep.chamberActs,
+      includeArchived: prep.includeArchived,
+      system: prep.baseSystem,
+      allowExternal: prep.allowExternal,
+      mode: modePrefix,
+      chamberId: prep.effectiveChamberId,
+      uid: prep.accessCheck.uid,
+      userEmail: prep.accessCheck.email,
+      allowRepair: true,
+    });
+    res.json(buildHeavyResponsePayload(
+      orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments, finalized,
+    ));
   } catch (err) {
     await Promise.allSettled(pendingUsageRecords);
     if (err instanceof LlmExhaustedError && err.status === 429) void recordQuotaHit429();
@@ -1993,11 +2013,31 @@ app.post('/api/heavy-mode-stream', async (req, res) => {
     });
 
     await Promise.allSettled(pendingUsageRecords);
+    const finalized = await finalizeAnswerCitations({
+      text: orchestration.text,
+      contextResult: prep.contextResult,
+      chamberActs: prep.chamberActs,
+      includeArchived: prep.includeArchived,
+      system: prep.baseSystem,
+      allowExternal: prep.allowExternal,
+      mode: modePrefix,
+      chamberId: prep.effectiveChamberId,
+      uid: prep.accessCheck.uid,
+      userEmail: prep.accessCheck.email,
+      allowRepair: true,
+      onProgress: (label) => writeSseEvent(res, 'progress', {
+        step: prep.debateMode ? 6 : 3,
+        totalSteps: prep.debateMode ? 6 : 3,
+        label,
+      }),
+    });
     if (!abortController.signal.aborted && !res.writableEnded) {
       writeSseEvent(
         res,
         'done',
-        buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments),
+        buildHeavyResponsePayload(
+          orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments, finalized,
+        ),
       );
       res.end();
     }
