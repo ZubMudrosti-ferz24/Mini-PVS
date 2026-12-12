@@ -1501,6 +1501,7 @@ app.post('/api/analyze', async (req, res) => {
       chamberActs,
       queryText: `${query}\n${safeExtraNotes}`,
       includeArchived: Boolean(includeArchived),
+      incidentDate: incidentDate || undefined,
       maxContextChars: retrievalMaxChars,
       allowExternal,
       chamberId: effectiveChamberId,
@@ -1535,6 +1536,7 @@ app.post('/api/analyze', async (req, res) => {
         {
           maxContextChars: Math.min(retrievalMaxChars, availableContextChars),
           includeArchived: Boolean(includeArchived),
+          incidentDate: incidentDate || undefined,
           plannerHints,
         },
       );
@@ -2397,6 +2399,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       chamberActs,
       queryText: `${query}\n${safeExtraNotes}`,
       includeArchived: Boolean(includeArchived),
+      incidentDate: incidentDate || undefined,
       maxContextChars: retrievalMaxChars,
       allowExternal,
       chamberId: effectiveChamberId,
@@ -2430,6 +2433,7 @@ app.post('/api/analyze-stream', async (req, res) => {
         {
           maxContextChars: Math.min(retrievalMaxChars, availableContextChars),
           includeArchived: Boolean(includeArchived),
+          incidentDate: incidentDate || undefined,
           plannerHints,
         },
       );
