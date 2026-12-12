@@ -172,6 +172,9 @@ export async function repairCitationsIfNeeded(params: {
       },
     });
   } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+    }
     return { ...base, skippedReason: `repair-failed: ${err instanceof Error ? err.message : String(err)}` };
   }
 
