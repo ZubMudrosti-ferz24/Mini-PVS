@@ -720,6 +720,7 @@ function AppContent() {
       mode: AnalysisMode;
       documentType: string;
       inputFacts: string;
+      incidentDate?: string;
       outputMarkdown: string;
       citedActs: string[];
       matchedRefs?: MatchedArticleRef[];
