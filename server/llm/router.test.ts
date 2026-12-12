@@ -1106,7 +1106,14 @@ test('streaming JSON mode retries 422 gateway validation errors and JSON-wording
   const slot = makeTestConfig().externalSlots[0];
   for (const message of ['response_format json_object is not allowed', "messages must contain the word 'json'"]) {
     let attempts = 0;
-    const sse = ['data: {"choices":[{"delta":{"content":"{\"ok\":true}"}}]}', '', 'data: [DONE]', ''].join('\n');
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"},"finish_reason":null}]}',
+      '',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\\n');
     const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
       attempts += 1;
       if (attempts === 1) return new Response(JSON.stringify({ detail: message }), { status: 422 });
