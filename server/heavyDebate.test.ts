@@ -62,6 +62,7 @@ test('debate mode ("Режим прений сторон") runs 3 party rounds +
     externalDraft: 'ВНЕШНИЙ_ПРОЕКТ',
     allowExternal: true,
     debateMode: true,
+    summarizeCitationProblems: (text) => text.includes('Истец') ? 'ПРОБЛЕМЫ ИСТЦА' : 'ПРОБЛЕМЫ ОТВЕТЧИКА',
     onProgress: (ev) => progressEvents.push(ev),
     onStageComplete: (stage) => completedNames.push(stage.name),
     runStage: async (stage) => {
@@ -100,7 +101,7 @@ test('debate mode ("Режим прений сторон") runs 3 party rounds +
   // Output splits into final top + rounds below
   assert.ok(result.text.includes(DEBATE_ROUNDS_MARKER));
   const split = splitDebateOutput(result.text);
-  assert.ok(split.mainContent.includes('# Финальная позиция истеца'));
+  assert.ok(split.mainContent.includes('# Финальная позиция истца'));
   assert.ok(split.mainContent.includes('Текст_Истец (раунд 3 — финал)'));
   assert.ok(split.mainContent.includes('Текст_Судья (шаг 2 — самопроверка и финал)'));
   assert.equal(split.mainContent.includes('Текст_Истец (раунд 1)'), false);
