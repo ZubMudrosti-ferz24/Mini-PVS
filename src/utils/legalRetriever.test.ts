@@ -250,3 +250,13 @@ test('buildLegalContext never falls back to an undated current edition for a dat
   assert.doesNotMatch(result.contextText, /НЕПОДТВЕРЖДЁННАЯ РЕДАКЦИЯ/);
   assert.match(result.contextText, /Не найдено ни одной редакции/);
 });
+
+test('temporal selection rejects date intervals without a source reference', () => {
+  const act = {
+    ...makeAct('pc-no-source', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Текст нормы.'),
+    effectiveFrom: '2026-01-01',
+  };
+  const selected = selectActsForIncidentDate([act], '2026-05-01');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /отсутствует источник/);
+});
