@@ -135,9 +135,7 @@ function addCitationIntegrityErrors(text: string, errors: EvalError[]): void {
     });
   }
 
-  // Example of a wrong citation label: "ч. 1 ст. 16" followed by a quotation
-  // whose opening identifies itself as "ч. 2". Only compare an explicit quote
-  // opening, not cross-references mentioned later inside the quoted provision.
+  // Compare the cited part only when the quotation explicitly opens with a part number.
   const citationBlock = /(?:часть\s*(\d+)\s+статьи?\s*(\d+)|ч\.\s*(\d+)\s*ст\.\s*(\d+))[\s\S]{0,500}?цитата\s*:\s*[«"“]([\s\S]{4,900}?)[»"”]/giu;
   let match: RegExpExecArray | null;
   while ((match = citationBlock.exec(text)) !== null) {
@@ -149,7 +147,8 @@ function addCitationIntegrityErrors(text: string, errors: EvalError[]): void {
       errors.push({
         metric: 'citations',
         severity: 'critical',
-        message: \`Реквизит части не совпадает с началом цитаты: указана ч. \${labelledPart} ст. \${article}, а цитата начинается с ч. \${quoteOpening[1]}.\`,
+        message: 'Реквизит части не совпадает с началом цитаты: указана ч. ' + labelledPart +
+          ' ст. ' + article + ', а цитата начинается с ч. ' + quoteOpening[1] + '.',
         evidence: match[0].slice(0, 260),
       });
     }
