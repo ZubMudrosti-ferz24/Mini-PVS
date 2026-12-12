@@ -44,6 +44,8 @@ test('время, суммы и даты не становятся номера�
   const cleaned = cleanQueryForSearch(q);
   assert.doesNotMatch(cleaned, /14\.30|2\.5|5551234|07\.12\.2026/);
   assert.deepEqual(extractStrictArticleNumbers('нарушена ст. 12.3 и статья 14'), ['12.3', '14']);
+  assert.deepEqual(cleanQueryForSearch('Нарушены пункты 2.10 и 12.30'), 'Нарушены пункты 2.10 и 12.30');
+  assert.deepEqual(cleanQueryForSearch('Заседание в 14:30'), 'Заседание в ');
 });
 
 test('в режиме отбора каждая статья подаётся с этикеткой и маркером конца, есть оглавление всей базы', () => {

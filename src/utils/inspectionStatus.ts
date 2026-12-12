@@ -46,7 +46,11 @@ export function computeInspectionHealthStatus(
     return null;
   }
 
-  const missingNormsCount = input.verifiedCitations.filter((c) => !c.found).length;
+  const problemStatuses = new Set(['quote_mismatch', 'not_in_prompt', 'part_missing', 'repealed', 'ambiguous', 'missing']);
+  const problematicCitations = input.verifiedCitations.filter((c) =>
+    c.status ? problemStatuses.has(c.status) : !c.found,
+  );
+  const missingNormsCount = problematicCitations.length;
   const badClaimsCount =
     input.aiVerification?.items.filter(
       (item) => item.verdict === 'contradicts' || item.verdict === 'not_confirmed',

@@ -8,7 +8,11 @@ import {
 import type { LlmGenerateResult } from './llm/types';
 
 export interface RepairRunner {
-  (params: { system: string; prompt: string }): Promise<LlmGenerateResult>;
+  (params: {
+    system: string;
+    prompt: string;
+    compactPromptBuilder?: (maxInputTokens: number) => { system?: string; prompt: string } | null;
+  }): Promise<LlmGenerateResult>;
 }
 
 export interface RepairOutcome {
@@ -24,11 +28,13 @@ export interface RepairOutcome {
 
 const MAX_ARTICLES_FOR_REPAIR = 8;
 const MAX_ARTICLE_CHARS = 3_500;
+export const MAX_REPAIR_PROMPT_CHARS = 80_000;
+const MIN_COMPACT_ARTICLE_CHARS = 300;
 
 function numberMatches(articleNumber: string, wanted: string): boolean {
   const art = articleNumber.toLowerCase().replace(/^(?:ст\.?|статья)\s*/i, '').trim();
   const target = wanted.toLowerCase().trim();
-  return art === target || art.startsWith(`${target}.`) || art.startsWith(`${target}-`);
+  return art === target;
 }
 
 /** Подлинные тексты статей, которые нужны модели, чтобы исправить отмеченные ссылки. */
@@ -48,12 +54,17 @@ export function collectArticlesForRepair(
     // 1) статья уже сопоставлена (цитата не совпала, нет части и т.п.)
     if (ref.matchedShortCode && ref.matchedArticleLabel) {
       add(
-        allSegments.find(
-          (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
-        ) ||
-          selected.find(
-            (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
-          ),
+        (ref.matchedActId
+          ? allSegments.find(
+              (s) => s.actId === ref.matchedActId && s.articleNumber === ref.matchedArticleLabel,
+            ) || selected.find(
+              (s) => s.actId === ref.matchedActId && s.articleNumber === ref.matchedArticleLabel,
+            )
+          : allSegments.find(
+              (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
+            ) || selected.find(
+              (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
+            )),
       );
       continue;
     }
@@ -73,16 +84,19 @@ export function buildRepairPrompt(
   originalText: string,
   problems: VerifiedCitationRef[],
   articles: PassedArticleSegment[],
-): string {
-  const articleBlocks = articles
-    .map((a) => {
-      const id = a.normId || `${a.shortCode}:${a.articleNumber}`;
-      const body = a.content.length > MAX_ARTICLE_CHARS ? `${a.content.slice(0, MAX_ARTICLE_CHARS)}\n[…]` : a.content;
-      return `[НОРМА ${id} | ${a.actTitle}]\n${body}\n[КОНЕЦ НОРМЫ ${id}]`;
-    })
-    .join('\n\n');
+  options: { maxChars?: number } = {},
+): string | null {
+  let articleCharLimit = MAX_ARTICLE_CHARS;
+  const render = () => {
+    const articleBlocks = articles
+      .map((a) => {
+        const id = a.normId || `${a.shortCode}:${a.articleNumber}`;
+        const body = a.content.length > articleCharLimit ? `${a.content.slice(0, articleCharLimit)}\\n[…]` : a.content;
+        return `[НОРМА ${id} | ${a.actTitle}]\\n${body}\\n[КОНЕЦ НОРМЫ ${id}]`;
+      })
+      .join('\\n\\n');
 
-  return `Ниже юридический разбор и список ссылок на нормы, которые не прошли автоматическую проверку по тексту базы.
+    return `Ниже юридический разбор и список ссылок на нормы, которые не прошли автоматическую проверку по тексту базы.
 
 ЗАДАЧА: исправь ТОЛЬКО отмеченные места. Для каждой отмеченной ссылки сделай одно из двух:
 а) замени её на верную ссылку и ДОСЛОВНУЮ цитату из подлинного текста статьи ниже (формат: «- **Ст. N АКТ** — суть», следующая строка «  Цитата: «…»»);
@@ -98,6 +112,16 @@ ${articleBlocks || '(подходящих статей в базе не найд
 
 === ТЕКСТ РАЗБОРА ДЛЯ ИСПРАВЛЕНИЯ ===
 ${originalText}`;
+  };
+
+  let prompt = render();
+  const maxChars = options.maxChars;
+  while (maxChars && prompt.length > maxChars && articleCharLimit > MIN_COMPACT_ARTICLE_CHARS) {
+    articleCharLimit = Math.max(MIN_COMPACT_ARTICLE_CHARS, Math.floor(articleCharLimit * 0.65));
+    prompt = render();
+  }
+  if (maxChars && prompt.length > maxChars) return null;
+  return prompt;
 }
 
 function countHeadings(text: string): number {
@@ -127,10 +151,22 @@ export async function repairCitationsIfNeeded(params: {
 
   const articles = collectArticlesForRepair(problems, selectedArticles, allSegments);
   const prompt = buildRepairPrompt(text, problems, articles);
+  if (!prompt || prompt.length > MAX_REPAIR_PROMPT_CHARS) {
+    return { ...base, skippedReason: 'prompt-too-large' };
+  }
 
   let result: LlmGenerateResult;
   try {
-    result = await run({ system, prompt });
+    result = await run({
+      system,
+      prompt,
+      compactPromptBuilder: (maxInputTokens) => {
+        const promptBudget = Math.floor(maxInputTokens * 2.1) - system.length - 800;
+        if (promptBudget < text.length + 1200) return null;
+        const compactPrompt = buildRepairPrompt(text, problems, articles, { maxChars: promptBudget });
+        return compactPrompt ? { system, prompt: compactPrompt } : null;
+      },
+    });
   } catch (err) {
     return { ...base, skippedReason: `repair-failed: ${err instanceof Error ? err.message : String(err)}` };
   }
@@ -150,12 +186,12 @@ export async function repairCitationsIfNeeded(params: {
   for (const a of articles) {
     if (!passed.some((p) => p.actId === a.actId && p.articleNumber === a.articleNumber)) {
       passed.push(a);
-      extraKeys.add(`${a.shortCode}::${a.articleNumber}`);
+      extraKeys.add(`${a.actId}::${a.articleNumber}`);
     }
   }
   const reverified = verifyCitationsAgainstPromptContext(candidate, passed, { allArticles: allSegments }).map(
     (ref): VerifiedCitationRef => {
-      const isExtra = ref.found && extraKeys.has(`${ref.matchedShortCode}::${ref.matchedArticleLabel}`);
+      const isExtra = ref.found && Boolean(ref.matchedActId && ref.matchedArticleLabel) && extraKeys.has(`${ref.matchedActId}::${ref.matchedArticleLabel}`);
       if (isExtra && ref.status !== 'verbatim') {
         return {
           ...ref,

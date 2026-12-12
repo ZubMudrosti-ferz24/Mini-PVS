@@ -24,7 +24,7 @@ const CHAPTER_REGEX = /^(?:Глава|Раздел)\s+([IVXLCDM0-9]+)(?![а-яА
 const NUMERIC_HEADER_REGEX = /^(\d{1,3}(?:\.\d{1,3}){0,2})\.\s+([А-ЯЁA-Z][^\n]{1,119})$/;
 
 // Строка вида «2.9 Текст нормы» / «2.9.1 Текст» (нумерация «глава.пункт» без точки после номера и без заголовка).
-const CLAUSE_HEADER_REGEX = /^(\d{1,3}(?:\.\d{1,3}){1,3})\s+(\S.*)$/;
+const CLAUSE_HEADER_REGEX = /^(\d{1,3}(?:\.\d{1,3}){1,3})\.?\s+(\S.*)$/;
 
 // Мусорные строки, попадающие при копировании с форумов: имена картинок.
 const IMAGE_LINE_REGEX = /^\S+\.(?:png|jpe?g|gif|webp|bmp)$/i;
@@ -116,7 +116,7 @@ function detectClauseHeaders(lines: string[]): ArticleMarker[] {
     const m = CLAUSE_HEADER_REGEX.exec(trimmed);
     if (!m) continue;
     // «12.30 часов», «3.5 млн» и т.п.: после номера должна идти буква.
-    if (!/^[А-ЯЁA-Zа-яёa-z«"(\[]/.test(m[2])) continue;
+    if (!/^[А-ЯЁA-Z«"(\[]/.test(m[2])) continue;
     candidates.push({
       kind: 'article',
       lineIndex: i,

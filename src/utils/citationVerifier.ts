@@ -44,12 +44,10 @@ function normalizeArtDigits(raw: string): string {
     .trim();
 }
 
-function articleMatchesExactOrSub(articleNumber: string, targetNum: string): boolean {
+function articleMatchesExact(articleNumber: string, targetNum: string): boolean {
   const cleanedArt = normalizeArtDigits(articleNumber);
   const target = targetNum.toLowerCase().trim();
-  if (!cleanedArt || !target) return false;
-  if (cleanedArt === target) return true;
-  return cleanedArt.startsWith(`${target}.`) || cleanedArt.startsWith(`${target}-`);
+  return Boolean(cleanedArt && target && cleanedArt === target);
 }
 
 const GENERIC_ACT_WORDS = new Set([
@@ -189,7 +187,7 @@ export function hasCitationProblems(refs: VerifiedCitationRef[]): boolean {
 }
 
 // «Цитата: «текст»» сразу после ссылки на норму (до следующей ссылки)
-const QUOTE_AFTER_CITATION_REGEX = /^(?:(?!«)[\s\S]){0,140}?Цитата[^«]{0,25}«([^»]{12,900})»/i;
+const QUOTE_AFTER_CITATION_REGEX = /Цитата\s*:\s*[«\"“]([\s\S]{4,900}?)[»\"”]/i;
 
 function mergeRefs(existing: VerifiedCitationRef, incoming: VerifiedCitationRef): VerifiedCitationRef {
   const exProblem = isProblemCitation(existing);
@@ -214,7 +212,7 @@ export function verifyCitationsAgainstPromptContext(
 
   // Matches optional prefix "п. 2 ч. 1 " followed by "ст. 14" / "статья 12.3" / "статьи 5.1"
   const citationRegexSource =
-    /((?:(?:п\.|пункт[аеу]?|ч\.|част[ьи])\s*\d+(?:\.\d+)?[а-яa-z]?\s*,?\s*){0,3})?(ст\.?|стать[яиею]|статьях|статьям)\s*№?\s*(\d+(?:[.\-]\d+)*[а-яa-z]?)/gi;
+    /((?:(?:п\.|пункт[аеу]?|ч\.|част[ьи])\s*[«\"']?\s*[\dа-яa-z]+(?:\.\d+)*\s*[»\"']?\s*,?\s*){0,3})?(ст\.?|стать[яиею]|статьях|статьям|п\.|пункт[аеу]?)\s*№?\s*(\d+(?:[.\-]\d+)*[а-яa-z]?)/gi;
   const citationRegex = new RegExp(citationRegexSource.source, 'gi');
 
   // Build unique act descriptors from the articles passed in the prompt
@@ -243,13 +241,12 @@ export function verifyCitationsAgainstPromptContext(
     const afterWindow = maskedText.slice(matchEnd, Math.min(maskedText.length, matchEnd + 110));
     const beforeWindow = maskedText.slice(Math.max(0, match.index - 80), match.index);
     const actHint = extractActHintText(afterWindow, beforeWindow);
-    const searchWindow = `${beforeWindow.slice(-45)} ${afterWindow.slice(0, 85)}`;
 
     // Score which act this citation refers to among acts passed in prompt
     let bestActId = '';
     let bestActScore = 0;
     for (const act of uniqueActs) {
-      const s = scoreActHintMatch(actHint || searchWindow, act);
+      const s = actHint ? scoreActHintMatch(actHint, act) : 0;
       if (s > bestActScore) {
         bestActScore = s;
         bestActId = act.actId;
@@ -261,7 +258,7 @@ export function verifyCitationsAgainstPromptContext(
     let ambiguous = false;
     if (bestActId && bestActScore >= 4) {
       matchedSegment = passedArticles.find(
-        (seg) => seg.actId === bestActId && articleMatchesExactOrSub(seg.articleNumber, articleNum),
+        (seg) => seg.actId === bestActId && articleMatchesExact(seg.articleNumber, articleNum),
       );
     }
 
@@ -274,7 +271,7 @@ export function verifyCitationsAgainstPromptContext(
 
     if (!matchedSegment && !hasExplicitActName) {
       const candidatesByNum = passedArticles.filter((seg) =>
-        articleMatchesExactOrSub(seg.articleNumber, articleNum),
+        articleMatchesExact(seg.articleNumber, articleNum),
       );
       if (candidatesByNum.length === 1) {
         matchedSegment = candidatesByNum[0];
@@ -349,7 +346,7 @@ export function verifyCitationsAgainstPromptContext(
         }
         let bestScore = 0;
         for (const act of allActs.values()) {
-          const sc = scoreActHintMatch(actHint || searchWindow, act);
+          const sc = actHint ? scoreActHintMatch(actHint, act) : 0;
           if (sc > bestScore) {
             bestScore = sc;
             restrictToAct = act.actId;
@@ -361,7 +358,7 @@ export function verifyCitationsAgainstPromptContext(
         (seg) =>
           (!restrictToAct || seg.actId === restrictToAct) &&
           !(hasExplicitActName && !restrictToAct) &&
-          articleMatchesExactOrSub(seg.articleNumber, articleNum),
+          articleMatchesExact(seg.articleNumber, articleNum),
       );
       if (existsInBase) {
         status = 'not_in_prompt';
@@ -377,7 +374,7 @@ export function verifyCitationsAgainstPromptContext(
     }
 
     const dedupeKey = matchedSegment
-      ? `found:${matchedSegment.actId}:${normalizeArtDigits(matchedSegment.articleNumber)}`
+      ? `found:${matchedSegment.actId}:${normalizeArtDigits(matchedSegment.articleNumber)}:${clausePrefix.toLowerCase()}`
       : `missing:${articleNum}:${actHint.toLowerCase()}`;
 
     const ref: VerifiedCitationRef = {
@@ -387,6 +384,7 @@ export function verifyCitationsAgainstPromptContext(
       clauseHint: clausePrefix || undefined,
       actHint: actHint || undefined,
       found,
+      matchedActId: matchedSegment?.actId,
       matchedActTitle: matchedSegment?.actTitle,
       matchedShortCode: matchedSegment?.shortCode,
       matchedArticleLabel: matchedSegment?.articleNumber,

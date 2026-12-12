@@ -542,6 +542,7 @@ ${safeExtraNotes}`,
     const profile = resolveGenerationProfile(mode, query);
     consumeUserDailyRequest(accessCheck.uid, { isOwner });
 
+    let compactContextResultForResponse: ReturnType<typeof buildLegalContext> | null = null;
     const buildCompactPrompt = (maxInputTokens: number) => {
       const totalCharBudget = Math.floor(maxInputTokens * 2.1);
       const fixedChars =
@@ -559,6 +560,7 @@ ${safeExtraNotes}`,
           plannerHints,
         },
       );
+      compactContextResultForResponse = compactContext;
       return {
         system: systemInstruction,
         prompt: buildAnalyzeUserPrompt({
@@ -652,9 +654,12 @@ ${safeExtraNotes}`,
       `[LLM usage] route=/api/analyze user=${accessCheck.email} mode=${mode} structured=${structuredUsed} provider=${llmResult.meta.provider} model=${llmResult.meta.model} input=${llmResult.usage.promptTokens} cached=${llmResult.usage.cachedTokens} output=${llmResult.usage.candidatesTokens} total=${llmResult.usage.totalTokens}`,
     );
 
+    const citationContextResult = llmResult.meta.compacted && compactContextResultForResponse
+      ? compactContextResultForResponse
+      : contextResult;
     const finalized = await finalizeAnswerCitations({
       text: rawText,
-      contextResult,
+      contextResult: citationContextResult,
       chamberActs,
       includeArchived: Boolean(includeArchived),
       system: systemInstruction,
@@ -711,15 +716,15 @@ ${safeExtraNotes}`,
         warning: isOwner ? llmResult.meta.warning : undefined,
       },
       contextMeta: {
-        usedFullCorpus: contextResult.usedFullCorpus,
-        includedActTitles: contextResult.includedActTitles,
-        matchedRefs: contextResult.matchedRefs,
-        warnings: contextResult.warnings,
-        totalCorpusChars: contextResult.totalCorpusChars,
-        readingMode: contextResult.mode,
-        totalArticles: contextResult.totalArticles,
-        includedArticleCount: contextResult.includedArticleCount,
-        omitted: contextResult.omitted,
+        usedFullCorpus: citationContextResult.usedFullCorpus,
+        includedActTitles: citationContextResult.includedActTitles,
+        matchedRefs: citationContextResult.matchedRefs,
+        warnings: citationContextResult.warnings,
+        totalCorpusChars: citationContextResult.totalCorpusChars,
+        readingMode: citationContextResult.mode,
+        totalArticles: citationContextResult.totalArticles,
+        includedArticleCount: citationContextResult.includedArticleCount,
+        omitted: citationContextResult.omitted,
       },
     });
   } catch (err) {
@@ -939,10 +944,10 @@ function buildHeavyResponsePayload(
       matchedRefs: contextResult.matchedRefs,
       warnings: contextResult.warnings,
       totalCorpusChars: contextResult.totalCorpusChars,
-        readingMode: contextResult.mode,
-        totalArticles: contextResult.totalArticles,
-        includedArticleCount: contextResult.includedArticleCount,
-        omitted: contextResult.omitted,
+      readingMode: contextResult.mode,
+      totalArticles: contextResult.totalArticles,
+      includedArticleCount: contextResult.includedArticleCount,
+      omitted: contextResult.omitted,
     },
   };
 }
@@ -1183,7 +1188,7 @@ async function finalizeAnswerCitations(args: {
       allSegments,
       system: args.system,
       enabled: true,
-      run: ({ system, prompt }) =>
+      run: ({ system, prompt, compactPromptBuilder }) =>
         generateWithRouter({
           system,
           prompt,
@@ -1192,6 +1197,7 @@ async function finalizeAnswerCitations(args: {
           temperature: 0.1,
           tier: 'main',
           allowExternal: args.allowExternal,
+          compactPromptBuilder,
         }),
     });
 
@@ -1242,10 +1248,10 @@ async function finalizeAnswerCitations(args: {
 
 function extractFollowupSpecificExcerpts(question: string, acts: LawAct[]): string {
   const mentionedNumbers = new Set<string>();
-  const artRegex = /(?:ст\.?|статья|статье|статью|статьи|article)\s*([0-9]+(?:\.[0-9]+)*)/gi;
+  const artRegex = /(?:ст\.?|статья|статье|статью|статьи|article)\s*([0-9]+(?:\.[0-9]+)*)|(?:п\.|пункт[аеу]?)\s*([0-9]+\.\d+(?:\.\d+)*)\b(?!\s*ч\.)/gi;
   let m: RegExpExecArray | null;
   while ((m = artRegex.exec(question)) !== null) {
-    mentionedNumbers.add(m[1]);
+    mentionedNumbers.add(m[1] || m[2]);
   }
   if (mentionedNumbers.size === 0) return '';
 
@@ -1388,6 +1394,7 @@ ${safeExtraNotes}`,
 
     const abortController = initSseResponse(res);
 
+    let compactContextResultForResponse: ReturnType<typeof buildLegalContext> | null = null;
     const buildCompactPrompt = (maxInputTokens: number) => {
       const totalCharBudget = Math.floor(maxInputTokens * 2.1);
       const fixedChars =
@@ -1403,6 +1410,7 @@ ${safeExtraNotes}`,
           plannerHints,
         },
       );
+      compactContextResultForResponse = compactContext;
       return {
         system: systemInstruction,
         prompt: buildAnalyzeUserPrompt({
@@ -1525,10 +1533,13 @@ ${safeExtraNotes}`,
 
       let finalDisplayText = rawText || lastRendered;
       let verifiedCitations: VerifiedCitationRef[] = [];
+      const citationContextResult = llmResult.meta.compacted && compactContextResultForResponse
+        ? compactContextResultForResponse
+        : contextResult;
       if (finalDisplayText) {
         const finalized = await finalizeAnswerCitations({
           text: finalDisplayText,
-          contextResult,
+          contextResult: citationContextResult,
           chamberActs,
           includeArchived: Boolean(includeArchived),
           system: systemInstruction,
@@ -1593,15 +1604,15 @@ ${safeExtraNotes}`,
           warning: isOwner ? llmResult.meta.warning : undefined,
         },
         contextMeta: {
-          usedFullCorpus: contextResult.usedFullCorpus,
-          includedActTitles: contextResult.includedActTitles,
-          matchedRefs: contextResult.matchedRefs,
-          warnings: contextResult.warnings,
-          totalCorpusChars: contextResult.totalCorpusChars,
-        readingMode: contextResult.mode,
-        totalArticles: contextResult.totalArticles,
-        includedArticleCount: contextResult.includedArticleCount,
-        omitted: contextResult.omitted,
+          usedFullCorpus: citationContextResult.usedFullCorpus,
+          includedActTitles: citationContextResult.includedActTitles,
+          matchedRefs: citationContextResult.matchedRefs,
+          warnings: citationContextResult.warnings,
+          totalCorpusChars: citationContextResult.totalCorpusChars,
+        readingMode: citationContextResult.mode,
+        totalArticles: citationContextResult.totalArticles,
+        includedArticleCount: citationContextResult.includedArticleCount,
+        omitted: citationContextResult.omitted,
         },
       });
       res.end();
@@ -1747,8 +1758,12 @@ app.post('/api/followup-stream', async (req, res) => {
 
       const finalText = (llmResult.text || lastText).trim();
       const allSegments = flattenActsToSegments(chamberActs, Boolean(includeArchived));
+      // В контекст уточнения реально попали только выдержки, выбранные по текущему вопросу.
+      const passedSegments = allSegments.filter((segment) =>
+        Boolean(segment.content) && mentionedExcerpts.includes(segment.content),
+      );
       const verifiedCitations = finalText
-        ? verifyCitationsAgainstPromptContext(finalText, allSegments)
+        ? verifyCitationsAgainstPromptContext(finalText, passedSegments, { allArticles: allSegments })
         : [];
 
       console.log(
@@ -2089,11 +2104,13 @@ app.post('/api/verify-citations', async (req, res) => {
           articleNumber: art.articleNumber,
           heading: art.heading,
           content: art.content,
+          repealed: art.repealed,
+          parts: art.parts,
         });
       }
     }
 
-    const citedRefs = verifyCitationsAgainstPromptContext(answerText, allSegments);
+    const citedRefs = verifyCitationsAgainstPromptContext(answerText, allSegments, { allArticles: allSegments });
     const foundWithText = citedRefs.filter((c) => c.found && c.matchedContent);
 
     if (foundWithText.length === 0) {
