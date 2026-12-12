@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
 import {
   buildLegalContext,
+  isValidIsoLegalDate,
+  selectActsForIncidentDate,
   type PlannerHints,
   parseReadingMode,
   READING_MODE_CHARS,
@@ -1205,6 +1207,10 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
     || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200
     || typeof body.shortCode !== 'string' || body.shortCode.length > 40
     || typeof body.editionDate !== 'string' || body.editionDate.length > 60
+    || (body.effectiveFrom !== undefined && body.effectiveFrom !== '' && !isValidIsoLegalDate(body.effectiveFrom))
+    || (body.effectiveTo !== undefined && body.effectiveTo !== '' && !isValidIsoLegalDate(body.effectiveTo))
+    || (Boolean(body.effectiveTo) && !body.effectiveFrom)
+    || (Boolean(body.effectiveFrom && body.effectiveTo) && String(body.effectiveTo) < String(body.effectiveFrom))
     || !Number.isInteger(hierarchyLevel) || hierarchyLevel < 1 || hierarchyLevel > 8
     || !['active', 'archived', 'unverified'].includes(body.editionStatus)
     || !fullText || fullText.length > 3_000_000) {
@@ -1234,6 +1240,8 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
       shortCode: body.shortCode.trim().slice(0, 40),
       hierarchyLevel,
       editionDate: (body.editionDate.trim() || 'Не указана').slice(0, 60),
+      effectiveFrom: body.effectiveFrom || null,
+      effectiveTo: body.effectiveTo || null,
       editionStatus: body.editionStatus,
       articleCount: articles.length,
       charCount: fullText.length,
@@ -1266,7 +1274,10 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
     invalidateChamberActsCache(chamberId);
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ act: {
-      id: actId, ...metadata, fullText, articles,
+      id: actId, ...metadata,
+      effectiveFrom: body.effectiveFrom || undefined,
+      effectiveTo: body.effectiveTo || undefined,
+      fullText, articles,
       createdAtMs: timestampToMillis(metadata.createdAt), updatedAtMs: now.getTime(),
     } });
   } catch (error) {
