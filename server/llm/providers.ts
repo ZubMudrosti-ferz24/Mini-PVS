@@ -173,6 +173,7 @@ export async function callGeminiProvider(params: {
   temperature?: number;
   responseMimeType?: string;
   responseSchema?: unknown;
+  signal?: AbortSignal;
 }): Promise<ProviderCallResult> {
   const ai = new GoogleGenAI({
     apiKey: params.apiKey,
@@ -208,6 +209,9 @@ export async function callGeminiProvider(params: {
   }
   if (params.responseSchema) {
     config.responseSchema = params.responseSchema as NonNullable<typeof config.responseSchema>;
+  }
+  if (params.signal) {
+    config.abortSignal = params.signal;
   }
 
   const response = await ai.models.generateContent({
@@ -463,6 +467,7 @@ export async function callOpenAiCompatibleProvider(
     maxOutputTokens?: number;
     temperature?: number;
     timeoutMs?: number;
+    signal?: AbortSignal;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ProviderCallResult> {
@@ -472,7 +477,8 @@ export async function callOpenAiCompatibleProvider(
     prompt,
     maxOutputTokens,
     temperature = 0.2,
-    timeoutMs = isNvidiaNemotronSlot(slot) ? 120_000 : 45_000,
+    timeoutMs = isNvidiaNemotronSlot(slot) ? 120_000 : 90_000,
+    signal,
   } = params;
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
@@ -493,6 +499,9 @@ export async function callOpenAiCompatibleProvider(
   }
 
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
   let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -500,9 +509,9 @@ export async function callOpenAiCompatibleProvider(
       Authorization: `Bearer ${slot.apiKey}`,
     },
     body: JSON.stringify(body),
-    signal: timeoutSignal,
+    signal: combinedSignal,
   });
-  response = await resolveNvidiaPendingResponse(response, slot, timeoutSignal, fetchImpl);
+  response = await resolveNvidiaPendingResponse(response, slot, combinedSignal, fetchImpl);
 
   if (!response.ok) {
     let errDetail = `HTTP ${response.status}`;
