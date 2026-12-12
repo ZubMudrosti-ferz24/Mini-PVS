@@ -720,3 +720,46 @@ test('testExternalSlotConnection uses chat completions POST for Cloudflare Worke
   assert.equal(capturedBody.model, cloudflareSlot.model);
   assert.equal(capturedBody.max_tokens, 5);
 });
+
+test('generateWithRouter forwards AbortSignal to non-streaming provider and stops before fallback when already aborted', async () => {
+  clearQuarantine();
+  const controller = new AbortController();
+  let receivedSignal: AbortSignal | undefined;
+  const cfg = makeTestConfig({ externalSlots: [] });
+  const result = await generateWithRouter(
+    { prompt: 'Проверка отменяемости', tier: 'main', signal: controller.signal },
+    {
+      config: cfg,
+      callGemini: async (params) => {
+        receivedSignal = params.signal;
+        return {
+          text: 'Ответ',
+          usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 },
+        };
+      },
+    },
+  );
+  assert.equal(receivedSignal, controller.signal);
+  assert.equal(result.text, 'Ответ');
+
+  const aborted = new AbortController();
+  aborted.abort();
+  let providerCalled = false;
+  await assert.rejects(
+    () => generateWithRouter(
+      { prompt: 'Не должно запускаться', tier: 'main', signal: aborted.signal },
+      {
+        config: cfg,
+        callGemini: async () => {
+          providerCalled = true;
+          return {
+            text: 'Неожиданный ответ',
+            usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 },
+          };
+        },
+      },
+    ),
+    (error: unknown) => error instanceof DOMException && error.name === 'AbortError',
+  );
+  assert.equal(providerCalled, false);
+});
