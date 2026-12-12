@@ -86,7 +86,7 @@ export async function runHeavyModeOrchestration(
     if (!summarizeCitationProblems) return '';
     const summary = summarizeCitationProblems(text).trim();
     return summary
-      ? `ПРОВЕРКА ССЫЛОК (${label}) КОДОМ ПО БАЗЕ: следующие ссылки НЕ подтверждены текстом статей. Не опирайся на них, а в мотивировке прямо укажи, что отклоняешь их и почему:\n${summary}`
+      ? `ПРОВЕРКА ССЫЛОК (${label}) КОДОМ ПО БАЗЕ: следующие ссылки НЕ подтверждены текстом статей. Пометь их UNVERIFIED_SOURCE. Это само по себе НЕ доказывает ложность тезиса стороны и НЕ означает автоматическую правоту оппонента. Не используй непроверенную цитату как установленный текст нормы: запроси добор источника либо сформулируй вывод условно. Не признавай автоматически правоту другой стороны:\n${summary}`
       : `ПРОВЕРКА ССЫЛОК (${label}) КОДОМ ПО БАЗЕ: замечаний нет.`;
   };
 
@@ -275,6 +275,8 @@ export async function runHeavyModeOrchestration(
       `ФИНАЛЬНОЕ ЗАКЛЮЧЕНИЕ ОТВЕТЧИКА (РАУНД 3):\n${clipStageText(defense3.text, 12_000)}`,
       citationReport('истец', prosecutor3.text),
       citationReport('ответчик', defense3.text),
+      citationReport('истец', prosecutor3.text),
+      citationReport('ответчик', defense3.text),
       `КОНСПЕКТ РАННИХ РАУНДОВ ПРЕНИЙ (РАУНД 1 И 2 — ДЛЯ ОЦЕНКИ ЭВОЛЮЦИИ ДОВОДОВ):\nИстец (раунд 1): ${clipStageText(prosecutor1.text, 2500)}\nОтветчик (раунд 1): ${clipStageText(defense1.text, 2500)}\nИстец (раунд 2): ${clipStageText(prosecutor2.text, 2500)}\nОтветчик (раунд 2): ${clipStageText(defense2.text, 2500)}`,
       externalDraft
         ? `ДОПОЛНИТЕЛЬНЫЙ ПРОЕКТ/МАТЕРИАЛ ДРУГОЙ МОДЕЛИ (проверь критически, не считай достоверным):\n${externalDraft}`
@@ -299,6 +301,8 @@ export async function runHeavyModeOrchestration(
       commonCase,
       `ФИНАЛЬНОЕ ЗАКЛЮЧЕНИЕ ИСТЦА (РАУНД 3):\n${clipStageText(prosecutor3.text, 10_000)}`,
       `ФИНАЛЬНОЕ ЗАКЛЮЧЕНИЕ ОТВЕТЧИКА (РАУНД 3):\n${clipStageText(defense3.text, 10_000)}`,
+      citationReport('истец', prosecutor3.text),
+      citationReport('ответчик', defense3.text),
       citationReport('истец', prosecutor3.text),
       citationReport('ответчик', defense3.text),
       `ЧЕРНОВИК ТЕЗИСНОГО РАЗБОРА СУДЬИ (ШАГ 1):\n${clipStageText(judge1.text, 14_000)}`,

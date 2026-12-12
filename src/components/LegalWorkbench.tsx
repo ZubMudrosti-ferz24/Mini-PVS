@@ -576,6 +576,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           answerText: targetText,
           writerProvider: writerProvider || '',
           isAutoStrict,
+          includeArchived,
         }),
       });
       const data = await response.json();
