@@ -190,11 +190,15 @@ test('NVIDIA Nemotron slot enables provider-side reasoning without changing othe
 
   let streamBody: Record<string, unknown> = {};
   const sse = [
-    'data: {"choices":[{"delta":{"content":"Проверенный ответ."}}]}',
+    'data: {"choices":[{"delta":{"content":"Проверенный ответ."},"finish_reason":null}]}',
+    '',
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+    '',
+    'data: {"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":45,"total_tokens":168}}',
     '',
     'data: [DONE]',
     '',
-  ].join('\n');
+  ].join('\\n');
   const streamFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     streamBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
     return new Response(sse, {
@@ -209,6 +213,9 @@ test('NVIDIA Nemotron slot enables provider-side reasoning without changing othe
     maxOutputTokens: 2000,
   }, streamFetch);
   assert.equal(streamed.text, 'Проверенный ответ.');
+  assert.equal(streamed.usage.promptTokens, 123);
+  assert.equal(streamed.usage.candidatesTokens, 45);
+  assert.equal(streamed.usage.totalTokens, 168);
   assert.equal(streamBody.reasoning_effort, 'none');
   assert.deepEqual(streamBody.stream_options, { include_usage: true });
   assert.equal(streamBody.stream, true);
