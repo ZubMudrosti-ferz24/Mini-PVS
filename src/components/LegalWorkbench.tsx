@@ -41,10 +41,6 @@ import {
   exportAnalysisToPdf,
 } from '../utils/documentExport';
 import {
-  estimateContextWindowPercent,
-  formatCompactTokens,
-} from '../utils/usageFormat';
-import {
   computeInspectionHealthStatus,
   type InspectionHealthTone,
 } from '../utils/inspectionStatus';
@@ -344,11 +340,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const activeActsCount = acts.filter((a) => a.editionStatus !== 'archived').length;
   const totalArticles = acts.reduce((sum, a) => sum + a.articleCount, 0);
   const hasCustomCharter = charter.mode !== 'default' && charter.content.trim().length > 0;
-  const contextEstimate = estimateContextWindowPercent({
-    queryChars: query.length,
-    extraNotesChars: extraNotes.length,
-    mode,
-  });
 
   const guardUsageBeforeAction = (label: string, action: () => void): boolean => {
     if (!usageSummary) {
@@ -1530,29 +1521,39 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               )}
             </div>
 
-            {/* Context window meter for current query */}
-            <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2A2A33] space-y-1.5 text-xs">
+            {/* Actual token usage returned by the model provider */}
+            <div
+              className="p-2.5 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2A2A33] space-y-2 text-xs"
+              aria-live="polite"
+              aria-label="Фактический расход токенов"
+            >
               <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-[#A1A1AA]">
-                <span>Окно модели для запроса:</span>
-                <span className="font-mono-tabular font-medium text-slate-900 dark:text-white">
-                  ~{contextEstimate.contextPercent}% (~{formatCompactTokens(contextEstimate.estimatedTokens)} из {formatCompactTokens(contextEstimate.windowTokens)} ток.)
+                <span className="font-medium">Фактически затраченные ресурсы:</span>
+                <span className="font-medium text-slate-900 dark:text-white">
+                  {loading ? 'в процессе' : llmUsage ? 'по ответу модели' : 'нет данных'}
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-[#272730] overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-200 ${
-                    contextEstimate.contextPercent >= 70
-                      ? 'bg-red-600 dark:bg-red-500'
-                      : contextEstimate.contextPercent >= 30
-                      ? 'bg-amber-500 dark:bg-amber-400'
-                      : 'bg-emerald-600 dark:bg-emerald-500'
-                  }`}
-                  style={{ width: `${Math.max(2, Math.min(100, contextEstimate.contextPercent))}%` }}
-                />
-              </div>
-              {(contextEstimate.contextPercent >= 70 || query.length + extraNotes.length >= 25_000) && (
-                <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
-                  Большой объём запроса — при переключении на внешнюю резервную модель контекст будет автоматически сокращён.
+              {llmUsage && llmUsage.totalTokens > 0 ? (
+                <>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono-tabular">
+                    <div className="text-slate-500 dark:text-[#9CA3AF]">Вход:</div>
+                    <div className="text-right text-slate-900 dark:text-white">{llmUsage.promptTokens.toLocaleString('ru-RU')}</div>
+                    <div className="text-slate-500 dark:text-[#9CA3AF]">Из кэша:</div>
+                    <div className="text-right text-slate-900 dark:text-white">{llmUsage.cachedTokens.toLocaleString('ru-RU')}</div>
+                    <div className="text-slate-500 dark:text-[#9CA3AF]">Выход:</div>
+                    <div className="text-right text-slate-900 dark:text-white">{llmUsage.candidatesTokens.toLocaleString('ru-RU')}</div>
+                    <div className="font-semibold text-slate-700 dark:text-[#D4D4D8]">Всего:</div>
+                    <div className="text-right font-semibold text-slate-900 dark:text-white">{llmUsage.totalTokens.toLocaleString('ru-RU')}</div>
+                  </div>
+                  <p className="text-[11px] leading-snug text-slate-500 dark:text-[#9CA3AF]">
+                    Значения получены от провайдера после завершения запроса; приблизительная оценка до запуска не используется.
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] leading-snug text-slate-500 dark:text-[#9CA3AF]">
+                  {loading
+                    ? 'Анализ выполняется. Фактическая статистика появится после ответа модели.'
+                    : 'Статистика появится здесь после завершённого анализа. Для ранее сохранённых дел данные о расходе не сохранялись.'}
                 </p>
               )}
             </div>
@@ -2208,12 +2209,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                         </span>
                       </>
                     )}
-                  </div>
-                )}
-
-                {llmUsage && (
-                  <div className="font-mono-tabular text-slate-500 dark:text-[#9CA3AF]">
-                    Токены: вход {llmUsage.promptTokens} (из кэша {llmUsage.cachedTokens}), выход {llmUsage.candidatesTokens}
                   </div>
                 )}
 
