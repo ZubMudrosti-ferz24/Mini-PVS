@@ -83,7 +83,7 @@ import {
 } from './server/usageTracker';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalParser';
-import { splitDebateOutput } from './src/utils/debateFormat';
+import { DEBATE_ROUNDS_MARKER, splitDebateOutput } from './src/utils/debateFormat';
 import { hasSameLegalTextIntegrity } from './src/utils/legalTextIntegrity';
 import { createEmptyPermissions, createFullOwnerPermissions, normalizePermissions } from './src/utils/permissions';
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
@@ -2149,7 +2149,13 @@ async function finalizeAnswerCitations(args: {
   onProgress?: (label: string) => void;
 }): Promise<{ text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string }> {
   const allSegments = flattenActsToSegments(args.chamberActs, args.includeArchived);
-  const verified = verifyCitationsAgainstPromptContext(args.text, args.contextResult.selectedArticles, {
+  // In debate mode, verify and repair only the judge's final answer. Earlier rounds
+  // are retained as supporting history but must not contaminate the final citation status.
+  const { mainContent, roundsContent } = splitDebateOutput(args.text);
+  const answerText = mainContent || args.text;
+  const reattachRounds = (finalText: string) =>
+    roundsContent ? `${finalText}\n\n${DEBATE_ROUNDS_MARKER}\n${roundsContent}` : finalText;
+  const verified = verifyCitationsAgainstPromptContext(answerText, args.contextResult.selectedArticles, {
     allArticles: allSegments,
   });
   if (!args.allowRepair || !isAutoRepairEnabled() || verified.every((v) => !isProblemCitation(v))) {
@@ -2159,7 +2165,7 @@ async function finalizeAnswerCitations(args: {
   args.onProgress?.('Проверяю ссылки на нормы и исправляю найденные ошибки…');
   try {
     const outcome = await repairCitationsIfNeeded({
-      text: args.text,
+      text: answerText,
       verified,
       selectedArticles: args.contextResult.selectedArticles,
       allSegments,
@@ -2211,7 +2217,7 @@ async function finalizeAnswerCitations(args: {
     }
     if (outcome.repaired) {
       return {
-        text: outcome.text,
+        text: reattachRounds(outcome.text),
         verifiedCitations: outcome.verified,
         repairNote: `Ссылки на нормы автоматически исправлены: проблем ${outcome.problemsBefore} → ${outcome.problemsAfter}.`,
       };
