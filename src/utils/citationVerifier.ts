@@ -271,7 +271,7 @@ export function verifyCitationsAgainstPromptContext(
 
     if (!matchedSegment && !hasExplicitActName) {
       const candidatesByNum = passedArticles.filter((seg) =>
-        articleMatchesExactOrSub(seg.articleNumber, articleNum),
+        articleMatchesExact(seg.articleNumber, articleNum),
       );
       if (candidatesByNum.length === 1) {
         matchedSegment = candidatesByNum[0];
@@ -358,7 +358,7 @@ export function verifyCitationsAgainstPromptContext(
         (seg) =>
           (!restrictToAct || seg.actId === restrictToAct) &&
           !(hasExplicitActName && !restrictToAct) &&
-          articleMatchesExactOrSub(seg.articleNumber, articleNum),
+          articleMatchesExact(seg.articleNumber, articleNum),
       );
       if (existsInBase) {
         status = 'not_in_prompt';
