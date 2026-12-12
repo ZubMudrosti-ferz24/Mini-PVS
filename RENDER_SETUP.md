@@ -47,3 +47,21 @@ Do not change the production Render branch, deploy this branch to production, or
 The session-aware server retains `/api/heavy-mode` and `/api/heavy-mode-stream` and the existing LLM provider router. Cloudflare remains optional and is eligible only when the chamber-level `allowExternalAi` setting permits it. Preserve the current model-priority variables unless provider behavior is intentionally being changed.
 
 Render Free may sleep while idle. The first request after inactivity can take longer; the client should show a reconnecting state rather than a blank screen.
+
+
+## Legal reading and citation verification
+
+The legal-analysis pipeline supports the following optional environment variables:
+
+```env
+LEGAL_READING_MODE=balanced   # economy / balanced / max
+LEGAL_CONTEXT_MAX_CHARS=      # optional exact limit: 15000..400000
+LEGAL_PLANNER=1               # 0 disables article planning
+LEGAL_AUTO_REPAIR=1           # 0 disables the single citation-repair pass
+```
+
+When the full legislation corpus fits the configured budget, the complete corpus is sent. Otherwise, the retriever selects relevant provisions and includes a table of contents. The planner may suggest additional provisions from that table of contents; deterministic retrieval and citation checks remain authoritative.
+
+The server verifies cited article numbers, parts, points, and verbatim quotations against the legal text actually supplied to the model. If a citation is invalid, one bounded repair attempt may run. If a request cannot be safely compacted to fit a provider input limit, the repair attempt is skipped rather than truncating the original answer.
+
+The default main-model priority is Gemini 3.8 Flash, then Cloudflare, then Gemini 3.5 Flash Lite. External-provider eligibility remains controlled by the chamber-level `allowExternalAi` setting.
