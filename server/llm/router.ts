@@ -317,30 +317,39 @@ export async function generateWithRouter(
     for (let attemptIdx = 0; attemptIdx < totalAttemptsForStep; attemptIdx++) {
       attempted.push(`${step.providerLabel}:${step.model}`);
       try {
-        const result =
-          step.providerType === 'openai-compatible' && step.slot
-            ? await callOpenAi({
-                slot: step.slot,
-                system: systemToSend,
-                prompt: promptToSend,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-                timeoutMs: params.timeoutMs,
-                responseMimeType: params.responseMimeType,
-                signal: params.signal,
-              })
-            : await callGemini({
-                apiKey: step.apiKey || '',
-                model: step.model,
-                system: systemToSend,
-                prompt: promptToSend,
-                thinking: params.thinking,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-                responseMimeType: params.responseMimeType,
-                responseSchema: params.responseSchema,
-                signal: params.signal,
-              });
+        const releaseSlot = step.slot
+          ? await acquireSlotSemaphore(`external-slot:${step.slot.slot}`, step.slot.maxConcurrentRequests ?? 2, params.signal)
+          : undefined;
+        let result;
+        try {
+          result = await (
+            step.providerType === 'openai-compatible' && step.slot
+              ? callOpenAi({
+                  slot: step.slot,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  timeoutMs: params.timeoutMs,
+                  responseMimeType: params.responseMimeType,
+                  signal: params.signal,
+                })
+              : callGemini({
+                  apiKey: step.apiKey || '',
+                  model: step.model,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  thinking: params.thinking,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  responseMimeType: params.responseMimeType,
+                  responseSchema: params.responseSchema,
+                  signal: params.signal,
+                })
+          );
+        } finally {
+          releaseSlot?.();
+        }
 
         const isPrimaryCandidate =
           step.providerType === primaryCandidate.providerType &&
@@ -545,31 +554,40 @@ export async function generateStreamWithRouter(
           callbacks.onChunk(full, delta);
         };
 
-        const result =
-          step.providerType === 'openai-compatible' && step.slot
-            ? await callOpenAiStream({
-                slot: step.slot,
-                system: systemToSend,
-                prompt: promptToSend,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-                responseMimeType: params.responseMimeType,
-                signal: params.signal,
-                onText,
-              })
-            : await callGeminiStream({
-                apiKey: step.apiKey || '',
-                model: step.model,
-                system: systemToSend,
-                prompt: promptToSend,
-                thinking: params.thinking,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-                responseMimeType: params.responseMimeType,
-                responseSchema: params.responseSchema,
-                signal: params.signal,
-                onText,
-              });
+        const releaseSlot = step.slot
+          ? await acquireSlotSemaphore(`external-slot:${step.slot.slot}`, step.slot.maxConcurrentRequests ?? 2, params.signal)
+          : undefined;
+        let result;
+        try {
+          result = await (
+            step.providerType === 'openai-compatible' && step.slot
+              ? callOpenAiStream({
+                  slot: step.slot,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  responseMimeType: params.responseMimeType,
+                  signal: params.signal,
+                  onText,
+                })
+              : callGeminiStream({
+                  apiKey: step.apiKey || '',
+                  model: step.model,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  thinking: params.thinking,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  responseMimeType: params.responseMimeType,
+                  responseSchema: params.responseSchema,
+                  signal: params.signal,
+                  onText,
+                })
+          );
+        } finally {
+          releaseSlot?.();
+        }
 
         return {
           text: result.text,
