@@ -188,7 +188,7 @@ test('streaming OpenAI-compatible provider requests JSON mode and retries unsupp
     '',
     'data: [DONE]',
     '',
-  ].join('\\n');
+  ].join('\n');
   const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
     bodies.push(body);
