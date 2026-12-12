@@ -1113,7 +1113,7 @@ test('streaming JSON mode retries 422 gateway validation errors and JSON-wording
       '',
       'data: [DONE]',
       '',
-    ].join('\\n');
+    ].join('\n');
     const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
       attempts += 1;
       if (attempts === 1) return new Response(JSON.stringify({ detail: message }), { status: 422 });
