@@ -397,7 +397,7 @@ export async function callOpenAiCompatibleProvider(
     prompt,
     maxOutputTokens,
     temperature = 0.2,
-    timeoutMs = 45_000,
+    timeoutMs = isNvidiaNemotronSlot(slot) ? 120_000 : 45_000,
   } = params;
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
@@ -410,7 +410,7 @@ export async function callOpenAiCompatibleProvider(
     messages,
     temperature,
     ...(isNvidiaNemotronSlot(slot)
-      ? { chat_template_kwargs: { enable_thinking: true } }
+      ? { reasoning_effort: 'low' }
       : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
@@ -524,7 +524,7 @@ export async function callOpenAiStreamProvider(
   // Cloudflare Workers AI can take longer to produce its first token on large legal prompts.
   // Keep a bounded provider timeout while preserving the caller's AbortSignal for user Stop.
   const effectiveTimeoutMs =
-    timeoutMs ?? (slot.baseUrl.toLowerCase().includes('cloudflare') ? 150_000 : 55_000);
+    timeoutMs ?? (isNvidiaNemotronSlot(slot) ? 120_000 : slot.baseUrl.toLowerCase().includes('cloudflare') ? 150_000 : 55_000);
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
     messages.push({ role: 'system', content: system });
@@ -537,7 +537,7 @@ export async function callOpenAiStreamProvider(
     temperature,
     stream: true,
     ...(isNvidiaNemotronSlot(slot)
-      ? { chat_template_kwargs: { enable_thinking: true } }
+      ? { reasoning_effort: 'low' }
       : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
