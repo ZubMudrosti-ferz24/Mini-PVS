@@ -162,12 +162,14 @@ test('temporal selection chooses the edition effective on the event date, includ
     ...makeAct('pc-old', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Старая редакция нормы.'),
     editionStatus: 'archived' as const,
     effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
     effectiveTo: '2026-10-31',
   };
   const currentEdition = {
     ...makeAct('pc-new', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Новая редакция нормы.'),
     editionDate: '2026-11-01',
     effectiveFrom: '2026-11-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
   };
   const selected = selectActsForIncidentDate([oldEdition, currentEdition], '2026-10-15');
   assert.deepEqual(selected.acts.map((act) => act.id), ['pc-old']);
@@ -185,11 +187,13 @@ test('temporal selection excludes overlapping editions instead of guessing', () 
   const first = {
     ...makeAct('law-a', 'Закон SA', 'Закон', 3, 'Статья 1. Первый текст.'),
     effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
     effectiveTo: '2026-12-31',
   };
   const second = {
     ...makeAct('law-b', 'Закон SA', 'Закон', 3, 'Статья 1. Второй текст.'),
     effectiveFrom: '2026-06-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
   };
   const selected = selectActsForIncidentDate([first, second], '2026-07-01');
   assert.deepEqual(selected.acts, []);
@@ -206,10 +210,12 @@ test('temporal edition groups do not merge distinct acts that share a generic sh
   const first = {
     ...makeAct('law-1', 'Закон SA', 'Закон о труде', 3, 'Статья 1. Трудовая норма.'),
     effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
   };
   const second = {
     ...makeAct('law-2', 'Закон SA', 'Закон о транспорте', 3, 'Статья 1. Транспортная норма.'),
     effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
   };
   const selected = selectActsForIncidentDate([first, second], '2026-05-01');
   assert.deepEqual(selected.acts.map((act) => act.id).sort(), ['law-1', 'law-2']);
@@ -220,11 +226,13 @@ test('buildLegalContext applies only the edition effective on the supplied incid
     ...makeAct('pc-old-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. СТАРЫЙ ТЕКСТ НОРМЫ.'),
     editionStatus: 'archived' as const,
     effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
     effectiveTo: '2026-10-31',
   };
   const currentEdition = {
     ...makeAct('pc-current-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. НОВЫЙ ТЕКСТ НОРМЫ.'),
     effectiveFrom: '2026-11-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
   };
   const result = buildLegalContext([oldEdition, currentEdition], 'ст. 1', {
     incidentDate: '2026-10-15',
