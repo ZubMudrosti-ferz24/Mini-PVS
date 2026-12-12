@@ -90,8 +90,10 @@ export function parsePlannerOutput(raw: string): PlannerHints | null {
       if (!item || typeof item !== 'object') continue;
       const it = item as Record<string, unknown>;
       const article = typeof it.article === 'string' ? it.article.replace(/^(?:ст\.?|статья)\s*/i, '').trim() : '';
-      if (!article || !/^\d/.test(article)) continue;
-      articles.push({ act: typeof it.act === 'string' ? it.act.trim() : undefined, article: article.toLowerCase() });
+      const act = typeof it.act === 'string' ? it.act.trim() : '';
+      // Без кода/названия акта одинаковые номера статей могут попасть из разных НПА.
+      if (!article || !/^\d/.test(article) || !act) continue;
+      articles.push({ act, article: article.toLowerCase() });
       if (articles.length >= 25) break;
     }
   }
