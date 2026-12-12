@@ -112,6 +112,8 @@ export interface LawAct {
   effectiveFrom?: string;
   /** Последний день действия редакции включительно (ISO YYYY-MM-DD); пусто — без установленной даты окончания. */
   effectiveTo?: string;
+  /** Указание на источник, подтверждающий даты действия редакции. */
+  effectiveSource?: string;
   editionStatus: EditionStatus;
   articleCount: number;
   charCount: number;
