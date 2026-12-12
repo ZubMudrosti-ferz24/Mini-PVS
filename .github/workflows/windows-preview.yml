@@ -1,0 +1,92 @@
+name: Windows desktop preview build
+
+on:
+  push:
+    branches:
+      - port/legal-audit-windows
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows preview installers
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Configure MSBuild
+        uses: microsoft/setup-msbuild@v2
+      - name: Test native secure storage validation
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features
+      - name: Install JavaScript dependencies
+        run: npm install --no-audit --no-fund --no-package-lock
+      - name: TypeScript check
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Validate desktop OAuth configuration
+        shell: pwsh
+        env:
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+          VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_SECRET)) {
+            throw "Repository secret GOOGLE_DESKTOP_CLIENT_SECRET is missing or empty."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:VITE_GOOGLE_DESKTOP_CLIENT_ID)) {
+            throw "Repository variable VITE_GOOGLE_DESKTOP_CLIENT_ID is missing or empty."
+          }
+          if ($env:VITE_GOOGLE_DESKTOP_CLIENT_ID -notlike '*.apps.googleusercontent.com') {
+            throw "VITE_GOOGLE_DESKTOP_CLIENT_ID does not look like a Google OAuth client ID."
+          }
+      - name: Prepare custom Windows app icon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check pillow
+          if ($LASTEXITCODE -ne 0) { throw "Could not install Pillow." }
+          $iconUrls = @(
+            'https://i.postimg.cc/6qx6Lq7R/Pvv5IOmf2Mk-Vrmw-YO-od-K97riu-Ai-Zdp13u-Nw-SJVi3t4u-NN8674VSEJj-TGSIKTa-UVt-YDE3Swg-Z7m-X8Nt1q-X5Rg.png',
+            'https://files.catbox.moe/4gq8ak.png'
+          )
+          $downloaded = $false
+          foreach ($url in $iconUrls) {
+            for ($attempt = 1; $attempt -le 4; $attempt++) {
+              & curl.exe --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 60 --user-agent "Mozilla/5.0 Mini-PVS-Windows-Builder" $url --output "mini-pvs-icon.png"
+              if ($LASTEXITCODE -eq 0 -and (Test-Path "mini-pvs-icon.png") -and (Get-Item "mini-pvs-icon.png").Length -gt 0) {
+                $downloaded = $true
+                break
+              }
+              Remove-Item "mini-pvs-icon.png" -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 2
+            }
+            if ($downloaded) { break }
+          }
+          if (-not $downloaded) { throw "Could not download the custom app icon." }
+          python -c "from PIL import Image; im=Image.open('mini-pvs-icon.png').convert('RGBA'); assert im.width == im.height, f'Icon must be square, got {im.size}'; im.save('src-tauri/icons/icon.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          if ($LASTEXITCODE -ne 0) { throw "Could not convert the custom app icon." }
+      - name: Build Windows installers
+        run: npm run tauri:build
+        env:
+          VITE_API_BASE_URL: https://mini-pvs-windows.onrender.com
+          VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.VITE_GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+      - name: Upload preview installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: mini-pvs-windows-preview-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
