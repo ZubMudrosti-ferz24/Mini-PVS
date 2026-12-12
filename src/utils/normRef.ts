@@ -52,7 +52,7 @@ function splitQuoteFragments(quote: string): string[] {
   return quote
     .split(/\[\s*\.{2,}\s*\]|\[\s*…\s*\]|…|\.{3,}/)
     .map((f) => f.trim())
-    .filter((f) => squashText(f).length >= 12);
+    .filter((f) => squashText(f).length >= 4);
 }
 
 /**
@@ -95,7 +95,7 @@ export interface ClauseHint {
 export function parseClauseHint(hint: string | undefined): ClauseHint {
   if (!hint) return {};
   const part = /(?:ч\.|част[ьи])\s*(\d+(?:\.\d+)*)/i.exec(hint);
-  const point = /(?:п\.|пункт[аеу]?|пп\.)\s*(\d+(?:\.\d+)*[а-яa-z]?)/i.exec(hint);
+  const point = /(?:п\.|пункт[аеу]?|пп\.)\s*(?:[«\"']\s*)?([а-яa-z]|\d+(?:\.\d+)*[а-яa-z]?)(?:\s*[»\"'])?/i.exec(hint);
   return {
     part: part ? part[1] : undefined,
     point: point ? point[1].toLowerCase() : undefined,
@@ -120,7 +120,8 @@ export function checkClauseInSegment(
       // «ч. 2.1» может быть записана как пункт «2.1» внутри другой части
       const asPoint = parts.some((p) => p.points.some((pt) => pt.label === hint.part));
       if (!asPoint) return 'no';
-      return 'yes';
+      // Номер части встретился как пункт; вложенный пункт без явной иерархии проверить нельзя.
+      return hint.point ? 'unknown' : 'yes';
     }
     if (hint.point) {
       if (part.points.length === 0) return 'unknown';
