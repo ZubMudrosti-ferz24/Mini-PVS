@@ -9,6 +9,7 @@ import {
 } from './index';
 import {
   callOpenAiCompatibleProvider,
+  callOpenAiStreamProvider,
   HttpStatusError,
   sanitizeTextForExternalProvider,
   stripThinkBlocks,
@@ -186,6 +187,30 @@ test('NVIDIA Nemotron slot enables provider-side reasoning without changing othe
   assert.equal(capturedBody.reasoning_effort, 'low');
   assert.equal('chat_template_kwargs' in capturedBody, false);
   assert.equal(capturedBody.model, nvidiaSlot.model);
+
+  let streamBody: Record<string, unknown> = {};
+  const sse = [
+    'data: {"choices":[{"delta":{"content":"Проверенный ответ."}}]}',
+    '',
+    'data: [DONE]',
+    '',
+  ].join('\\n');
+  const streamFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    streamBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(sse, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  }) as typeof fetch;
+  const streamed = await callOpenAiStreamProvider({
+    slot: nvidiaSlot,
+    system: 'Ты правовой аналитик.',
+    prompt: 'Проверь норму.',
+    maxOutputTokens: 2000,
+  }, streamFetch);
+  assert.equal(streamed.text, 'Проверенный ответ.');
+  assert.equal(streamBody.reasoning_effort, 'low');
+  assert.equal(streamBody.stream, true);
 });
 
 test('router retries twice on 503 transient failure before failing over to backup key', async () => {
