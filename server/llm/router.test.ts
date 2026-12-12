@@ -17,6 +17,7 @@ import {
 } from './providers';
 import {
   generateWithRouter,
+  generateStreamWithRouter,
   LlmClientFatalError,
   LlmExhaustedError,
 } from './router';
