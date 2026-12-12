@@ -413,8 +413,8 @@ async function resolveNvidiaPendingResponse(
   const base = new URL(slot.baseUrl);
   const location = response.headers.get('location');
   const pollUrl = location
-    ? new URL(location, `${base.origin}${base.pathname.replace(/\\/$/, '')}/`)
-    : new URL(`status/${encodeURIComponent(requestId)}`, `${base.origin}${base.pathname.replace(/\\/$/, '')}/`);
+    ? new URL(location, `${base.origin}${base.pathname.replace(/\/$/, '')}/`)
+    : new URL(`status/${encodeURIComponent(requestId)}`, `${base.origin}${base.pathname.replace(/\/$/, '')}/`);
   if (pollUrl.origin !== base.origin) {
     throw new Error(`${slot.name}: NVIDIA вернула адрес опроса статуса на другом домене; запрос не перенаправлен`);
   }
