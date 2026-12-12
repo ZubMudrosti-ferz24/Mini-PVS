@@ -599,6 +599,28 @@ test('checker excludes the writer provider family before same-family fallback sl
   assert.equal(result.meta.provider, 'Groq checker');
 });
 
+test('checker keeps configured priority when external providers are disabled', async () => {
+  clearQuarantine();
+  const cfg = makeTestConfig({
+    modelCheck: 'gemini-check-model',
+    modelFallback: 'gemini-fallback-model',
+    priorityCheck: ['gemini-fallback-model'],
+  });
+  let selectedModel = '';
+  const result = await generateWithRouter(
+    { prompt: 'Проверь ответ', tier: 'check', allowExternal: false, preferDifferentFromProvider: 'Mistral' },
+    {
+      config: cfg,
+      callGemini: async ({ model }) => {
+        selectedModel = model;
+        return { text: 'Проверено', usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+    },
+  );
+  assert.equal(selectedModel, 'gemini-fallback-model');
+  assert.equal(result.meta.provider, 'Gemini');
+});
+
 test('checker identifies gateway family from hostname before model-vendor label', async () => {
   clearQuarantine();
   const base = makeTestConfig().externalSlots[0];
