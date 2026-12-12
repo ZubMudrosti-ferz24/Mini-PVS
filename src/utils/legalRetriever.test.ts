@@ -214,3 +214,31 @@ test('temporal edition groups do not merge distinct acts that share a generic sh
   const selected = selectActsForIncidentDate([first, second], '2026-05-01');
   assert.deepEqual(selected.acts.map((act) => act.id).sort(), ['law-1', 'law-2']);
 });
+
+test('buildLegalContext applies only the edition effective on the supplied incident date', () => {
+  const oldEdition = {
+    ...makeAct('pc-old-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. СТАРЫЙ ТЕКСТ НОРМЫ.'),
+    editionStatus: 'archived' as const,
+    effectiveFrom: '2026-01-01',
+    effectiveTo: '2026-10-31',
+  };
+  const currentEdition = {
+    ...makeAct('pc-current-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. НОВЫЙ ТЕКСТ НОРМЫ.'),
+    effectiveFrom: '2026-11-01',
+  };
+  const result = buildLegalContext([oldEdition, currentEdition], 'ст. 1', {
+    incidentDate: '2026-10-15',
+    maxContextChars: 20_000,
+  });
+  assert.match(result.contextText, /СТАРЫЙ ТЕКСТ НОРМЫ/);
+  assert.doesNotMatch(result.contextText, /НОВЫЙ ТЕКСТ НОРМЫ/);
+  assert.match(result.warnings.join(' '), /2026-10-15/);
+});
+
+test('buildLegalContext never falls back to an undated current edition for a dated event', () => {
+  const undated = makeAct('pc-unknown-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. НЕПОДТВЕРЖДЁННАЯ РЕДАКЦИЯ.');
+  const result = buildLegalContext([undated], 'ст. 1', { incidentDate: '2026-10-15' });
+  assert.deepEqual(result.selectedArticles, []);
+  assert.doesNotMatch(result.contextText, /НЕПОДТВЕРЖДЁННАЯ РЕДАКЦИЯ/);
+  assert.match(result.contextText, /Не найдено ни одной редакции/);
+});
