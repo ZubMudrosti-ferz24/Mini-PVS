@@ -1188,7 +1188,7 @@ async function finalizeAnswerCitations(args: {
       allSegments,
       system: args.system,
       enabled: true,
-      run: ({ system, prompt }) =>
+      run: ({ system, prompt, compactPromptBuilder }) =>
         generateWithRouter({
           system,
           prompt,
@@ -1197,6 +1197,7 @@ async function finalizeAnswerCitations(args: {
           temperature: 0.1,
           tier: 'main',
           allowExternal: args.allowExternal,
+          compactPromptBuilder,
         }),
     });
 
