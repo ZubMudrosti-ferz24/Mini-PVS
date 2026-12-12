@@ -614,6 +614,7 @@ export async function callOpenAiStreamProvider(
     maxOutputTokens?: number;
     temperature?: number;
     timeoutMs?: number;
+    responseMimeType?: string;
     signal?: AbortSignal;
     onText?: (fullText: string, delta: string) => void;
   },
@@ -626,6 +627,7 @@ export async function callOpenAiStreamProvider(
     maxOutputTokens,
     temperature = 0.2,
     timeoutMs,
+    responseMimeType,
     signal,
     onText,
   } = params;
@@ -651,21 +653,31 @@ export async function callOpenAiStreamProvider(
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
   }
+  const wantsJson = responseMimeType?.toLowerCase() === 'application/json';
+  if (wantsJson) body.response_format = { type: 'json_object' };
 
   const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
   const combinedSignal = signal
     ? AbortSignal.any([signal, timeoutSignal])
     : timeoutSignal;
-
-  let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+  const request = (requestBody: Record<string, unknown>) => fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${slot.apiKey}`,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(requestBody),
     signal: combinedSignal,
   });
+  let response = await request(body);
+  if (wantsJson && response.status === 400) {
+    const errorText = await response.clone().text().catch(() => '');
+    if (/response_format|json_object/i.test(errorText) && /unsupported|not support|unknown|unrecognized|extra field|invalid parameter/i.test(errorText)) {
+      const fallbackBody = { ...body };
+      delete fallbackBody.response_format;
+      response = await request(fallbackBody);
+    }
+  }
   response = await resolveNvidiaPendingResponse(response, slot, combinedSignal, fetchImpl);
 
   if (!response.ok) {
