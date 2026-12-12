@@ -347,7 +347,7 @@ export function verifyCitationsAgainstPromptContext(
         }
         let bestScore = 0;
         for (const act of allActs.values()) {
-          const sc = scoreActHintMatch(actHint || searchWindow, act);
+          const sc = actHint ? scoreActHintMatch(actHint, act) : 0;
           if (sc > bestScore) {
             bestScore = sc;
             restrictToAct = act.actId;
