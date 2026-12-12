@@ -44,12 +44,10 @@ function normalizeArtDigits(raw: string): string {
     .trim();
 }
 
-function articleMatchesExactOrSub(articleNumber: string, targetNum: string): boolean {
+function articleMatchesExact(articleNumber: string, targetNum: string): boolean {
   const cleanedArt = normalizeArtDigits(articleNumber);
   const target = targetNum.toLowerCase().trim();
-  if (!cleanedArt || !target) return false;
-  if (cleanedArt === target) return true;
-  return cleanedArt.startsWith(`${target}.`) || cleanedArt.startsWith(`${target}-`);
+  return Boolean(cleanedArt && target && cleanedArt === target);
 }
 
 const GENERIC_ACT_WORDS = new Set([
@@ -249,7 +247,7 @@ export function verifyCitationsAgainstPromptContext(
     let bestActId = '';
     let bestActScore = 0;
     for (const act of uniqueActs) {
-      const s = scoreActHintMatch(actHint || searchWindow, act);
+      const s = actHint ? scoreActHintMatch(actHint, act) : 0;
       if (s > bestActScore) {
         bestActScore = s;
         bestActId = act.actId;
@@ -261,7 +259,7 @@ export function verifyCitationsAgainstPromptContext(
     let ambiguous = false;
     if (bestActId && bestActScore >= 4) {
       matchedSegment = passedArticles.find(
-        (seg) => seg.actId === bestActId && articleMatchesExactOrSub(seg.articleNumber, articleNum),
+        (seg) => seg.actId === bestActId && articleMatchesExact(seg.articleNumber, articleNum),
       );
     }
 
