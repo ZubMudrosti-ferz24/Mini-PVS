@@ -73,17 +73,28 @@ test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys'
     EXT1_API_KEY: 'secret_mistral',
     EXT1_MODEL: 'mistral-small-latest',
     EXT1_ROLE: 'both',
+    EXT2_NAME: 'NVIDIA NIM',
+    EXT2_BASE_URL: 'https://integrate.api.nvidia.com/v1',
+    EXT2_API_KEY: 'secret_nvidia',
+    EXT2_MODEL: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    EXT2_ROLE: 'both',
+    EXT2_MAX_INPUT_TOKENS: '100000',
   });
 
   assert.equal(cfg.modelMain, 'gemini-3.5-flash-lite');
   assert.equal(cfg.externalSlots[0].baseUrl, 'https://api.mistral.ai/v1');
   assert.equal(cfg.externalSlots[0].configured, true);
+  assert.equal(cfg.externalSlots[1].name, 'NVIDIA NIM');
+  assert.equal(cfg.externalSlots[1].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  assert.equal(cfg.externalSlots[1].maxInputTokens, 100000);
+  assert.equal(cfg.externalSlots[1].configured, true);
 
   const overview = getPublicLlmOverview(cfg);
   const serialized = JSON.stringify(overview);
   assert.equal(serialized.includes('secret_g1'), false);
   assert.equal(serialized.includes('secret_g2'), false);
   assert.equal(serialized.includes('secret_mistral'), false);
+  assert.equal(serialized.includes('secret_nvidia'), false);
   assert.equal(overview.hasPrimaryKey, true);
   assert.equal(overview.hasBackupKey, true);
   assert.equal(overview.slots[0].baseHost, 'api.mistral.ai');
@@ -139,6 +150,41 @@ test('callOpenAiCompatibleProvider omits thinking parameter and strips <think> f
   assert.ok(capturedBody);
   assert.equal('thinking' in capturedBody, false);
   assert.equal('thinkingConfig' in capturedBody, false);
+});
+
+test('NVIDIA Nemotron slot enables provider-side reasoning without changing other OpenAI-compatible providers', async () => {
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+  let capturedBody: Record<string, unknown> = {};
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '<think>internal</think>Юридический вывод.' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  const result = await callOpenAiCompatibleProvider({
+    slot: nvidiaSlot,
+    system: 'Ты правовой аналитик.',
+    prompt: 'Проверь правовую норму.',
+    maxOutputTokens: 2000,
+  }, mockFetch);
+
+  assert.equal(result.text, 'Юридический вывод.');
+  assert.deepEqual(capturedBody.chat_template_kwargs, { enable_thinking: true });
+  assert.equal(capturedBody.model, nvidiaSlot.model);
 });
 
 test('router retries twice on 503 transient failure before failing over to backup key', async () => {
