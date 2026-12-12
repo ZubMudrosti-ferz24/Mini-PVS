@@ -944,10 +944,10 @@ function buildHeavyResponsePayload(
       matchedRefs: contextResult.matchedRefs,
       warnings: contextResult.warnings,
       totalCorpusChars: contextResult.totalCorpusChars,
-        readingMode: citationContextResult.mode,
-        totalArticles: citationContextResult.totalArticles,
-        includedArticleCount: citationContextResult.includedArticleCount,
-        omitted: citationContextResult.omitted,
+      readingMode: contextResult.mode,
+      totalArticles: contextResult.totalArticles,
+      includedArticleCount: contextResult.includedArticleCount,
+      omitted: contextResult.omitted,
     },
   };
 }
