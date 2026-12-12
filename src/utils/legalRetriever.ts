@@ -334,7 +334,7 @@ export function selectActsForIncidentDate(
     );
     if (malformed.length > 0) {
       warnings.push(
-        `Для акта «${label}» не выбрана редакция на ${incidentDate}: у ${malformed.length} редакции(й) отсутствует или некорректна подтверждённая дата действия.`,
+        `Для акта «${label}» не выбрана редакция на ${incidentDate}: у ${malformed.length} редакции(й) не указана или некорректна дата действия либо отсутствует источник, подтверждающий интервал.`,
       );
       continue;
     }
