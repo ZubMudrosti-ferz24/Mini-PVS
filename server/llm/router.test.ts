@@ -1101,3 +1101,21 @@ test('stream router does not emit onStart again when aborted during retry sleep'
   assert.equal(startCount, 1);
   assert.equal(result.aborted, true);
 });
+
+test('streaming JSON mode retries 422 gateway validation errors and JSON-wording errors', async () => {
+  const slot = makeTestConfig().externalSlots[0];
+  for (const message of ['response_format json_object is not allowed', "messages must contain the word 'json'"]) {
+    let attempts = 0;
+    const sse = ['data: {"choices":[{"delta":{"content":"{\"ok\":true}"}}]}', '', 'data: [DONE]', ''].join('\n');
+    const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      attempts += 1;
+      if (attempts === 1) return new Response(JSON.stringify({ detail: message }), { status: 422 });
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as typeof fetch;
+    const result = await callOpenAiStreamProvider({
+      slot, prompt: 'Return JSON', responseMimeType: 'application/json',
+    }, mockFetch);
+    assert.equal(result.text, '{"ok":true}');
+    assert.equal(attempts, 2);
+  }
+});
