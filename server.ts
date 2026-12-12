@@ -944,10 +944,10 @@ function buildHeavyResponsePayload(
       matchedRefs: contextResult.matchedRefs,
       warnings: contextResult.warnings,
       totalCorpusChars: contextResult.totalCorpusChars,
-        readingMode: contextResult.mode,
-        totalArticles: contextResult.totalArticles,
-        includedArticleCount: contextResult.includedArticleCount,
-        omitted: contextResult.omitted,
+        readingMode: citationContextResult.mode,
+        totalArticles: citationContextResult.totalArticles,
+        includedArticleCount: citationContextResult.includedArticleCount,
+        omitted: citationContextResult.omitted,
     },
   };
 }
@@ -1394,6 +1394,7 @@ ${safeExtraNotes}`,
 
     const abortController = initSseResponse(res);
 
+    let compactContextResultForResponse: ReturnType<typeof buildLegalContext> | null = null;
     const buildCompactPrompt = (maxInputTokens: number) => {
       const totalCharBudget = Math.floor(maxInputTokens * 2.1);
       const fixedChars =
