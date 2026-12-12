@@ -303,6 +303,7 @@ export async function getChamberActsCached(
         editionDate: String(fields.editionDate?.stringValue || 'Не указана'),
         effectiveFrom: String(fields.effectiveFrom?.stringValue || '') || undefined,
         effectiveTo: String(fields.effectiveTo?.stringValue || '') || undefined,
+        effectiveSource: String(fields.effectiveSource?.stringValue || '') || undefined,
         editionStatus,
         articleCount: articles.length,
         charCount: fullText.length,
