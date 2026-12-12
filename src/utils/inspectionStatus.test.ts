@@ -36,6 +36,19 @@ test('computeInspectionHealthStatus returns red when any citation is not found, 
   assert.match(status?.summaryText ?? '', /не найдено норм в базе: 1/i);
 });
 
+test('computeInspectionHealthStatus returns red for found citations with invalid status', () => {
+  for (const status of ['quote_mismatch', 'part_missing', 'repealed', 'not_in_prompt', 'ambiguous']) {
+    const result = computeInspectionHealthStatus({
+      hasOutput: true,
+      verifiedCitations: [{ id: status, rawCitation: 'ст. 1 УК', articleNumber: '1', found: true, status: status as never }],
+      aiVerification: null,
+      verifyingCitations: false,
+      styleAudit: null,
+    });
+    assert.equal(result?.tone, 'red', `status ${status} must not show green`);
+  }
+});
+
 test('computeInspectionHealthStatus returns red when AI verification reports contradiction or failure', () => {
   const contradicted = computeInspectionHealthStatus({
     hasOutput: true,
