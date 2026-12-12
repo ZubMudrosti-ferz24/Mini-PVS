@@ -683,6 +683,9 @@ function AppContent() {
       shortCode: string;
       hierarchyLevel: HierarchyLevel;
       editionDate: string;
+      effectiveFrom?: string;
+      effectiveTo?: string;
+      effectiveSource?: string;
       editionStatus: EditionStatus;
       fullText: string;
     }) => {
@@ -718,6 +721,7 @@ function AppContent() {
       mode: AnalysisMode;
       documentType: string;
       inputFacts: string;
+      incidentDate?: string;
       outputMarkdown: string;
       citedActs: string[];
       matchedRefs?: MatchedArticleRef[];

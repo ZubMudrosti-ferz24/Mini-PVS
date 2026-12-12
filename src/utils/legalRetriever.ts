@@ -101,7 +101,7 @@ function tokenizeToStems(text: string): string[] {
 // Avoid treating calendar dates (e.g. 07.12.2026) as article numbers
 const DATE_PATTERN_REGEX = /\b\d{1,2}\.\d{1,2}\.\d{2,4}\b/g;
 // Время («14.30», «в 9:15»), суммы («2.5 млн», «1.500$»), телефоны и длинные числа — не номера статей и не слова для поиска.
-const TIME_PATTERN_REGEX = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b|(?<![а-яёa-z0-9])(?:в|до|после|с|около)\s*(?:[01]?\d|2[0-3])\.[0-5]\d\b/gi;
+const TIME_PATTERN_REGEX = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b|(?<![а-яёa-z0-9])(?:(?:в|до|после|с|около)\s*)?(?:[01]?\d|2[0-3])\.[0-5]\d\s*час(?:а|ов)?(?![а-яёa-z0-9])|(?<![а-яёa-z0-9])(?:в|до|после|с|около)\s*(?:[01]?\d|2[0-3])\.[0-5]\d\b/gi;
 const MONEY_PATTERN_REGEX =
   /\b\d+(?:[.,]\d+)?\s*(?:\$|₽|руб[а-я]*|долл[а-я]*|тыс[а-я.]*|млн|млрд|к\b|usd)/gi;
 const LONG_NUMBER_REGEX = /\b\d{5,}\b/g;
@@ -236,6 +236,9 @@ function buildNormBlock(params: {
     hierarchy,
     `ред. ${act.editionDate}`,
     status,
+    ...(act.effectiveFrom ? [`действует с ${act.effectiveFrom}`] : []),
+    ...(act.effectiveTo ? [`действует по ${act.effectiveTo} включительно`] : []),
+    ...(act.effectiveSource ? [`основание дат действия: ${act.effectiveSource}`] : []),
   ];
   if (article.chapter) tags.push(article.chapter);
   if (article.repealed) tags.push('УТРАТИЛА СИЛУ: не применять');
@@ -244,7 +247,7 @@ function buildNormBlock(params: {
 }
 
 function blockOverheadChars(normId: string, act: LawAct): number {
-  return 120 + normId.length * 2 + act.title.length + act.editionDate.length;
+  return 140 + normId.length * 2 + act.title.length + act.editionDate.length + (act.effectiveFrom?.length || 0) + (act.effectiveTo?.length || 0) + (act.effectiveSource?.length || 0);
 }
 
 function buildTableOfContents(
@@ -283,9 +286,77 @@ function buildTableOfContents(
 export interface BuildLegalContextOptions {
   maxContextChars?: number;
   includeArchived?: boolean;
+  /** ISO date of the legal event. When present, only editions with confirmed effective dates are eligible. */
+  incidentDate?: string | null;
   plannerHints?: PlannerHints | null;
   /** false — всегда отбирать статьи (даже если вся база помещается). По умолчанию true. */
   allowFullCorpus?: boolean;
+}
+
+export function isValidIsoLegalDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+export function selectActsForIncidentDate(
+  acts: LawAct[],
+  incidentDate: string,
+): { acts: LawAct[]; warnings: string[] } {
+  if (!isValidIsoLegalDate(incidentDate)) {
+    return {
+      acts: [],
+      warnings: ['Дата события указана в неверном формате; редакции НПА не отбирались.'],
+    };
+  }
+
+  const groups = new Map<string, LawAct[]>();
+  for (const act of acts) {
+    const code = act.shortCode.trim().toLocaleLowerCase('ru-RU');
+    const title = act.title.trim().toLocaleLowerCase('ru-RU');
+    const key = title && title !== 'без названия'
+      ? `title:${title}`
+      : `code:${code || 'unknown'}`;
+    const group = groups.get(key) || [];
+    group.push(act);
+    groups.set(key, group);
+  }
+
+  const selected: LawAct[] = [];
+  const warnings: string[] = [];
+  for (const editions of groups.values()) {
+    const label = editions[0].shortCode || editions[0].title;
+    const malformed = editions.filter((act) =>
+      !isValidIsoLegalDate(act.effectiveFrom) ||
+      typeof act.effectiveSource !== 'string' || act.effectiveSource.trim().length < 5 ||
+      (Boolean(act.effectiveTo) && !isValidIsoLegalDate(act.effectiveTo)) ||
+      (Boolean(act.effectiveFrom && act.effectiveTo) && String(act.effectiveTo) < String(act.effectiveFrom)),
+    );
+    if (malformed.length > 0) {
+      warnings.push(
+        `Для акта «${label}» не выбрана редакция на ${incidentDate}: у ${malformed.length} редакции(й) не указана или некорректна дата действия либо отсутствует источник, подтверждающий интервал.`,
+      );
+      continue;
+    }
+
+    const matches = editions.filter((act) =>
+      String(act.effectiveFrom) <= incidentDate &&
+      (!act.effectiveTo || act.effectiveTo >= incidentDate),
+    );
+    if (matches.length === 1) {
+      selected.push(matches[0]);
+    } else if (matches.length > 1) {
+      warnings.push(
+        `Для акта «${label}» на ${incidentDate} найдены пересекающиеся интервалы действия нескольких редакций; все они исключены до уточнения дат.`,
+      );
+    } else {
+      warnings.push(
+        `Для акта «${label}» не найдена редакция с подтверждённым интервалом действия на ${incidentDate}.`,
+      );
+    }
+  }
+
+  return { acts: selected.sort(compareActsDeterministic), warnings };
 }
 
 export function buildLegalContext(
@@ -300,12 +371,13 @@ export function buildLegalContext(
   const includeArchived = options?.includeArchived ?? false;
   const allowFullCorpus = options?.allowFullCorpus ?? true;
   const plannerHints = options?.plannerHints ?? null;
+  const incidentDate = options?.incidentDate?.trim() || undefined;
 
   // Deterministic order: hierarchyLevel ASC, then id ASC (for Gemini implicit caching stability)
-  const sortedActs = [...acts].sort(compareActsDeterministic);
+  const allSortedActs = [...acts].sort(compareActsDeterministic);
   const warnings: string[] = [];
 
-  if (sortedActs.length === 0) {
+  if (allSortedActs.length === 0) {
     return {
       contextText:
         'НОРМАТИВНО-ПРАВОВАЯ БАЗА ПУСТА. Ни один акт штата San Andreas (Orlando) ещё не загружен.',
@@ -323,6 +395,37 @@ export function buildLegalContext(
     };
   }
 
+  let sortedActs = allSortedActs;
+  if (incidentDate) {
+    const temporal = selectActsForIncidentDate(allSortedActs, incidentDate);
+    sortedActs = temporal.acts;
+    warnings.push(
+      `Отбор редакций выполнен на дату события ${incidentDate}. Архивный статус сам по себе не исключает редакцию, если её интервал действия покрывает эту дату.`,
+      'Система не проверяет подлинность и достоверность указанного источника дат автоматически. Источник необходимо проверить отдельно; также отдельно оцени обратную силу закона и переходные положения.',
+      ...temporal.warnings,
+    );
+    if (sortedActs.length === 0) {
+      return {
+        contextText: [
+          `=== ТЕМПОРАЛЬНЫЙ ОТБОР НПА НА ДАТУ ${incidentDate} ===`,
+          'Не найдено ни одной редакции с подтверждённым интервалом действия на указанную дату. Не применяй неподтверждённые редакции и не подменяй их текущими.',
+          ...warnings,
+        ].join('\n'),
+        usedFullCorpus: false,
+        mode: 'selected',
+        includedActTitles: [],
+        matchedRefs: [],
+        selectedArticles: [],
+        warnings,
+        totalCorpusChars: allSortedActs.reduce((sum, act) => sum + act.fullText.length, 0),
+        totalArticles: 0,
+        includedArticleCount: 0,
+        omitted: [],
+        tableOfContentsIncluded: false,
+      };
+    }
+  }
+
   const unverifiedActs = sortedActs.filter((a) => a.editionStatus === 'unverified');
   if (unverifiedActs.length > 0) {
     warnings.push(
@@ -331,15 +434,19 @@ export function buildLegalContext(
   }
 
   const archivedActs = sortedActs.filter((a) => a.editionStatus === 'archived');
-  const candidateActs = includeArchived
+  // Date-based selection has already chosen the historically applicable editions;
+  // do not drop them merely because they are archived today.
+  const candidateActs = incidentDate
     ? sortedActs
-    : sortedActs.filter((a) => a.editionStatus !== 'archived');
+    : includeArchived
+      ? sortedActs
+      : sortedActs.filter((a) => a.editionStatus !== 'archived');
 
   if (candidateActs.length === 0 && archivedActs.length > 0) {
     warnings.push('В базе загружены только устаревшие (архивные) редакции актов.');
   }
 
-  const activePool = candidateActs.length > 0 ? candidateActs : sortedActs;
+  const activePool = incidentDate ? candidateActs : candidateActs.length > 0 ? candidateActs : sortedActs;
   const totalCorpusChars = activePool.reduce((sum, act) => sum + act.fullText.length, 0);
   const actCodes = buildActCodes(sortedActs);
 
@@ -348,7 +455,10 @@ export function buildLegalContext(
     const hierarchy = HIERARCHY_LABELS[act.hierarchyLevel] || `Ступень ${act.hierarchyLevel}`;
     const status = EDITION_STATUS_LABELS[act.editionStatus];
     const code = actCodes.get(act.id) || act.shortCode;
-    return `- ${act.title} [${code}] | Иерархия: ${hierarchy} | Редакция: ${act.editionDate} | Статус: ${status} | Статей: ${act.articleCount}`;
+    const effective = act.effectiveFrom
+      ? ` | Действует: ${act.effectiveFrom} — ${act.effectiveTo || 'без установленной даты окончания'} | Источник дат: ${act.effectiveSource || 'не указан'}`
+      : '';
+    return `- ${act.title} [${code}] | Иерархия: ${hierarchy} | Редакция: ${act.editionDate} | Статус: ${status}${effective} | Статей: ${act.articleCount}`;
   });
 
   const registryBlock = `=== РЕЕСТР ЗАГРУЖЕННЫХ НПА ШТАТА SAN ANDREAS (ORLANDO) ===\n${registryLines.join('\n')}`;

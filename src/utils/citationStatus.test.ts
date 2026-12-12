@@ -7,6 +7,7 @@ import {
   type PassedArticleSegment,
 } from './citationVerifier';
 import { parseLegislationText } from './legalParser';
+import { computeInspectionHealthStatus } from './inspectionStatus';
 
 function seg(actId: string, shortCode: string, title: string, text: string): PassedArticleSegment[] {
   return parseLegislationText(text).map((a) => ({
@@ -99,4 +100,17 @@ test('повторная ссылка: проблемное упоминание
   const refs = verifyCitationsAgainstPromptContext(text, [...PK, ...UK]);
   const ref = refs.find((r) => r.matchedShortCode === 'ПК SA');
   assert.equal(ref?.status, 'quote_mismatch');
+});
+
+test('inspection health is red for every deterministic problem citation status', () => {
+  for (const status of ['quote_mismatch', 'not_in_prompt', 'part_missing', 'repealed', 'ambiguous', 'missing']) {
+    const result = computeInspectionHealthStatus({
+      hasOutput: true,
+      verifiedCitations: [{ found: true, status } as never],
+      aiVerification: null,
+      verifyingCitations: false,
+      styleAudit: null,
+    });
+    assert.equal(result?.tone, 'red', `status ${status} must be red`);
+  }
 });

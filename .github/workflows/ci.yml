@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - "feature/**"
+      - "port/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

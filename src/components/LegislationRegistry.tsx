@@ -19,6 +19,9 @@ interface LegislationRegistryProps {
     shortCode: string;
     hierarchyLevel: HierarchyLevel;
     editionDate: string;
+    effectiveFrom?: string;
+    effectiveTo?: string;
+    effectiveSource?: string;
     editionStatus: EditionStatus;
     fullText: string;
   }) => Promise<void>;
@@ -41,6 +44,9 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
   const [shortCode, setShortCode] = useState('');
   const [hierarchyLevel, setHierarchyLevel] = useState<HierarchyLevel>(3);
   const [editionDate, setEditionDate] = useState('');
+  const [effectiveFrom, setEffectiveFrom] = useState('');
+  const [effectiveTo, setEffectiveTo] = useState('');
+  const [effectiveSource, setEffectiveSource] = useState('');
   const [editionStatus, setEditionStatus] = useState<EditionStatus>('active');
   const [fullText, setFullText] = useState('');
   const [formError, setFormError] = useState('');
@@ -77,6 +83,9 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
     setShortCode('');
     setHierarchyLevel(3);
     setEditionDate(new Date().toISOString().slice(0, 10));
+    setEffectiveFrom('');
+    setEffectiveTo('');
+    setEffectiveSource('');
     setEditionStatus('active');
     setFullText('');
     setFormError('');
@@ -89,6 +98,9 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
     setShortCode(act.shortCode);
     setHierarchyLevel(act.hierarchyLevel);
     setEditionDate(act.editionDate);
+    setEffectiveFrom(act.effectiveFrom || '');
+    setEffectiveTo(act.effectiveTo || '');
+    setEffectiveSource(act.effectiveSource || '');
     setEditionStatus(act.editionStatus);
     setFullText(act.fullText);
     setFormError('');
@@ -136,6 +148,18 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
       setFormError('Вставьте или загрузите текст нормативного акта (минимум 20 символов).');
       return;
     }
+    if (effectiveTo && !effectiveFrom) {
+      setFormError('Нельзя указать дату окончания действия без даты вступления редакции в силу.');
+      return;
+    }
+    if (effectiveFrom && effectiveSource.trim().length < 5) {
+      setFormError('Укажите источник, подтверждающий дату вступления редакции в силу (минимум 5 символов).');
+      return;
+    }
+    if (effectiveFrom && effectiveTo && effectiveTo < effectiveFrom) {
+      setFormError('Дата окончания действия не может быть раньше даты вступления редакции в силу.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -145,6 +169,9 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
         shortCode: shortCode.trim(),
         hierarchyLevel,
         editionDate: editionDate.trim() || 'Не указана',
+        effectiveFrom: effectiveFrom || undefined,
+        effectiveTo: effectiveTo || undefined,
+        effectiveSource: effectiveSource.trim() || undefined,
         editionStatus,
         fullText: fullText.trim(),
       });
@@ -243,6 +270,51 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                 placeholder="2026-12-01"
                 className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#D9165E]"
               />
+            </div>
+
+            <div>
+              <label htmlFor="act-effective-from" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                Действует с (подтверждённая дата)
+              </label>
+              <input
+                id="act-effective-from"
+                type="date"
+                value={effectiveFrom}
+                onChange={(e) => setEffectiveFrom(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="act-effective-to" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                Действует по (включительно)
+              </label>
+              <input
+                id="act-effective-to"
+                type="date"
+                value={effectiveTo}
+                min={effectiveFrom || undefined}
+                onChange={(e) => setEffectiveTo(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
+              />
+            </div>
+
+            <div className="lg:col-span-4">
+              <label htmlFor="act-effective-source" className="block text-xs font-medium text-slate-700 dark:text-[#D4D4D8] mb-1.5">
+                Источник дат действия редакции
+              </label>
+              <input
+                id="act-effective-source"
+                type="text"
+                value={effectiveSource}
+                onChange={(e) => setEffectiveSource(e.target.value)}
+                placeholder="Официальная публикация, акт о внесении изменений, пункт о вступлении в силу или URL"
+                maxLength={500}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#D9165E]"
+              />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
+                Заполняйте даты только после проверки источника. Без источника редакция не будет участвовать в отборе по дате события.
+              </p>
             </div>
 
             <div className="lg:col-span-2">
@@ -406,6 +478,14 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                   <span>{HIERARCHY_LABELS[act.hierarchyLevel]}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">Ред. {act.editionDate}</span>
+                  {act.effectiveFrom && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular">
+                        Действует {act.effectiveFrom} — {act.effectiveTo || 'без даты окончания'}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span
                     className={
@@ -505,7 +585,12 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                   {inspectedAct.title}
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-[#9CA3AF] mt-1">
-                  {inspectedAct.shortCode} · Редакция: {inspectedAct.editionDate} · {EDITION_STATUS_LABELS[inspectedAct.editionStatus]} · Сегментов: {inspectedAct.articles.length}
+                  {inspectedAct.shortCode} · Редакция: {inspectedAct.editionDate}
+                  {inspectedAct.effectiveFrom
+                    ? ` · Действует: ${inspectedAct.effectiveFrom} — ${inspectedAct.effectiveTo || 'без даты окончания'}`
+                    : ' · Интервал действия не указан'}
+                  · {EDITION_STATUS_LABELS[inspectedAct.editionStatus]} · Сегментов: {inspectedAct.articles.length}
+                  {inspectedAct.effectiveSource ? ` · Источник дат: ${inspectedAct.effectiveSource}` : ''}
                 </p>
               </div>
               <button

@@ -265,6 +265,9 @@ export async function saveChamberAct(
     shortCode: string;
     hierarchyLevel: HierarchyLevel;
     editionDate: string;
+    effectiveFrom?: string;
+    effectiveTo?: string;
+    effectiveSource?: string;
     editionStatus: EditionStatus;
     fullText: string;
   },

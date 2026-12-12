@@ -7,6 +7,7 @@ import {
   extractStrictArticleNumbers,
   parseReadingMode,
   READING_MODE_CHARS,
+  selectActsForIncidentDate,
 } from './legalRetriever';
 import type { LawAct } from '../types/legal';
 
@@ -46,6 +47,8 @@ test('время, суммы и даты не становятся номера�
   assert.deepEqual(extractStrictArticleNumbers('нарушена ст. 12.3 и статья 14'), ['12.3', '14']);
   assert.deepEqual(cleanQueryForSearch('Нарушены пункты 2.10 и 12.30'), 'Нарушены пункты 2.10 и 12.30');
   assert.deepEqual(cleanQueryForSearch('Заседание в 14:30'), 'Заседание в ');
+  assert.equal(cleanQueryForSearch('Встреча в 14.30 часов'), 'Встреча ');
+  assert.equal(cleanQueryForSearch('Нарушены пункты 2.10 и 12.30'), 'Нарушены пункты 2.10 и 12.30');
 });
 
 test('в режиме отбора каждая статья подаётся с этикеткой и маркером конца, есть оглавление всей базы', () => {
@@ -152,4 +155,110 @@ test('planner act hints must identify a specific act and cannot match by vague a
     plannerHints: { articles: [{ act: 'ПК', article: '7' }], terms: [] },
   });
   assert.ok(!result.selectedArticles.some((article) => article.articleNumber === 'Ст. 7'));
+});
+
+test('temporal selection chooses the edition effective on the event date, including currently archived editions', () => {
+  const oldEdition = {
+    ...makeAct('pc-old', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Старая редакция нормы.'),
+    editionStatus: 'archived' as const,
+    effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+    effectiveTo: '2026-10-31',
+  };
+  const currentEdition = {
+    ...makeAct('pc-new', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Новая редакция нормы.'),
+    editionDate: '2026-11-01',
+    effectiveFrom: '2026-11-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+  };
+  const selected = selectActsForIncidentDate([oldEdition, currentEdition], '2026-10-15');
+  assert.deepEqual(selected.acts.map((act) => act.id), ['pc-old']);
+  assert.equal(selected.warnings.length, 0);
+});
+
+test('temporal selection fails closed when an edition has no confirmed effective date', () => {
+  const undated = makeAct('pc-undated', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Текст нормы.');
+  const selected = selectActsForIncidentDate([undated], '2026-10-15');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /отсутствует источник|не указана или некорректна дата действия/);
+});
+
+test('temporal selection excludes overlapping editions instead of guessing', () => {
+  const first = {
+    ...makeAct('law-a', 'Закон SA', 'Закон', 3, 'Статья 1. Первый текст.'),
+    effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+    effectiveTo: '2026-12-31',
+  };
+  const second = {
+    ...makeAct('law-b', 'Закон SA', 'Закон', 3, 'Статья 1. Второй текст.'),
+    effectiveFrom: '2026-06-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+  };
+  const selected = selectActsForIncidentDate([first, second], '2026-07-01');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /пересекающиеся интервалы/);
+});
+
+test('temporal selection rejects impossible calendar dates', () => {
+  const selected = selectActsForIncidentDate([], '2026-02-30');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /неверном формате/);
+});
+
+test('temporal edition groups do not merge distinct acts that share a generic short code', () => {
+  const first = {
+    ...makeAct('law-1', 'Закон SA', 'Закон о труде', 3, 'Статья 1. Трудовая норма.'),
+    effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+  };
+  const second = {
+    ...makeAct('law-2', 'Закон SA', 'Закон о транспорте', 3, 'Статья 1. Транспортная норма.'),
+    effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+  };
+  const selected = selectActsForIncidentDate([first, second], '2026-05-01');
+  assert.deepEqual(selected.acts.map((act) => act.id).sort(), ['law-1', 'law-2']);
+});
+
+test('buildLegalContext applies only the edition effective on the supplied incident date', () => {
+  const oldEdition = {
+    ...makeAct('pc-old-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. СТАРЫЙ ТЕКСТ НОРМЫ.'),
+    editionStatus: 'archived' as const,
+    effectiveFrom: '2026-01-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+    effectiveTo: '2026-10-31',
+  };
+  const currentEdition = {
+    ...makeAct('pc-current-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. НОВЫЙ ТЕКСТ НОРМЫ.'),
+    effectiveFrom: '2026-11-01',
+    effectiveSource: 'Официальная публикация, положение о вступлении в силу.',
+  };
+  const result = buildLegalContext([oldEdition, currentEdition], 'ст. 1', {
+    incidentDate: '2026-10-15',
+    maxContextChars: 20_000,
+  });
+  assert.match(result.contextText, /СТАРЫЙ ТЕКСТ НОРМЫ/);
+  assert.doesNotMatch(result.contextText, /НОВЫЙ ТЕКСТ НОРМЫ/);
+  assert.match(result.warnings.join(' '), /2026-10-15/);
+  assert.match(result.warnings.join(' '), /не проверяет подлинность/);
+  assert.match(result.warnings.join(' '), /обратную силу закона/);
+});
+
+test('buildLegalContext never falls back to an undated current edition for a dated event', () => {
+  const undated = makeAct('pc-unknown-context', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. НЕПОДТВЕРЖДЁННАЯ РЕДАКЦИЯ.');
+  const result = buildLegalContext([undated], 'ст. 1', { incidentDate: '2026-10-15' });
+  assert.deepEqual(result.selectedArticles, []);
+  assert.doesNotMatch(result.contextText, /НЕПОДТВЕРЖДЁННАЯ РЕДАКЦИЯ/);
+  assert.match(result.contextText, /Не найдено ни одной редакции/);
+});
+
+test('temporal selection rejects date intervals without a source reference', () => {
+  const act = {
+    ...makeAct('pc-no-source', 'ПК SA', 'Процессуальный кодекс', 3, 'Статья 1. Текст нормы.'),
+    effectiveFrom: '2026-01-01',
+  };
+  const selected = selectActsForIncidentDate([act], '2026-05-01');
+  assert.deepEqual(selected.acts, []);
+  assert.match(selected.warnings.join(' '), /отсутствует источник/);
 });

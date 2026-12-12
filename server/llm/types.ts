@@ -14,6 +14,8 @@ export interface ExternalSlotConfig {
   model: string;
   role: ExternalRole;
   maxInputTokens: number;
+  /** Maximum simultaneous requests routed through this slot (process-local). */
+  maxConcurrentRequests?: number;
   configured: boolean;
 }
 
@@ -68,6 +70,7 @@ export interface LlmGenerateParams {
   preferDifferentFromProvider?: string;
   compactPromptBuilder?: (maxInputTokens: number) => LlmPromptPayload | null;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export interface LlmGenerateResult {

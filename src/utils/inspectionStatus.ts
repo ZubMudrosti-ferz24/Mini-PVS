@@ -5,6 +5,7 @@ import type {
   VerifiedCitationRef,
 } from '../types/legal';
 import type { StyleAuditResult } from './antiAiStyle';
+import { isProblemCitation } from './citationVerifier';
 
 export type InspectionHealthTone = 'red' | 'yellow' | 'green';
 
@@ -46,10 +47,7 @@ export function computeInspectionHealthStatus(
     return null;
   }
 
-  const problemStatuses = new Set(['quote_mismatch', 'not_in_prompt', 'part_missing', 'repealed', 'ambiguous', 'missing']);
-  const problematicCitations = input.verifiedCitations.filter((c) =>
-    c.status ? problemStatuses.has(c.status) : !c.found,
-  );
+  const problematicCitations = input.verifiedCitations.filter(isProblemCitation);
   const missingNormsCount = problematicCitations.length;
   const badClaimsCount =
     input.aiVerification?.items.filter(

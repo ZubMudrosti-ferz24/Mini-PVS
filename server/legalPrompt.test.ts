@@ -101,3 +101,33 @@ test('analysis instructions require calibrated conclusions and distinguish missi
   assert.match(prompt, /каждое спорное обстоятельство атрибутируй стороне или источнику/i);
   assert.match(prompt, /норма → её юридические условия → подтверждающий\/опровергающий факт/);
 });
+
+test('structured analysis JSON from an external provider converts to user-facing Markdown', async () => {
+  const { formatStructuredAnalysisToMarkdown } = await import('./legalPrompt');
+  const raw = JSON.stringify({
+    briefConclusion: 'Нужна дополнительная проверка.',
+    establishedFacts: 'Установлено только наличие заявления стороны.',
+    applicableNorms: [{
+      normId: 'ПК SA:ст.12',
+      act: 'ПК SA',
+      article: '12',
+      quote: 'Дословный текст нормы',
+      relevance: 'Определяет допустимость сведений.',
+    }],
+    elementChecks: [{
+      normId: 'ПК SA:ст.12',
+      element: 'Соблюдение процедуры',
+      fact: 'Материала о разъяснении прав нет',
+      status: 'недостаточно данных',
+    }],
+    legalAnalysis: 'Окончательный вывод пока невозможен.',
+    proceduralIssues: 'Необходимо проверить запись.',
+    finalPosition: 'Запросить первичные материалы.',
+    missingInformation: 'Видеозапись и протокол.',
+  });
+  const markdown = formatStructuredAnalysisToMarkdown(raw);
+  assert.ok(markdown);
+  assert.match(markdown, /Краткий вывод/);
+  assert.match(markdown, /ПК SA/);
+  assert.doesNotMatch(markdown, /^\s*\{/);
+});

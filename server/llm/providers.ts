@@ -173,6 +173,7 @@ export async function callGeminiProvider(params: {
   temperature?: number;
   responseMimeType?: string;
   responseSchema?: unknown;
+  signal?: AbortSignal;
 }): Promise<ProviderCallResult> {
   const ai = new GoogleGenAI({
     apiKey: params.apiKey,
@@ -208,6 +209,9 @@ export async function callGeminiProvider(params: {
   }
   if (params.responseSchema) {
     config.responseSchema = params.responseSchema as NonNullable<typeof config.responseSchema>;
+  }
+  if (params.signal) {
+    config.abortSignal = params.signal;
   }
 
   const response = await ai.models.generateContent({
@@ -463,6 +467,9 @@ export async function callOpenAiCompatibleProvider(
     maxOutputTokens?: number;
     temperature?: number;
     timeoutMs?: number;
+    responseMimeType?: string;
+    responseSchema?: unknown;
+    signal?: AbortSignal;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ProviderCallResult> {
@@ -472,7 +479,10 @@ export async function callOpenAiCompatibleProvider(
     prompt,
     maxOutputTokens,
     temperature = 0.2,
-    timeoutMs = isNvidiaNemotronSlot(slot) ? 120_000 : 45_000,
+    timeoutMs = isNvidiaNemotronSlot(slot) ? 120_000 : 90_000,
+    responseMimeType,
+    responseSchema,
+    signal,
   } = params;
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
@@ -491,18 +501,44 @@ export async function callOpenAiCompatibleProvider(
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
   }
+  const wantsJson = responseMimeType?.toLowerCase() === 'application/json';
+  if (wantsJson) {
+    body.response_format = { type: 'json_object' };
+    const schemaText = responseSchema ? `\nRequested response schema: ${JSON.stringify(responseSchema)}` : '';
+    const jsonInstruction = `Return only valid JSON. The response format is JSON; do not use Markdown fences or prose outside the JSON value.${schemaText}`;
+    const systemMessage = messages.find((message) => message.role === 'system');
+    if (systemMessage) systemMessage.content = `${systemMessage.content}\n\n${jsonInstruction}`;
+    else messages.unshift({ role: 'system', content: jsonInstruction });
+  }
 
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
+  const request = (requestBody: Record<string, unknown>) => fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${slot.apiKey}`,
     },
-    body: JSON.stringify(body),
-    signal: timeoutSignal,
+    body: JSON.stringify(requestBody),
+    signal: combinedSignal,
   });
-  response = await resolveNvidiaPendingResponse(response, slot, timeoutSignal, fetchImpl);
+  let response = await request(body);
+  // Some OpenAI-compatible APIs reject response_format. Retry once without it only
+  // when the provider explicitly identifies this parameter as unsupported.
+  if (wantsJson && (response.status === 400 || response.status === 422)) {
+    const errorText = await response.clone().text().catch(() => '');
+    const mentionsFormat = /response_format|json_object|must contain.{0,40}json/i.test(errorText);
+    const rejectsFormat = /unsupported|not support|unknown|unrecognized|extra field|invalid parameter|not enabled|not allowed|invalid_request|must contain.{0,40}json/i.test(errorText);
+    if (mentionsFormat && rejectsFormat) {
+      await response.body?.cancel().catch(() => undefined);
+      const fallbackBody = { ...body };
+      delete fallbackBody.response_format;
+      response = await request(fallbackBody);
+    }
+  }
+  response = await resolveNvidiaPendingResponse(response, slot, combinedSignal, fetchImpl);
 
   if (!response.ok) {
     let errDetail = `HTTP ${response.status}`;
@@ -590,6 +626,8 @@ export async function callOpenAiStreamProvider(
     maxOutputTokens?: number;
     temperature?: number;
     timeoutMs?: number;
+    responseMimeType?: string;
+    responseSchema?: unknown;
     signal?: AbortSignal;
     onText?: (fullText: string, delta: string) => void;
   },
@@ -602,6 +640,8 @@ export async function callOpenAiStreamProvider(
     maxOutputTokens,
     temperature = 0.2,
     timeoutMs,
+    responseMimeType,
+    responseSchema,
     signal,
     onText,
   } = params;
@@ -627,21 +667,41 @@ export async function callOpenAiStreamProvider(
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
   }
+  const wantsJson = responseMimeType?.toLowerCase() === 'application/json';
+  if (wantsJson) {
+    body.response_format = { type: 'json_object' };
+    const schemaText = responseSchema ? `\nRequested response schema: ${JSON.stringify(responseSchema)}` : '';
+    const jsonInstruction = `Return only valid JSON. The response format is JSON; do not use Markdown fences or prose outside the JSON value.${schemaText}`;
+    const systemMessage = messages.find((message) => message.role === 'system');
+    if (systemMessage) systemMessage.content = `${systemMessage.content}\n\n${jsonInstruction}`;
+    else messages.unshift({ role: 'system', content: jsonInstruction });
+  }
 
   const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
   const combinedSignal = signal
     ? AbortSignal.any([signal, timeoutSignal])
     : timeoutSignal;
-
-  let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+  const request = (requestBody: Record<string, unknown>) => fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${slot.apiKey}`,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(requestBody),
     signal: combinedSignal,
   });
+  let response = await request(body);
+  if (wantsJson && (response.status === 400 || response.status === 422)) {
+    const errorText = await response.clone().text().catch(() => '');
+    const mentionsFormat = /response_format|json_object|must contain.{0,40}json/i.test(errorText);
+    const rejectsFormat = /unsupported|not support|unknown|unrecognized|extra field|invalid parameter|not enabled|not allowed|invalid_request|must contain.{0,40}json/i.test(errorText);
+    if (mentionsFormat && rejectsFormat) {
+      await response.body?.cancel().catch(() => undefined);
+      const fallbackBody = { ...body };
+      delete fallbackBody.response_format;
+      response = await request(fallbackBody);
+    }
+  }
   response = await resolveNvidiaPendingResponse(response, slot, combinedSignal, fetchImpl);
 
   if (!response.ok) {

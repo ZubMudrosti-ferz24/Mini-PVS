@@ -159,3 +159,25 @@ test('судья получает сводку непроверенных ссы
   assert.match(prompts['Судья'], /ПРОВЕРКА ССЫЛОК \(ответчик\) КОДОМ ПО БАЗЕ: замечаний нет/);
   assert.doesNotMatch(prompts['Истец'], /ПРОВЕРКА ССЫЛОК/);
 });
+
+
+test('debate judge treats unresolved citations as UNVERIFIED_SOURCE, not as refuted arguments', async () => {
+  const prompts: Record<string, string> = {};
+  await runHeavyModeOrchestration({
+    baseSystem: 'SYSTEM',
+    commonCase: 'ФАБУЛА',
+    allowExternal: false,
+    debateMode: true,
+    summarizeCitationProblems: () => 'ст. 999 ПК SA: статья не найдена в переданном контексте',
+    runStage: async (stage) => {
+      prompts[stage.name] = stage.prompt;
+      return makeMockResult(`Ответ:${stage.name}`);
+    },
+  });
+
+  for (const judgeName of ['Судья (шаг 1 — тезисный разбор)', 'Судья (шаг 2 — самопроверка и финал)']) {
+    assert.match(prompts[judgeName] || '', /UNVERIFIED_SOURCE/);
+    assert.match(prompts[judgeName] || '', /НЕ доказывает ложность тезиса/);
+    assert.doesNotMatch(prompts[judgeName] || '', /отклоняешь их и почему/);
+  }
+});

@@ -108,6 +108,12 @@ export interface LawAct {
   shortCode: string;
   hierarchyLevel: HierarchyLevel;
   editionDate: string;
+  /** Подтверждённая дата вступления этой редакции в силу (ISO YYYY-MM-DD). */
+  effectiveFrom?: string;
+  /** Последний день действия редакции включительно (ISO YYYY-MM-DD); пусто — без установленной даты окончания. */
+  effectiveTo?: string;
+  /** Указание на источник, подтверждающий даты действия редакции. */
+  effectiveSource?: string;
   editionStatus: EditionStatus;
   articleCount: number;
   charCount: number;
@@ -134,6 +140,8 @@ export interface LegalCaseRecord {
   mode: AnalysisMode;
   documentType: string;
   inputFacts: string;
+  /** Дата юридически значимого события, для которого выбиралась редакция НПА. */
+  incidentDate?: string;
   outputMarkdown: string;
   citedActs: string[];
   matchedRefs?: MatchedArticleRef[];

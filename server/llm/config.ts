@@ -59,6 +59,12 @@ function parseRole(raw: string | undefined): ExternalRole {
   return 'both';
 }
 
+function parseMaxConcurrentRequests(raw: string | undefined): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 1) return 2;
+  return Math.min(20, Math.floor(parsed));
+}
+
 function parseMaxInputTokens(raw: string | undefined): number {
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 1000) {
@@ -80,6 +86,7 @@ function readExternalSlot(
   const model = (env[`${prefix}MODEL`] || '').trim();
   const role = parseRole(env[`${prefix}ROLE`]);
   const maxInputTokens = parseMaxInputTokens(env[`${prefix}MAX_INPUT_TOKENS`]);
+  const maxConcurrentRequests = parseMaxConcurrentRequests(env[`${prefix}MAX_CONCURRENT_REQUESTS`]);
   const configured = Boolean(baseUrl && apiKey && model);
 
   return {
@@ -90,6 +97,7 @@ function readExternalSlot(
     model,
     role,
     maxInputTokens,
+    maxConcurrentRequests,
     configured,
   };
 }

@@ -10,6 +10,7 @@ import {
   sanitizeTextForExternalProvider,
 } from './providers';
 import { isQuarantined, markQuarantined } from './quarantine';
+import { acquireSlotSemaphore } from './semaphore';
 import type {
   ExternalSlotConfig,
   LlmConfig,
@@ -59,8 +60,48 @@ export interface RouterDeps {
 
 const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Generation stopped.', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Generation stopped.', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function sleepWithAbort(sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException('Generation stopped.', 'AbortError'));
+  if (sleep === defaultSleep) return defaultSleep(ms, signal);
+  if (!signal) return sleep(ms);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Generation stopped.', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleep(ms).then(
+      () => { signal.removeEventListener('abort', onAbort); resolve(); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+function externalSlotConcurrencyKey(slot: ExternalSlotConfig): string {
+  let host = '';
+  try { host = new URL(slot.baseUrl).hostname.toLowerCase(); } catch { host = slot.baseUrl.toLowerCase(); }
+  // Hash the API key so two configured slots sharing the same gateway credential
+  // share one process-local concurrency budget without retaining the secret as a Map key.
+  let hash = 2166136261;
+  for (let i = 0; i < slot.apiKey.length; i++) {
+    hash = Math.imul(hash ^ slot.apiKey.charCodeAt(i), 16777619);
+  }
+  return `external-api:${host}:${(hash >>> 0).toString(36)}`;
 }
 
 function slotMatchesTier(slot: ExternalSlotConfig, tier: LlmGenerateParams['tier']): boolean {
@@ -75,12 +116,13 @@ function priorityRank(step: CandidateStep, priority: string[]): number {
   const candidates = [
     step.model.toLowerCase(),
     step.providerLabel.toLowerCase(),
+    providerFamily(step.providerLabel, step.slot),
     step.slot ? `ext${step.slot.slot}` : '',
     step.slot?.baseUrl.toLowerCase().includes('cloudflare') ? 'cloudflare' : '',
   ].filter(Boolean);
   for (let i = 0; i < priority.length; i++) {
     const wanted = priority[i].toLowerCase();
-    if (candidates.some((candidate) => candidate === wanted || candidate.includes(wanted) || wanted.includes(candidate))) {
+    if (candidates.some((candidate) => candidate === wanted || candidate.includes(wanted))) {
       return i;
     }
   }
@@ -98,6 +140,50 @@ function applyPriority(steps: CandidateStep[], config: LlmConfig, tier: LlmGener
     .map((step, index) => ({ step, index, rank: priorityRank(step, priority) }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .map(({ step }) => step);
+}
+
+
+const KNOWN_PROVIDER_FAMILIES: Array<[string, RegExp]> = [
+  ['google', /google|generativelanguage|aiplatform|gemini/],
+  ['nvidia', /(?:^|[.\s/_-])nvidia(?:$|[.\s/_-])|integrate\.api\.nvidia/],
+  ['mistral', /mistral/],
+  ['groq', /groq/],
+  ['cerebras', /cerebras/],
+  ['cloudflare', /cloudflare/],
+  ['openrouter', /openrouter/],
+  ['together', /together/],
+  ['fireworks', /fireworks/],
+  ['deepseek', /deepseek/],
+  ['cohere', /cohere/],
+  ['perplexity', /perplexity/],
+  ['xai', /(?:^|[.\s/_-])xai(?:$|[.\s/_-])|x\.ai/],
+  ['openai', /(?:^|[.\s/_-])openai(?:$|[.\s/_-])/],
+];
+
+function knownProviderFamily(value: string): string | undefined {
+  return KNOWN_PROVIDER_FAMILIES.find(([, pattern]) => pattern.test(value.toLowerCase()))?.[0];
+}
+
+function modelProviderFamily(model: string): string | undefined {
+  const normalized = model.toLowerCase();
+  if (/^(?:gemini|gemma)-/.test(normalized)) return 'google';
+  if (/^(?:nvidia\/)?(?:nemotron|llama-nemotron)/.test(normalized)) return 'nvidia';
+  if (/^(?:mistral|mixtral|codestral|ministral|devstral)/.test(normalized)) return 'mistral';
+  if (/^grok-/.test(normalized)) return 'xai';
+  if (/^(?:gpt-|o[134](?:-|$)|chatgpt)/.test(normalized)) return 'openai';
+  if (/^deepseek-/.test(normalized)) return 'deepseek';
+  return undefined;
+}
+
+function providerFamily(providerLabel: string, slot?: ExternalSlotConfig): string {
+  const host = slot
+    ? (() => { try { return new URL(slot.baseUrl).hostname.toLowerCase(); } catch { return ''; } })()
+    : '';
+  const label = slot?.name.toLowerCase() || providerLabel.toLowerCase();
+  // Known gateway identity wins; for unknown custom proxies, infer a well-known
+  // model family to avoid falsely treating a proxied Gemini/Mistral model as independent.
+  return knownProviderFamily(host) || knownProviderFamily(label) ||
+    (slot ? modelProviderFamily(slot.model) : undefined) || host || label || 'unknown-external';
 }
 
 function buildCandidates(
@@ -139,11 +225,11 @@ function buildCandidates(
     }
   };
 
-  const addExternalSteps = (excludeProviderLabel?: string) => {
+  const addExternalSteps = (familyFilter?: (family: string) => boolean) => {
     if (!params.allowExternal) return;
     for (const slot of config.externalSlots) {
       if (!slotMatchesTier(slot, params.tier)) continue;
-      if (excludeProviderLabel && slot.name === excludeProviderLabel) continue;
+      if (familyFilter && !familyFilter(providerFamily(slot.name, slot))) continue;
       pushStep({
         providerType: 'openai-compatible',
         providerLabel: slot.name,
@@ -156,32 +242,40 @@ function buildCandidates(
   };
 
   if (params.tier === 'check') {
-    const preferDifferent = Boolean(params.preferDifferentFromProvider && params.allowExternal);
-    const writerWasGemini =
-      params.preferDifferentFromProvider === 'Gemini' ||
-      params.preferDifferentFromProvider === 'Gemini (резервный ключ)' ||
-      params.preferDifferentFromProvider === 'gemini' ||
-      params.preferDifferentFromProvider === 'gemini-backup';
-
-    if (preferDifferent && writerWasGemini) {
-      // Prefer external checker/both slot first so errors don't match primary writer
-      addExternalSteps();
+    const writerLabel = params.preferDifferentFromProvider;
+    if (writerLabel && params.allowExternal) {
+      const exactNameMatches = config.externalSlots.filter((slot) =>
+        slot.name.toLowerCase() === writerLabel.toLowerCase(),
+      );
+      const exactModelMatches = config.externalSlots.filter((slot) =>
+        slot.model.toLowerCase() === writerLabel.toLowerCase(),
+      );
+      const writerSlot = exactNameMatches.length === 1
+        ? exactNameMatches[0]
+        : exactNameMatches.length === 0 && exactModelMatches.length === 1
+          ? exactModelMatches[0]
+          : undefined;
+      const writerFamily = providerFamily(writerLabel, writerSlot);
+      // Provider independence is the outer ordering constraint. Honor priorityCheck
+      // inside the independent group and again in the same-family fallback group.
+      const independentStart = steps.length;
+      addExternalSteps((family) => family !== writerFamily);
       addGeminiSteps([
         { model: config.modelCheck, primaryRetries: 1 },
         { model: config.modelFallback, primaryRetries: 0 },
       ]);
-      return steps; // Preserve the explicit different-provider requirement.
-    } else {
-      addGeminiSteps([
-        { model: config.modelCheck, primaryRetries: 1 },
-        { model: config.modelFallback, primaryRetries: 0 },
-      ]);
-      addExternalSteps(params.preferDifferentFromProvider);
-      if (params.preferDifferentFromProvider) {
-        // Allow previously excluded slot only as final fallback if needed
-        addExternalSteps();
-      }
+      const independent = applyPriority(steps.splice(independentStart), config, 'check');
+      const sameFamilyStart = steps.length;
+      addExternalSteps((family) => family === writerFamily);
+      const sameFamily = applyPriority(steps.splice(sameFamilyStart), config, 'check');
+      return [...independent, ...sameFamily];
     }
+
+    addGeminiSteps([
+      { model: config.modelCheck, primaryRetries: 1 },
+      { model: config.modelFallback, primaryRetries: 0 },
+    ]);
+    addExternalSteps();
     return applyPriority(steps, config, params.tier);
   }
 
@@ -236,6 +330,9 @@ export async function generateWithRouter(
   let hadGeminiRateLimit = false;
 
   for (const step of candidates) {
+    if (params.signal?.aborted) {
+      throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+    }
     if (isForbiddenPaidModel(step.model)) {
       ownerWarnings.push(
         `Модель ${step.model} запрещена в бесплатном режиме и была пропущена.`,
@@ -282,29 +379,45 @@ export async function generateWithRouter(
     for (let attemptIdx = 0; attemptIdx < totalAttemptsForStep; attemptIdx++) {
       attempted.push(`${step.providerLabel}:${step.model}`);
       try {
-        const result =
-          step.providerType === 'openai-compatible' && step.slot
-            ? await callOpenAi({
-                slot: step.slot,
-                system: systemToSend,
-                prompt: promptToSend,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-              })
-            : await callGemini({
-                apiKey: step.apiKey || '',
-                model: step.model,
-                system: systemToSend,
-                prompt: promptToSend,
-                thinking: params.thinking,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-                responseMimeType: params.responseMimeType,
-                responseSchema: params.responseSchema,
-              });
+        const releaseSlot = step.slot
+          ? await acquireSlotSemaphore(externalSlotConcurrencyKey(step.slot), step.slot.maxConcurrentRequests ?? 2, params.signal)
+          : undefined;
+        let result: Awaited<ReturnType<typeof callOpenAi>>;
+        try {
+          if (params.signal?.aborted) throw new DOMException('Generation stopped.', 'AbortError');
+          result = await (
+            step.providerType === 'openai-compatible' && step.slot
+              ? callOpenAi({
+                  slot: step.slot,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  timeoutMs: params.timeoutMs,
+                  responseMimeType: params.responseMimeType,
+                  responseSchema: params.responseSchema,
+                  signal: params.signal,
+                })
+              : callGemini({
+                  apiKey: step.apiKey || '',
+                  model: step.model,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  thinking: params.thinking,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  responseMimeType: params.responseMimeType,
+                  responseSchema: params.responseSchema,
+                  signal: params.signal,
+                })
+          );
+        } finally {
+          releaseSlot?.();
+        }
 
         const isPrimaryCandidate =
           step.providerType === primaryCandidate.providerType &&
+          step.slot?.slot === primaryCandidate.slot?.slot &&
           normalizeModelName(step.model) === normalizeModelName(primaryCandidate.model);
 
         return {
@@ -324,6 +437,9 @@ export async function generateWithRouter(
           },
         };
       } catch (err) {
+        if (params.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+        }
         const classified = classifyProviderError(err);
         // Diagnostic: shows in Render Logs why a model was skipped (no keys or prompts are logged).
         console.warn(
@@ -375,7 +491,7 @@ export async function generateWithRouter(
           const delay =
             DEFAULT_RETRY_DELAYS_MS[attemptIdx] ??
             DEFAULT_RETRY_DELAYS_MS[DEFAULT_RETRY_DELAYS_MS.length - 1];
-          await sleep(delay);
+          await sleepWithAbort(sleep, delay, params.signal);
           continue;
         }
         break;
@@ -485,10 +601,30 @@ export async function generateStreamWithRouter(
 
     const totalAttemptsForStep = 1 + Math.max(0, step.retries);
     for (let attemptIdx = 0; attemptIdx < totalAttemptsForStep; attemptIdx++) {
+      if (params.signal?.aborted) {
+        return {
+          text: '',
+          usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+          meta: {
+            provider: step.providerLabel,
+            providerType: step.providerType,
+            slot: step.slot?.slot,
+            model: step.model,
+            fallbackUsed: step.providerType !== primaryCandidate.providerType ||
+              step.slot?.slot !== primaryCandidate.slot?.slot ||
+              normalizeModelName(step.model) !== normalizeModelName(primaryCandidate.model),
+            externalUsed: step.providerType === 'openai-compatible',
+            warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+            attempted,
+          },
+          aborted: true,
+        };
+      }
       attempted.push(`${step.providerLabel}:${step.model}`);
       let emittedAnyChunk = false;
       const isPrimaryCandidate =
         step.providerType === primaryCandidate.providerType &&
+        step.slot?.slot === primaryCandidate.slot?.slot &&
         normalizeModelName(step.model) === normalizeModelName(primaryCandidate.model);
 
       callbacks.onStart?.({
@@ -503,30 +639,42 @@ export async function generateStreamWithRouter(
           callbacks.onChunk(full, delta);
         };
 
-        const result =
-          step.providerType === 'openai-compatible' && step.slot
-            ? await callOpenAiStream({
-                slot: step.slot,
-                system: systemToSend,
-                prompt: promptToSend,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-                signal: params.signal,
-                onText,
-              })
-            : await callGeminiStream({
-                apiKey: step.apiKey || '',
-                model: step.model,
-                system: systemToSend,
-                prompt: promptToSend,
-                thinking: params.thinking,
-                maxOutputTokens: params.maxOutputTokens,
-                temperature: params.temperature,
-                responseMimeType: params.responseMimeType,
-                responseSchema: params.responseSchema,
-                signal: params.signal,
-                onText,
-              });
+        const releaseSlot = step.slot
+          ? await acquireSlotSemaphore(`external-slot:${step.slot.slot}`, step.slot.maxConcurrentRequests ?? 2, params.signal)
+          : undefined;
+        let result: Awaited<ReturnType<typeof callOpenAiStream>>;
+        try {
+          if (params.signal?.aborted) throw new DOMException('Generation stopped.', 'AbortError');
+          result = await (
+            step.providerType === 'openai-compatible' && step.slot
+              ? callOpenAiStream({
+                  slot: step.slot,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  responseMimeType: params.responseMimeType,
+                  responseSchema: params.responseSchema,
+                  signal: params.signal,
+                  onText,
+                })
+              : callGeminiStream({
+                  apiKey: step.apiKey || '',
+                  model: step.model,
+                  system: systemToSend,
+                  prompt: promptToSend,
+                  thinking: params.thinking,
+                  maxOutputTokens: params.maxOutputTokens,
+                  temperature: params.temperature,
+                  responseMimeType: params.responseMimeType,
+                  responseSchema: params.responseSchema,
+                  signal: params.signal,
+                  onText,
+                })
+          );
+        } finally {
+          releaseSlot?.();
+        }
 
         return {
           text: result.text,
@@ -560,6 +708,23 @@ export async function generateStreamWithRouter(
               attempted,
               hadRateLimit429: hadGeminiRateLimit,
               compacted: usedCompactPrompt,
+            },
+            aborted: true,
+          };
+        }
+        if (params.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return {
+            text: '',
+            usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+            meta: {
+              provider: step.providerLabel,
+              providerType: step.providerType,
+              slot: step.slot?.slot,
+              model: step.model,
+              fallbackUsed: !isPrimaryCandidate,
+              externalUsed: step.providerType === 'openai-compatible',
+              warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+              attempted,
             },
             aborted: true,
           };
@@ -623,7 +788,28 @@ export async function generateStreamWithRouter(
           const delay =
             DEFAULT_RETRY_DELAYS_MS[attemptIdx] ??
             DEFAULT_RETRY_DELAYS_MS[DEFAULT_RETRY_DELAYS_MS.length - 1];
-          await sleep(delay);
+          try {
+            await sleepWithAbort(sleep, delay, params.signal);
+          } catch (sleepError) {
+            if (params.signal?.aborted || (sleepError instanceof Error && sleepError.name === 'AbortError')) {
+              return {
+                text: '',
+                usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+                meta: {
+                  provider: step.providerLabel,
+                  providerType: step.providerType,
+                  slot: step.slot?.slot,
+                  model: step.model,
+                  fallbackUsed: !isPrimaryCandidate,
+                  externalUsed: step.providerType === 'openai-compatible',
+                  warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+                  attempted,
+                },
+                aborted: true,
+              };
+            }
+            throw sleepError;
+          }
           continue;
         }
         break;

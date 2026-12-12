@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
 import {
   buildLegalContext,
+  isValidIsoLegalDate,
+  selectActsForIncidentDate,
   type PlannerHints,
   parseReadingMode,
   READING_MODE_CHARS,
@@ -83,7 +85,8 @@ import {
 } from './server/usageTracker';
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalParser';
-import { splitDebateOutput } from './src/utils/debateFormat';
+import { DEBATE_ROUNDS_MARKER, splitDebateOutput } from './src/utils/debateFormat';
+import { hasSameLegalTextIntegrity } from './src/utils/legalTextIntegrity';
 import { createEmptyPermissions, createFullOwnerPermissions, normalizePermissions } from './src/utils/permissions';
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
 import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
@@ -177,13 +180,18 @@ async function buildContextWithPlanner(args: {
   chamberActs: LawAct[];
   queryText: string;
   includeArchived: boolean;
+  incidentDate?: string;
   maxContextChars: number;
   allowExternal: boolean;
   chamberId: string;
   uid: string;
   userEmail: string;
 }): Promise<{ contextResult: ReturnType<typeof buildLegalContext>; plannerHints: PlannerHints | null }> {
-  const baseOptions = { maxContextChars: args.maxContextChars, includeArchived: args.includeArchived };
+  const baseOptions = {
+    maxContextChars: args.maxContextChars,
+    includeArchived: args.includeArchived,
+    incidentDate: args.incidentDate,
+  };
   const first = buildLegalContext(args.chamberActs, args.queryText, baseOptions);
   if (first.mode === 'full' || !first.tableOfContentsIncluded || !isPlannerEnabled()) {
     return { contextResult: first, plannerHints: null };
@@ -976,7 +984,8 @@ app.get('/api/chambers/:chamberId/cases', async (req, res) => {
         id: item.id, chamberId,
         title: String(d.title || ''), mode: d.mode,
         documentType: String(d.documentType || ''),
-        inputFacts: String(d.inputFacts || ''), outputMarkdown: String(d.outputMarkdown || ''),
+        inputFacts: String(d.inputFacts || ''), incidentDate: String(d.incidentDate || '') || undefined,
+        outputMarkdown: String(d.outputMarkdown || ''),
         citedActs: Array.isArray(d.citedActs) ? d.citedActs.map(String) : [],
         authorId: String(d.authorId || ''), authorName: String(d.authorName || ''),
         createdAtMs: timestampToMillis(d.createdAt), updatedAtMs: timestampToMillis(d.updatedAt),
@@ -1002,6 +1011,7 @@ app.post('/api/chambers/:chamberId/cases', async (req, res) => {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(caseId)
     || typeof body.title !== 'string' || body.title.length > 200
     || typeof body.inputFacts !== 'string' || body.inputFacts.length > 40000
+    || (body.incidentDate !== undefined && body.incidentDate !== '' && !isValidIsoLegalDate(body.incidentDate))
     || typeof body.outputMarkdown !== 'string' || body.outputMarkdown.length > 120000
     || typeof body.documentType !== 'string' || body.documentType.length > 80
     || !['analysis', 'document', 'consultation'].includes(String(body.mode || 'analysis'))) {
@@ -1022,7 +1032,8 @@ app.post('/api/chambers/:chamberId/cases', async (req, res) => {
     const record = {
       chamberId, title: body.title.slice(0, 200), mode: String(body.mode || 'analysis'),
       documentType: body.documentType.slice(0, 80),
-      inputFacts: body.inputFacts, outputMarkdown: body.outputMarkdown, citedActs: safeCited,
+      inputFacts: body.inputFacts, incidentDate: body.incidentDate || null,
+      outputMarkdown: body.outputMarkdown, citedActs: safeCited,
       authorId: existing.exists ? String(previous.authorId || access.uid) : access.uid,
       authorName: existing.exists ? String(previous.authorName || actor.displayName || access.email).slice(0, 100)
         : String(actor.displayName || access.email).slice(0, 100),
@@ -1034,6 +1045,7 @@ app.post('/api/chambers/:chamberId/cases', async (req, res) => {
       case: {
         id: caseId, chamberId, title: record.title, mode: record.mode,
         documentType: record.documentType, inputFacts: record.inputFacts,
+        incidentDate: body.incidentDate || undefined,
         outputMarkdown: record.outputMarkdown, citedActs: record.citedActs,
         authorId: record.authorId, authorName: record.authorName,
         createdAtMs: timestampToMillis(record.createdAt), updatedAtMs: now.getTime(),
@@ -1204,6 +1216,12 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
     || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200
     || typeof body.shortCode !== 'string' || body.shortCode.length > 40
     || typeof body.editionDate !== 'string' || body.editionDate.length > 60
+    || (body.effectiveFrom !== undefined && body.effectiveFrom !== '' && !isValidIsoLegalDate(body.effectiveFrom))
+    || (body.effectiveTo !== undefined && body.effectiveTo !== '' && !isValidIsoLegalDate(body.effectiveTo))
+    || (Boolean(body.effectiveTo) && !body.effectiveFrom)
+    || (body.effectiveSource !== undefined && (typeof body.effectiveSource !== 'string' || body.effectiveSource.length > 500))
+    || (Boolean(body.effectiveFrom) && (typeof body.effectiveSource !== 'string' || body.effectiveSource.trim().length < 5))
+    || (Boolean(body.effectiveFrom && body.effectiveTo) && String(body.effectiveTo) < String(body.effectiveFrom))
     || !Number.isInteger(hierarchyLevel) || hierarchyLevel < 1 || hierarchyLevel > 8
     || !['active', 'archived', 'unverified'].includes(body.editionStatus)
     || !fullText || fullText.length > 3_000_000) {
@@ -1233,6 +1251,9 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
       shortCode: body.shortCode.trim().slice(0, 40),
       hierarchyLevel,
       editionDate: (body.editionDate.trim() || 'Не указана').slice(0, 60),
+      effectiveFrom: body.effectiveFrom || null,
+      effectiveTo: body.effectiveTo || null,
+      effectiveSource: body.effectiveSource || null,
       editionStatus: body.editionStatus,
       articleCount: articles.length,
       charCount: fullText.length,
@@ -1265,7 +1286,11 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
     invalidateChamberActsCache(chamberId);
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ act: {
-      id: actId, ...metadata, fullText, articles,
+      id: actId, ...metadata,
+      effectiveFrom: body.effectiveFrom || undefined,
+      effectiveTo: body.effectiveTo || undefined,
+      effectiveSource: body.effectiveSource || undefined,
+      fullText, articles,
       createdAtMs: timestampToMillis(metadata.createdAt), updatedAtMs: now.getTime(),
     } });
   } catch (error) {
@@ -1403,6 +1428,7 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
+      incidentDate = '',
       } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -1411,8 +1437,13 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
+      incidentDate?: string;
       };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
         error: 'Опишите правовую ситуацию, вопрос или текст для проверки (минимум 5 символов).',
@@ -1474,6 +1505,7 @@ app.post('/api/analyze', async (req, res) => {
       chamberActs,
       queryText: `${query}\n${safeExtraNotes}`,
       includeArchived: Boolean(includeArchived),
+      incidentDate: incidentDate || undefined,
       maxContextChars: retrievalMaxChars,
       allowExternal,
       chamberId: effectiveChamberId,
@@ -1508,6 +1540,7 @@ app.post('/api/analyze', async (req, res) => {
         {
           maxContextChars: Math.min(retrievalMaxChars, availableContextChars),
           includeArchived: Boolean(includeArchived),
+          incidentDate: incidentDate || undefined,
           plannerHints,
         },
       );
@@ -1570,7 +1603,7 @@ app.post('/api/analyze', async (req, res) => {
 
     let rawText = llmResult.text.trim();
     let structuredUsed = false;
-    if (tryStructuredAnalysis && llmResult.meta.providerType !== 'openai-compatible') {
+    if (tryStructuredAnalysis) {
       const formatted = formatStructuredAnalysisToMarkdown(rawText);
       if (formatted) {
         rawText = formatted;
@@ -1611,8 +1644,8 @@ app.post('/api/analyze', async (req, res) => {
     const finalized = await finalizeAnswerCitations({
       text: rawText,
       contextResult: citationContextResult,
-      chamberActs,
-      includeArchived: Boolean(includeArchived),
+      chamberActs: incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+      includeArchived: incidentDate ? true : Boolean(includeArchived),
       system: systemInstruction,
       allowExternal,
       mode,
@@ -1708,6 +1741,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     extraNotes = '',
     externalDraft = '',
     includeArchived = false,
+    incidentDate = '',
     debateMode = false,
   } = req.body as {
     chamberId?: string;
@@ -1716,8 +1750,13 @@ async function prepareHeavyModeContext(req: express.Request) {
     extraNotes?: string;
     externalDraft?: string;
     includeArchived?: boolean;
+    incidentDate?: string;
     debateMode?: boolean;
   };
+
+  if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+    return { ok: false as const, status: 400, error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' };
+  }
 
   const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
   if (typeof query !== 'string' || query.trim().length < 5 || query.length > queryLimit) {
@@ -1774,6 +1813,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     chamberActs,
     queryText: `${query}\n${extraNotes}`,
     includeArchived: Boolean(includeArchived),
+    incidentDate: incidentDate || undefined,
     maxContextChars: getRetrievalMaxChars(),
     allowExternal,
     chamberId: effectiveChamberId,
@@ -1800,7 +1840,12 @@ async function prepareHeavyModeContext(req: express.Request) {
     debateMode: Boolean(debateMode),
     externalDraft,
     contextResult,
-    allArticleSegments: flattenActsToSegments(chamberActs, Boolean(includeArchived)),
+    chamberActs: incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+    includeArchived: incidentDate ? true : Boolean(includeArchived),
+    allArticleSegments: flattenActsToSegments(
+      incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+      incidentDate ? true : Boolean(includeArchived),
+    ),
     commonCase,
     baseSystem,
   };
@@ -1844,14 +1889,17 @@ function buildHeavyResponsePayload(
   contextResult: ReturnType<typeof buildLegalContext>,
   isOwner: boolean,
   allArticleSegments?: PassedArticleSegment[],
+  finalized?: { text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string },
 ) {
-  const { mainContent } = splitDebateOutput(orchestration.text);
-  const checkTarget = mainContent || orchestration.text;
+  const responseText = finalized?.text ?? orchestration.text;
+  const { mainContent } = splitDebateOutput(responseText);
+  const checkTarget = mainContent || responseText;
   return {
-    text: orchestration.text,
+    text: responseText,
+    repairNote: finalized?.repairNote,
     styleAudit: auditAiCliches(checkTarget),
-    verifiedCitations: verifyCitationsAgainstPromptContext(
-      checkTarget,
+    verifiedCitations: finalized?.verifiedCitations ?? verifyCitationsAgainstPromptContext(
+      responseText,
       contextResult.selectedArticles,
       { allArticles: allArticleSegments },
     ),
@@ -1923,7 +1971,23 @@ app.post('/api/heavy-mode', async (req, res) => {
     });
     await Promise.allSettled(pendingUsageRecords);
 
-    res.json(buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments));
+    const finalized = await finalizeAnswerCitations({
+      text: orchestration.text,
+      contextResult: prep.contextResult,
+      chamberActs: prep.chamberActs,
+      includeArchived: prep.includeArchived,
+      system: prep.baseSystem,
+      allowExternal: prep.allowExternal,
+      mode: modePrefix,
+      chamberId: prep.effectiveChamberId,
+      uid: prep.accessCheck.uid,
+      userEmail: prep.accessCheck.email,
+      allowRepair: true,
+      judgeOnly: true,
+    });
+    res.json(buildHeavyResponsePayload(
+      orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments, finalized,
+    ));
   } catch (err) {
     await Promise.allSettled(pendingUsageRecords);
     if (err instanceof LlmExhaustedError && err.status === 429) void recordQuotaHit429();
@@ -1992,11 +2056,33 @@ app.post('/api/heavy-mode-stream', async (req, res) => {
     });
 
     await Promise.allSettled(pendingUsageRecords);
+    const finalized = await finalizeAnswerCitations({
+      text: orchestration.text,
+      contextResult: prep.contextResult,
+      chamberActs: prep.chamberActs,
+      includeArchived: prep.includeArchived,
+      system: prep.baseSystem,
+      allowExternal: prep.allowExternal,
+      mode: modePrefix,
+      chamberId: prep.effectiveChamberId,
+      uid: prep.accessCheck.uid,
+      userEmail: prep.accessCheck.email,
+      allowRepair: true,
+      judgeOnly: true,
+      signal: abortController.signal,
+      onProgress: (label) => writeSseEvent(res, 'progress', {
+        step: prep.debateMode ? 6 : 3,
+        totalSteps: prep.debateMode ? 6 : 3,
+        label,
+      }),
+    });
     if (!abortController.signal.aborted && !res.writableEnded) {
       writeSseEvent(
         res,
         'done',
-        buildHeavyResponsePayload(orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments),
+        buildHeavyResponsePayload(
+          orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments, finalized,
+        ),
       );
       res.end();
     }
@@ -2105,10 +2191,29 @@ async function finalizeAnswerCitations(args: {
   uid: string;
   userEmail: string;
   allowRepair: boolean;
+  judgeOnly?: boolean;
+  signal?: AbortSignal;
   onProgress?: (label: string) => void;
 }): Promise<{ text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string }> {
   const allSegments = flattenActsToSegments(args.chamberActs, args.includeArchived);
-  const verified = verifyCitationsAgainstPromptContext(args.text, args.contextResult.selectedArticles, {
+  // Verify and repair the judge's final decision only. Party submissions and hidden
+  // debate rounds remain in the document, but cannot contaminate the judge's citation status.
+  const { mainContent, roundsContent } = splitDebateOutput(args.text);
+  const sourceMain = mainContent || args.text;
+  const judgeHeading = '# Итоговая оценка судьи';
+  const judgeStart = sourceMain.lastIndexOf(judgeHeading);
+  if (args.judgeOnly && judgeStart < 0) {
+    throw new Error('Не удалось выделить итоговое решение судьи для обязательной проверки ссылок.');
+  }
+  const answerPrefix = judgeStart >= 0 ? sourceMain.slice(0, judgeStart) : '';
+  const answerText = judgeStart >= 0 ? sourceMain.slice(judgeStart) : sourceMain;
+  const reattachRounds = (finalText: string) => {
+    const rebuiltMain = answerPrefix ? `${answerPrefix}${finalText}` : finalText;
+    return roundsContent
+      ? `${rebuiltMain}\n\n${DEBATE_ROUNDS_MARKER}\n${roundsContent}`
+      : rebuiltMain;
+  };
+  const verified = verifyCitationsAgainstPromptContext(answerText, args.contextResult.selectedArticles, {
     allArticles: allSegments,
   });
   if (!args.allowRepair || !isAutoRepairEnabled() || verified.every((v) => !isProblemCitation(v))) {
@@ -2118,13 +2223,14 @@ async function finalizeAnswerCitations(args: {
   args.onProgress?.('Проверяю ссылки на нормы и исправляю найденные ошибки…');
   try {
     const outcome = await repairCitationsIfNeeded({
-      text: args.text,
+      text: answerText,
       verified,
       selectedArticles: args.contextResult.selectedArticles,
       allSegments,
       system: args.system,
       enabled: true,
-      run: ({ system, prompt, compactPromptBuilder }) =>
+      signal: args.signal,
+      run: ({ system, prompt, compactPromptBuilder, signal }) =>
         generateWithRouter({
           system,
           prompt,
@@ -2134,6 +2240,7 @@ async function finalizeAnswerCitations(args: {
           tier: 'main',
           allowExternal: args.allowExternal,
           compactPromptBuilder,
+          signal,
         }),
     });
 
@@ -2170,13 +2277,16 @@ async function finalizeAnswerCitations(args: {
     }
     if (outcome.repaired) {
       return {
-        text: outcome.text,
+        text: reattachRounds(outcome.text),
         verifiedCitations: outcome.verified,
         repairNote: `Ссылки на нормы автоматически исправлены: проблем ${outcome.problemsBefore} → ${outcome.problemsAfter}.`,
       };
     }
     return { text: args.text, verifiedCitations: verified };
   } catch (err) {
+    if (args.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+    }
     console.warn('Citation repair failed:', err instanceof Error ? err.message : String(err));
     return { text: args.text, verifiedCitations: verified };
   }
@@ -2225,6 +2335,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
+      incidentDate = '',
       } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -2233,8 +2344,13 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
+      incidentDate?: string;
       };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
         error: 'Опишите правовую ситуацию, вопрос или текст для проверки (минимум 5 символов).',
@@ -2291,6 +2407,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       chamberActs,
       queryText: `${query}\n${safeExtraNotes}`,
       includeArchived: Boolean(includeArchived),
+      incidentDate: incidentDate || undefined,
       maxContextChars: retrievalMaxChars,
       allowExternal,
       chamberId: effectiveChamberId,
@@ -2324,6 +2441,7 @@ app.post('/api/analyze-stream', async (req, res) => {
         {
           maxContextChars: Math.min(retrievalMaxChars, availableContextChars),
           includeArchived: Boolean(includeArchived),
+          incidentDate: incidentDate || undefined,
           plannerHints,
         },
       );
@@ -2347,12 +2465,12 @@ app.post('/api/analyze-stream', async (req, res) => {
         if (tryStructured && activeProviderType !== 'openai-compatible' && fullRaw.trimStart().startsWith('{')) {
           const formatted = formatPartialStructuredAnalysisToMarkdown(fullRaw);
           if (formatted && formatted !== lastRendered) {
+            // Keep generated text server-side until citation verification/repair finishes.
             lastRendered = formatted;
-            writeSseEvent(res, 'delta', { text: formatted });
           }
         } else {
+          // Do not expose an unverified draft to the client.
           lastRendered = fullRaw;
-          writeSseEvent(res, 'delta', { text: fullRaw });
         }
       };
 
@@ -2401,8 +2519,8 @@ app.post('/api/analyze-stream', async (req, res) => {
                 writeSseEvent(res, 'start', info);
               },
               onChunk: (fullText) => {
+                // Fallback generation is also withheld until the verification gate completes.
                 lastRendered = fullText;
-                writeSseEvent(res, 'delta', { text: fullText });
               },
             },
           );
@@ -2414,7 +2532,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       let rawText = llmResult.text.trim();
       let structuredUsed = false;
 
-      if (tryStructured && llmResult.meta.providerType !== 'openai-compatible') {
+      if (tryStructured) {
         const formatted = llmResult.aborted
           ? formatPartialStructuredAnalysisToMarkdown(rawText)
           : formatStructuredAnalysisToMarkdown(rawText);
@@ -2431,6 +2549,7 @@ app.post('/api/analyze-stream', async (req, res) => {
             tier: 'main',
             allowExternal,
             compactPromptBuilder: buildCompactPrompt,
+            signal: abortController.signal,
           });
           if (fallbackPlain.text.trim()) {
             llmResult = fallbackPlain;
@@ -2457,8 +2576,8 @@ app.post('/api/analyze-stream', async (req, res) => {
         const finalized = await finalizeAnswerCitations({
           text: finalDisplayText,
           contextResult: citationContextResult,
-          chamberActs,
-          includeArchived: Boolean(includeArchived),
+          chamberActs: incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+          includeArchived: incidentDate ? true : Boolean(includeArchived),
           system: systemInstruction,
           allowExternal,
           mode,
@@ -2467,6 +2586,7 @@ app.post('/api/analyze-stream', async (req, res) => {
           userEmail: accessCheck.email,
           // Прерванный пользователем ответ не «чиним»: он и так неполный
           allowRepair: !llmResult.aborted,
+          signal: abortController.signal,
           onProgress: (label) => writeSseEvent(res, 'progress', { label }),
         });
         finalDisplayText = finalized.text;
@@ -2534,6 +2654,10 @@ app.post('/api/analyze-stream', async (req, res) => {
       });
       res.end();
     } catch (streamErr) {
+      if (abortController.signal.aborted) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
       if (streamErr instanceof LlmExhaustedError && streamErr.status === 429) {
         void recordQuotaHit429();
       }
@@ -2575,14 +2699,20 @@ app.post('/api/followup-stream', async (req, res) => {
       history = [],
       question = '',
       includeArchived = false,
+      incidentDate = '',
     } = req.body as {
       chamberId?: string;
       caseSummary?: string;
       history?: Array<{ role: 'user' | 'model'; text: string }>;
       question?: string;
       includeArchived?: boolean;
+      incidentDate?: string;
     };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!question || typeof question !== 'string' || question.trim().length < 2) {
       res.status(400).json({ error: 'Введите уточняющий вопрос (минимум 2 символа).' });
       return;
@@ -2640,12 +2770,15 @@ app.post('/api/followup-stream', async (req, res) => {
       effectiveChamberId,
       accessCheck.idToken,
     );
+    const applicableChamberActs = incidentDate
+      ? selectActsForIncidentDate(chamberActs, incidentDate).acts
+      : chamberActs;
     const allowExternal = await fetchChamberAllowExternalAi(
       accessCheck.idToken,
       effectiveChamberId,
     );
 
-    const mentionedExcerpts = extractFollowupSpecificExcerpts(question, chamberActs);
+    const mentionedExcerpts = extractFollowupSpecificExcerpts(question, applicableChamberActs);
     const systemInstruction = buildFollowupSystemInstruction();
     const userPrompt = buildFollowupUserPrompt({
       caseSummary: typeof caseSummary === 'string' ? caseSummary : '',
@@ -2680,7 +2813,10 @@ app.post('/api/followup-stream', async (req, res) => {
       );
 
       const finalText = (llmResult.text || lastText).trim();
-      const allSegments = flattenActsToSegments(chamberActs, Boolean(includeArchived));
+      const allSegments = flattenActsToSegments(
+        applicableChamberActs,
+        incidentDate ? true : Boolean(includeArchived),
+      );
       // В контекст уточнения реально попали только выдержки, выбранные по текущему вопросу.
       const passedSegments = allSegments.filter((segment) =>
         Boolean(segment.content) && mentionedExcerpts.includes(segment.content),
@@ -2887,6 +3023,12 @@ ${blocksPayload}`,
       cleaned = text.trim();
     }
 
+    const integrityRejected = !hasSameLegalTextIntegrity(text, cleaned);
+    if (integrityRejected) {
+      // Keep the original document intact, but continue recording provider usage.
+      cleaned = text.trim();
+    }
+
     console.log(
       `[LLM usage] route=/api/humanize user=${accessCheck.email} edited=${scan.problematicIndices.length}/${scan.paragraphs.length} provider=${llmResult.meta.provider} model=${llmResult.meta.model} input=${llmResult.usage.promptTokens} cached=${llmResult.usage.cachedTokens} output=${llmResult.usage.candidatesTokens} total=${llmResult.usage.totalTokens}`,
     );
@@ -2922,9 +3064,13 @@ ${blocksPayload}`,
 
     res.json({
       text: cleaned,
-      styleAudit: auditAiCliches(cleaned),
-      alreadyClean: false,
-      editedParagraphs: scan.problematicIndices.length,
+      styleAudit: integrityRejected ? scan.audit : auditAiCliches(cleaned),
+      alreadyClean: integrityRejected,
+      integrityRejected,
+      message: integrityRejected
+        ? 'Редактура отклонена: модель изменила ссылку на норму или текст в кавычках. Исходный текст сохранён.'
+        : undefined,
+      editedParagraphs: integrityRejected ? 0 : scan.problematicIndices.length,
       totalParagraphs: scan.paragraphs.length,
       usage: llmResult.usage,
       meta: {
@@ -2963,13 +3109,21 @@ app.post('/api/verify-citations', async (req, res) => {
       answerText = '',
       writerProvider = '',
       isAutoStrict = false,
+      includeArchived = false,
+      incidentDate = '',
     } = req.body as {
       chamberId?: string;
       answerText?: string;
       writerProvider?: string;
       isAutoStrict?: boolean;
+      includeArchived?: boolean;
+      incidentDate?: string;
     };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!answerText || typeof answerText !== 'string' || answerText.trim().length < 20) {
       res.status(400).json({ error: 'Передайте текст ответа для перепроверки ссылок.' });
       return;
@@ -3007,23 +3161,13 @@ app.post('/api/verify-citations', async (req, res) => {
       accessCheck.idToken,
     );
 
-    const allSegments: PassedArticleSegment[] = [];
-    for (const act of chamberActs) {
-      if (act.editionStatus === 'archived') continue;
-      for (const art of act.articles) {
-        allSegments.push({
-          actId: act.id,
-          actTitle: act.title,
-          shortCode: act.shortCode,
-          hierarchyLevel: act.hierarchyLevel,
-          articleNumber: art.articleNumber,
-          heading: art.heading,
-          content: art.content,
-          repealed: art.repealed,
-          parts: art.parts,
-        });
-      }
-    }
+    const applicableChamberActs = incidentDate
+      ? selectActsForIncidentDate(chamberActs, incidentDate).acts
+      : chamberActs;
+    const allSegments = flattenActsToSegments(
+      applicableChamberActs,
+      incidentDate ? true : includeArchived === true,
+    );
 
     const citedRefs = verifyCitationsAgainstPromptContext(answerText, allSegments, { allArticles: allSegments });
     const foundWithText = citedRefs.filter((c) => c.found && c.matchedContent);
