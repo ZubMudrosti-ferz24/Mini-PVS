@@ -19,6 +19,8 @@ interface LegislationRegistryProps {
     shortCode: string;
     hierarchyLevel: HierarchyLevel;
     editionDate: string;
+    effectiveFrom?: string;
+    effectiveTo?: string;
     editionStatus: EditionStatus;
     fullText: string;
   }) => Promise<void>;
