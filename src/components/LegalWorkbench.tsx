@@ -41,10 +41,6 @@ import {
   exportAnalysisToPdf,
 } from '../utils/documentExport';
 import {
-  estimateContextWindowPercent,
-  formatCompactTokens,
-} from '../utils/usageFormat';
-import {
   computeInspectionHealthStatus,
   type InspectionHealthTone,
 } from '../utils/inspectionStatus';
@@ -90,8 +86,23 @@ interface AnalyzeResponse {
     matchedRefs: MatchedArticleRef[];
     warnings: string[];
     totalCorpusChars: number;
+    readingMode?: 'full' | 'selected';
+    totalArticles?: number;
+    includedArticleCount?: number;
+    omitted?: Array<{ actTitle: string; shortCode: string; articleNumber: string; reason: 'budget' | 'partial' }>;
   };
 }
+
+const CITATION_STATUS_LABELS: Record<NonNullable<VerifiedCitationRef['status']>, string> = {
+  verbatim: 'Подтверждена дословно',
+  confirmed: 'Статья найдена (цитаты для проверки нет)',
+  quote_mismatch: 'Цитата не совпадает с текстом статьи',
+  not_in_prompt: 'Ссылка по памяти: текст статьи модели не передавался',
+  part_missing: 'Указанных части или пункта в статье нет',
+  repealed: 'Статья утратила силу',
+  ambiguous: 'Неоднозначная ссылка: акт не указан',
+  missing: 'Такой статьи нет в базе',
+};
 
 const MAX_QUERY_CHARS = 30_000;
 const MAX_IMPORTED_DOCUMENT_CHARS = 100_000;
@@ -329,11 +340,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const activeActsCount = acts.filter((a) => a.editionStatus !== 'archived').length;
   const totalArticles = acts.reduce((sum, a) => sum + a.articleCount, 0);
   const hasCustomCharter = charter.mode !== 'default' && charter.content.trim().length > 0;
-  const contextEstimate = estimateContextWindowPercent({
-    queryChars: query.length,
-    extraNotesChars: extraNotes.length,
-    mode,
-  });
 
   const guardUsageBeforeAction = (label: string, action: () => void): boolean => {
     if (!usageSummary) {
@@ -665,6 +671,9 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
             streamedLatestText = data.text;
             setOutput(data.text);
           }
+        },
+        onProgress: (progress) => {
+          if (progress.label) setStreamingStatus(progress.label);
         },
         onDone: (rawDone) => {
           receivedDone = true;
@@ -1447,7 +1456,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                   className="w-full px-3 py-2 text-sm leading-relaxed bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E] resize-y"
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
-                  Отдельный вход для судьи; позиции прокурора и защиты друг от друга изолированы.
+                  Отдельный вход для судьи; позиции истца и ответчика друг от друга изолированы.
                 </p>
               </div>
             )}
@@ -1512,29 +1521,39 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
               )}
             </div>
 
-            {/* Context window meter for current query */}
-            <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2A2A33] space-y-1.5 text-xs">
+            {/* Actual token usage returned by the model provider */}
+            <div
+              className="p-2.5 rounded-md bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#2A2A33] space-y-2 text-xs"
+              aria-live="polite"
+              aria-label="Фактический расход токенов"
+            >
               <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-[#A1A1AA]">
-                <span>Окно модели для запроса:</span>
-                <span className="font-mono-tabular font-medium text-slate-900 dark:text-white">
-                  ~{contextEstimate.contextPercent}% (~{formatCompactTokens(contextEstimate.estimatedTokens)} из {formatCompactTokens(contextEstimate.windowTokens)} ток.)
+                <span className="font-medium">Фактически затраченные ресурсы:</span>
+                <span className="font-medium text-slate-900 dark:text-white">
+                  {loading ? 'в процессе' : llmUsage ? 'по ответу модели' : 'нет данных'}
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-[#272730] overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-200 ${
-                    contextEstimate.contextPercent >= 70
-                      ? 'bg-red-600 dark:bg-red-500'
-                      : contextEstimate.contextPercent >= 30
-                      ? 'bg-amber-500 dark:bg-amber-400'
-                      : 'bg-emerald-600 dark:bg-emerald-500'
-                  }`}
-                  style={{ width: `${Math.max(2, Math.min(100, contextEstimate.contextPercent))}%` }}
-                />
-              </div>
-              {(contextEstimate.contextPercent >= 70 || query.length + extraNotes.length >= 25_000) && (
-                <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
-                  Большой объём запроса — при переключении на внешнюю резервную модель контекст будет автоматически сокращён.
+              {llmUsage && llmUsage.totalTokens > 0 ? (
+                <>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono-tabular">
+                    <div className="text-slate-500 dark:text-[#9CA3AF]">Вход:</div>
+                    <div className="text-right text-slate-900 dark:text-white">{llmUsage.promptTokens.toLocaleString('ru-RU')}</div>
+                    <div className="text-slate-500 dark:text-[#9CA3AF]">Из кэша:</div>
+                    <div className="text-right text-slate-900 dark:text-white">{llmUsage.cachedTokens.toLocaleString('ru-RU')}</div>
+                    <div className="text-slate-500 dark:text-[#9CA3AF]">Выход:</div>
+                    <div className="text-right text-slate-900 dark:text-white">{llmUsage.candidatesTokens.toLocaleString('ru-RU')}</div>
+                    <div className="font-semibold text-slate-700 dark:text-[#D4D4D8]">Всего:</div>
+                    <div className="text-right font-semibold text-slate-900 dark:text-white">{llmUsage.totalTokens.toLocaleString('ru-RU')}</div>
+                  </div>
+                  <p className="text-[11px] leading-snug text-slate-500 dark:text-[#9CA3AF]">
+                    Значения получены от провайдера после завершения запроса; приблизительная оценка до запуска не используется.
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] leading-snug text-slate-500 dark:text-[#9CA3AF]">
+                  {loading
+                    ? 'Анализ выполняется. Фактическая статистика появится после ответа модели.'
+                    : 'Статистика появится здесь после завершённого анализа. Для ранее сохранённых дел данные о расходе не сохранялись.'}
                 </p>
               )}
             </div>
@@ -1626,9 +1645,11 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                     </span>
                   )}
                   {contextMeta && (
-                    <span>
+                    <span title="Сколько статей из базы реально передано нейросейти в этом запросе">
                       {contextMeta.usedFullCorpus
-                        ? `Актуальный корпус (${contextMeta.includedActTitles.length} НПА)`
+                        ? `Прочитана вся база: ${contextMeta.totalArticles ?? ''} ст. из ${contextMeta.includedActTitles.length} НПА`
+                        : contextMeta.totalArticles
+                        ? `Прочитано ${contextMeta.includedArticleCount ?? 0} из ${contextMeta.totalArticles} ст. (${contextMeta.includedActTitles.length} НПА)`
                         : `Статьи из ${contextMeta.includedActTitles.length} НПА`}
                     </span>
                   )}
@@ -2037,33 +2058,46 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                 {verifiedCitations.length > 0 && (
                   <div className="space-y-2">
                     <div className="font-medium text-slate-700 dark:text-[#D4D4D8]">
-                      Сверка упоминаний норм с переданной базой ({verifiedCitations.filter((c) => c.found).length} найдено · {verifiedCitations.filter((c) => !c.found).length} не найдено):
+                      Сверка ссылок на нормы: подтверждено дословно {verifiedCitations.filter((c) => c.status === 'verbatim').length} · требуют проверки {verifiedCitations.filter((c) => (c.status ? c.status !== 'verbatim' && c.status !== 'confirmed' : !c.found)).length} из {verifiedCitations.length}:
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {verifiedCitations.map((cit) =>
-                        cit.found ? (
+                      {verifiedCitations.map((cit) => {
+                        const status = cit.status || (cit.found ? 'confirmed' : 'missing');
+                        const good = status === 'verbatim' || status === 'confirmed';
+                        const warn = status === 'confirmed';
+                        const tone = good
+                          ? warn
+                            ? 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/30 text-sky-800 dark:text-sky-300'
+                            : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                          : status === 'quote_mismatch' || status === 'not_in_prompt' || status === 'part_missing' || status === 'repealed' || status === 'ambiguous'
+                          ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/40 text-amber-900 dark:text-amber-300'
+                          : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/30 text-red-700 dark:text-red-300';
+                        const label = CITATION_STATUS_LABELS[status];
+                        const note = cit.statusNote && !good ? ` ${cit.statusNote}` : '';
+                        return (
                           <button
                             key={cit.id}
                             type="button"
+                            disabled={!cit.matchedContent}
                             aria-expanded={activeCitationId === cit.id}
+                            title={`${label}.${note}`}
                             onClick={() =>
                               setActiveCitationId((prev) => (prev === cit.id ? null : cit.id))
                             }
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-medium transition-colors text-left"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border font-medium transition-colors text-left ${tone} ${cit.matchedContent ? '' : 'cursor-default'}`}
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>{cit.rawCitation}</span>
+                            {good ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>
+                              {cit.rawCitation}
+                              {good ? '' : ` — ${label}`}
+                            </span>
                           </button>
-                        ) : (
-                          <span
-                            key={cit.id}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 font-medium"
-                          >
-                            <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>{cit.rawCitation} — Нормы нет в загруженной базе, проверьте вручную</span>
-                          </span>
-                        ),
-                      )}
+                        );
+                      })}
                     </div>
 
                     {activeCitationId &&
@@ -2175,12 +2209,6 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                         </span>
                       </>
                     )}
-                  </div>
-                )}
-
-                {llmUsage && (
-                  <div className="font-mono-tabular text-slate-500 dark:text-[#9CA3AF]">
-                    Токены: вход {llmUsage.promptTokens} (из кэша {llmUsage.cachedTokens}), выход {llmUsage.candidatesTokens}
                   </div>
                 )}
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildAnalyzeUserPrompt, buildSystemInstruction } from './legalPrompt';
+import { buildAnalyzeUserPrompt, buildSystemInstruction, formatElementCheckMarkdown, formatNormMarkdown } from './legalPrompt';
 
 test('buildSystemInstruction enforces San Andreas Orlando scope and bans RF legal grounding', () => {
   const prompt = buildSystemInstruction('analysis');
@@ -48,4 +48,56 @@ test('buildAnalyzeUserPrompt combines legislation context with case query', () =
   assert.match(userPrompt, /=== РЕЕСТР ===/);
   assert.match(userPrompt, /Истец обжалует штраф\./);
   assert.match(userPrompt, /Приложена квитанция\./);
+});
+
+test('системная инструкция всех режимов содержит протокол цитирования, даже при замене регламента', () => {
+  for (const mode of ['analysis', 'document', 'consultation'] as const) {
+    const base = buildSystemInstruction(mode);
+    assert.match(base, /ПРОТОКОЛ РАБОТЫ С НОРМАМИ/);
+    assert.match(base, /ДОСЛОВНАЯ цитата/);
+  }
+  const replaced = buildSystemInstruction('analysis', undefined, {
+    mode: 'custom_replace',
+    title: 'Свой регламент',
+    content: 'Пиши кратко.',
+  });
+  assert.match(replaced, /ПРОТОКОЛ РАБОТЫ С НОРМАМИ/);
+});
+
+test('пользовательский промпт напоминает перечитать блоки норм после данных', () => {
+  const p = buildAnalyzeUserPrompt({ legalContextText: 'БАЗА', userQuery: 'Вопрос.' });
+  assert.ok(p.indexOf('БАЗА') < p.indexOf('Вопрос.'));
+  assert.ok(p.indexOf('Вопрос.') < p.indexOf('ПЕРЕД ОТВЕТОМ'));
+});
+
+
+test('legal response style prefers paragraphs and avoids decorative bullet markers', () => {
+  const prompt = buildSystemInstruction('analysis');
+  assert.match(prompt, /НЕ используй маркированные списки/);
+  assert.match(prompt, /Основной формат — полноценные абзацы/);
+  const norm = formatNormMarkdown({
+    normId: 'ПК SA:ст.12',
+    act: 'ПК SA',
+    article: '12',
+    quote: 'Текст нормы.',
+    relevance: 'Применимо к делу.',
+  });
+  const element = formatElementCheckMarkdown({
+    normId: 'ПК SA:ст.12',
+    element: 'Полномочие',
+    fact: 'Подтверждено материалами',
+    status: 'выполнено',
+  });
+  assert.doesNotMatch(norm, /^[-•]/);
+  assert.doesNotMatch(element, /^[-•]/);
+  assert.match(norm, /Цитата:/);
+});
+
+
+test('analysis instructions require calibrated conclusions and distinguish missing evidence from contrary proof', () => {
+  const prompt = buildSystemInstruction('analysis');
+  assert.match(prompt, /Не делай категоричный вывод/);
+  assert.match(prompt, /Отсутствие документа, видеозаписи или иного доказательства само по себе не доказывает противоположное событие/);
+  assert.match(prompt, /каждое спорное обстоятельство атрибутируй стороне или источнику/i);
+  assert.match(prompt, /норма → её юридические условия → подтверждающий\/опровергающий факт/);
 });

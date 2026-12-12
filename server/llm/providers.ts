@@ -370,6 +370,91 @@ export class HttpStatusError extends Error {
   }
 }
 
+function isNvidiaIntegrateSlot(slot: ExternalSlotConfig): boolean {
+  try {
+    return new URL(slot.baseUrl).hostname.toLowerCase() === 'integrate.api.nvidia.com';
+  } catch {
+    return false;
+  }
+}
+
+function isNvidiaNemotronSlot(slot: ExternalSlotConfig): boolean {
+  return isNvidiaIntegrateSlot(slot) &&
+    slot.model.toLowerCase().startsWith('nvidia/nemotron-3.5-super-vl');
+}
+
+async function resolveNvidiaPendingResponse(
+  response: Response,
+  slot: ExternalSlotConfig,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
+  if (response.status !== 202) return response;
+  if (!isNvidiaIntegrateSlot(slot)) {
+    throw new Error(`${slot.name}: провайдер вернул HTTP 202 (запрос принят, ответ ещё не готов)`);
+  }
+
+  let requestId = response.headers.get('nvcf-reqid') || response.headers.get('x-nvcf-reqid') || '';
+  if (!requestId) {
+    try {
+      const pendingBody = await response.json() as { requestId?: string; request_id?: string };
+      requestId = pendingBody.requestId || pendingBody.request_id || '';
+    } catch {
+      // The documented request ID is normally returned in the nvcf-reqid response header.
+    }
+  } else {
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  if (!requestId || !/^[a-zA-Z0-9-]{8,64}$/.test(requestId)) {
+    throw new Error(`${slot.name}: NVIDIA приняла запрос (202), но не вернула корректный nvcf-reqid`);
+  }
+
+  const base = new URL(slot.baseUrl);
+  const location = response.headers.get('location');
+  const pollUrl = location
+    ? new URL(location, `${base.origin}${base.pathname.replace(/\/$/, '')}/`)
+    : new URL(`status/${encodeURIComponent(requestId)}`, `${base.origin}${base.pathname.replace(/\/$/, '')}/`);
+  if (pollUrl.origin !== base.origin) {
+    throw new Error(`${slot.name}: NVIDIA вернула адрес опроса статуса на другом домене; запрос не перенаправлен`);
+  }
+
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if (signal.aborted) throw signal.reason || new Error('NVIDIA status polling aborted');
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, 1500);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal.reason || new Error('NVIDIA status polling aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+    const polled = await fetchImpl(pollUrl.toString(), {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${slot.apiKey}`,
+      },
+      signal,
+    });
+    if (polled.status === 202) {
+      await polled.body?.cancel().catch(() => undefined);
+      continue;
+    }
+    if (polled.status === 404) {
+      await polled.body?.cancel().catch(() => undefined);
+      throw new Error(`${slot.name}: NVIDIA status endpoint не распознал принятый запрос; результат не удалось получить`);
+    }
+    return polled;
+  }
+
+  throw new Error(`${slot.name}: NVIDIA не завершила принятый запрос до истечения лимита ожидания (request ${requestId})`);
+}
+
 export async function callOpenAiCompatibleProvider(
   params: {
     slot: ExternalSlotConfig;
@@ -387,7 +472,7 @@ export async function callOpenAiCompatibleProvider(
     prompt,
     maxOutputTokens,
     temperature = 0.2,
-    timeoutMs = 45_000,
+    timeoutMs = isNvidiaNemotronSlot(slot) ? 120_000 : 45_000,
   } = params;
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
@@ -399,20 +484,25 @@ export async function callOpenAiCompatibleProvider(
     model: slot.model,
     messages,
     temperature,
+    ...(isNvidiaNemotronSlot(slot)
+      ? { reasoning_effort: 'none' }
+      : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
   }
 
-  const response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${slot.apiKey}`,
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: timeoutSignal,
   });
+  response = await resolveNvidiaPendingResponse(response, slot, timeoutSignal, fetchImpl);
 
   if (!response.ok) {
     let errDetail = `HTTP ${response.status}`;
@@ -442,6 +532,7 @@ export async function callOpenAiCompatibleProvider(
 
   const payload = (await response.json()) as {
     choices?: Array<{
+      finish_reason?: string | null;
       message?: {
         content?: string | Array<{ type?: string; text?: string }>;
       };
@@ -450,6 +541,7 @@ export async function callOpenAiCompatibleProvider(
       prompt_tokens?: number;
       completion_tokens?: number;
       total_tokens?: number;
+      completion_tokens_details?: { reasoning_tokens?: number };
     };
   };
 
@@ -465,7 +557,12 @@ export async function callOpenAiCompatibleProvider(
 
   const text = stripThinkBlocks(contentStr);
   if (!text) {
-    throw new Error(`${slot.name}: модель вернула пустой ответ`);
+    const finishReason = payload.choices?.[0]?.finish_reason || 'unknown';
+    const completionTokens = Number(payload.usage?.completion_tokens || 0);
+    const reasoningTokens = Number(payload.usage?.completion_tokens_details?.reasoning_tokens || 0);
+    throw new Error(
+      `${slot.name}: пустой финальный ответ (finish_reason=${finishReason}, output_tokens=${completionTokens}, reasoning_tokens=${reasoningTokens})`,
+    );
   }
 
   const promptTokens = Number(payload.usage?.prompt_tokens || 0);
@@ -511,7 +608,7 @@ export async function callOpenAiStreamProvider(
   // Cloudflare Workers AI can take longer to produce its first token on large legal prompts.
   // Keep a bounded provider timeout while preserving the caller's AbortSignal for user Stop.
   const effectiveTimeoutMs =
-    timeoutMs ?? (slot.baseUrl.toLowerCase().includes('cloudflare') ? 150_000 : 55_000);
+    timeoutMs ?? (isNvidiaNemotronSlot(slot) ? 120_000 : slot.baseUrl.toLowerCase().includes('cloudflare') ? 150_000 : 55_000);
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (system && system.trim()) {
     messages.push({ role: 'system', content: system });
@@ -523,6 +620,9 @@ export async function callOpenAiStreamProvider(
     messages,
     temperature,
     stream: true,
+    ...(isNvidiaNemotronSlot(slot)
+      ? { reasoning_effort: 'none', stream_options: { include_usage: true } }
+      : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
@@ -533,7 +633,7 @@ export async function callOpenAiStreamProvider(
     ? AbortSignal.any([signal, timeoutSignal])
     : timeoutSignal;
 
-  const response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+  let response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -542,6 +642,7 @@ export async function callOpenAiStreamProvider(
     body: JSON.stringify(body),
     signal: combinedSignal,
   });
+  response = await resolveNvidiaPendingResponse(response, slot, combinedSignal, fetchImpl);
 
   if (!response.ok) {
     let errDetail = `HTTP ${response.status}`;
@@ -585,6 +686,8 @@ export async function callOpenAiStreamProvider(
   let promptTokens = 0;
   let candidatesTokens = 0;
   let totalTokens = 0;
+  let finishReason = '';
+  let reasoningTokens = 0;
 
   try {
     while (true) {
@@ -609,8 +712,17 @@ export async function callOpenAiStreamProvider(
         if (!dataPart || dataPart === '[DONE]') continue;
         try {
           const parsed = JSON.parse(dataPart) as {
-            choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
-            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+            choices?: Array<{
+              delta?: { content?: string };
+              message?: { content?: string };
+              finish_reason?: string | null;
+            }>;
+            usage?: {
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              total_tokens?: number;
+              completion_tokens_details?: { reasoning_tokens?: number };
+            };
           };
           const piece =
             parsed.choices?.[0]?.delta?.content ??
@@ -632,9 +744,13 @@ export async function callOpenAiStreamProvider(
               }
             }
           }
+          if (parsed.choices?.[0]?.finish_reason) {
+            finishReason = parsed.choices[0].finish_reason || '';
+          }
           if (parsed.usage) {
             promptTokens = Number(parsed.usage.prompt_tokens || promptTokens);
             candidatesTokens = Number(parsed.usage.completion_tokens || candidatesTokens);
+            reasoningTokens = Number(parsed.usage.completion_tokens_details?.reasoning_tokens || reasoningTokens);
             totalTokens = Number(
               parsed.usage.total_tokens || promptTokens + candidatesTokens,
             );
@@ -659,7 +775,9 @@ export async function callOpenAiStreamProvider(
 
   const finalText = stripThinkBlocks(rawAccumulated);
   if (!finalText) {
-    throw new Error(`${slot.name}: модель вернула пустой ответ`);
+    throw new Error(
+      `${slot.name}: пустой потоковый ответ (finish_reason=${finishReason || 'unknown'}, output_tokens=${candidatesTokens}, reasoning_tokens=${reasoningTokens})`,
+    );
   }
 
   return {

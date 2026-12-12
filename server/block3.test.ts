@@ -64,8 +64,8 @@ test('supportsExplicitTemperature omits temperature for Gemini 4 models and allo
   assert.equal(supportsExplicitTemperature('models/gemini-4-neon'), false);
   assert.equal(supportsExplicitTemperature('gemini-3.1-flash-lite'), true);
 
-  assert.equal(resolveGenerationProfile('analysis', 'Длинный текст дела '.repeat(30)).temperature, 0.3);
-  assert.equal(resolveGenerationProfile('document', 'Длинный текст иска '.repeat(30)).temperature, 0.3);
+  assert.equal(resolveGenerationProfile('analysis', 'Длинный текст дела '.repeat(30)).temperature, 0.2);
+  assert.equal(resolveGenerationProfile('document', 'Длинный текст иска '.repeat(30)).temperature, 0.2);
   assert.equal(resolveGenerationProfile('consultation', 'Вопрос').temperature, undefined);
 });
 
@@ -116,4 +116,29 @@ test('AI citation cross-verification prompt includes only cited articles and par
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].verdict, 'contradicts');
   assert.equal(parsed[0].norm, 'ст. 14 ПК SA');
+});
+
+test('структурный ответ с normId и цитатой выводит каноничную ссылку, цитату и разбор по элементам', async () => {
+  const { formatStructuredAnalysisToMarkdown, formatPartialStructuredAnalysisToMarkdown } = await import('./legalPrompt');
+  const json = JSON.stringify({
+    briefConclusion: 'Вывод.',
+    establishedFacts: 'Факты.',
+    applicableNorms: [
+      { normId: 'ПК SA:ст.14', act: 'пк', article: '14', quote: '«Сотрудник обязан разъяснить права»', relevance: 'Порядок задержания.' },
+    ],
+    elementChecks: [
+      { normId: 'ПК SA:ст.14', element: 'разъяснение прав', fact: 'права не разъяснены', status: 'не выполнено' },
+    ],
+    legalAnalysis: 'Анализ.',
+    proceduralIssues: '',
+    finalPosition: 'Позиция.',
+    missingInformation: '',
+  });
+  const md = formatStructuredAnalysisToMarkdown(json)!;
+  assert.match(md, /\*\*Ст\. 14 ПК SA\*\* — Порядок задержания\.\nЦитата: «Сотрудник обязан разъяснить права»/);
+  assert.match(md, /\*\*Разбор по элементам норм:\*\*\n\*\*Ст\. 14 ПК SA\*\*: разъяснение прав → права не разъяснены \(не выполнено\)/);
+
+  const partial = formatPartialStructuredAnalysisToMarkdown(json.slice(0, json.indexOf('"proceduralIssues"')))!;
+  assert.match(partial, /Цитата: «Сотрудник обязан разъяснить права»/);
+  assert.match(partial, /Разбор по элементам норм/);
 });

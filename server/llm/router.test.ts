@@ -9,6 +9,7 @@ import {
 } from './index';
 import {
   callOpenAiCompatibleProvider,
+  callOpenAiStreamProvider,
   HttpStatusError,
   sanitizeTextForExternalProvider,
   stripThinkBlocks,
@@ -73,17 +74,30 @@ test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys'
     EXT1_API_KEY: 'secret_mistral',
     EXT1_MODEL: 'mistral-small-latest',
     EXT1_ROLE: 'both',
+    EXT2_NAME: 'NVIDIA NIM',
+    EXT2_BASE_URL: 'https://integrate.api.nvidia.com/v1',
+    EXT2_API_KEY: 'secret_nvidia',
+    EXT2_MODEL: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    EXT2_ROLE: 'both',
+    EXT2_MAX_INPUT_TOKENS: '100000',
   });
 
   assert.equal(cfg.modelMain, 'gemini-3.5-flash-lite');
+  assert.equal(cfg.priorityMain?.[0], 'nvidia');
+  assert.equal(cfg.priorityFallback?.[0], 'nvidia');
   assert.equal(cfg.externalSlots[0].baseUrl, 'https://api.mistral.ai/v1');
   assert.equal(cfg.externalSlots[0].configured, true);
+  assert.equal(cfg.externalSlots[1].name, 'NVIDIA NIM');
+  assert.equal(cfg.externalSlots[1].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  assert.equal(cfg.externalSlots[1].maxInputTokens, 100000);
+  assert.equal(cfg.externalSlots[1].configured, true);
 
   const overview = getPublicLlmOverview(cfg);
   const serialized = JSON.stringify(overview);
   assert.equal(serialized.includes('secret_g1'), false);
   assert.equal(serialized.includes('secret_g2'), false);
   assert.equal(serialized.includes('secret_mistral'), false);
+  assert.equal(serialized.includes('secret_nvidia'), false);
   assert.equal(overview.hasPrimaryKey, true);
   assert.equal(overview.hasBackupKey, true);
   assert.equal(overview.slots[0].baseHost, 'api.mistral.ai');
@@ -139,6 +153,113 @@ test('callOpenAiCompatibleProvider omits thinking parameter and strips <think> f
   assert.ok(capturedBody);
   assert.equal('thinking' in capturedBody, false);
   assert.equal('thinkingConfig' in capturedBody, false);
+});
+
+test('NVIDIA Nemotron disables hidden reasoning and reports streamed usage without changing other providers', async () => {
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+  let capturedBody: Record<string, unknown> = {};
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '<think>internal</think>Юридический вывод.' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  const result = await callOpenAiCompatibleProvider({
+    slot: nvidiaSlot,
+    system: 'Ты правовой аналитик.',
+    prompt: 'Проверь правовую норму.',
+    maxOutputTokens: 2000,
+  }, mockFetch);
+
+  assert.equal(result.text, 'Юридический вывод.');
+  assert.equal(capturedBody.reasoning_effort, 'none');
+  assert.equal('chat_template_kwargs' in capturedBody, false);
+  assert.equal(capturedBody.model, nvidiaSlot.model);
+
+  let streamBody: Record<string, unknown> = {};
+  const sse = [
+    'data: {"choices":[{"delta":{"content":"Проверенный ответ."},"finish_reason":null}]}',
+    '',
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+    '',
+    'data: {"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":45,"total_tokens":168}}',
+    '',
+    'data: [DONE]',
+    '',
+  ].join('\n');
+  const streamFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    streamBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(sse, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  }) as typeof fetch;
+  const streamed = await callOpenAiStreamProvider({
+    slot: nvidiaSlot,
+    system: 'Ты правовой аналитик.',
+    prompt: 'Проверь норму.',
+    maxOutputTokens: 2000,
+  }, streamFetch);
+  assert.equal(streamed.text, 'Проверенный ответ.');
+  assert.equal(streamed.usage.promptTokens, 123);
+  assert.equal(streamed.usage.candidatesTokens, 45);
+  assert.equal(streamed.usage.totalTokens, 168);
+  assert.equal(streamBody.reasoning_effort, 'none');
+  assert.deepEqual(streamBody.stream_options, { include_usage: true });
+  assert.equal(streamBody.stream, true);
+});
+
+test('NVIDIA empty response reports max-token exhaustion without exposing reasoning text', async () => {
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+  const mockFetch = (async () => new Response(JSON.stringify({
+    choices: [{ message: { content: '', reasoning: 'must not leak' }, finish_reason: 'length' }],
+    usage: {
+      prompt_tokens: 12000,
+      completion_tokens: 9000,
+      total_tokens: 21000,
+      completion_tokens_details: { reasoning_tokens: 9000 },
+    },
+  }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })) as typeof fetch;
+
+  await assert.rejects(
+    callOpenAiCompatibleProvider({
+      slot: nvidiaSlot,
+      prompt: 'Длинный правовой контекст',
+      maxOutputTokens: 9000,
+    }, mockFetch),
+    (err: unknown) => {
+      assert.match(String(err), /finish_reason=length/);
+      assert.match(String(err), /reasoning_tokens=9000/);
+      assert.doesNotMatch(String(err), /must not leak/);
+      return true;
+    },
+  );
 });
 
 test('router retries twice on 503 transient failure before failing over to backup key', async () => {
@@ -333,7 +454,7 @@ test('router rebuilds shorter context or skips external slot exceeding maxInputT
         apiKey: 'k2',
         model: 'large-m',
         role: 'writer',
-        maxInputTokens: 30000,
+        maxInputTokens: 1000,
         configured: true,
       },
     ],
@@ -343,7 +464,7 @@ test('router rebuilds shorter context or skips external slot exceeding maxInputT
   const res = await generateWithRouter(
     {
       system: 'S',
-      prompt: 'А'.repeat(2000),
+      prompt: 'А'.repeat(10000),
       tier: 'main',
       allowExternal: true,
       compactPromptBuilder: (cap) => {
@@ -368,6 +489,7 @@ test('router rebuilds shorter context or skips external slot exceeding maxInputT
 
   assert.deepEqual(usedSlots, ['LargeSlot']);
   assert.equal(res.meta.provider, 'LargeSlot');
+  assert.equal(res.meta.compacted, true);
 });
 
 test('checker tier prefers different provider when requested and testExternalSlotConnection checks /models', async () => {
@@ -453,6 +575,117 @@ test('configured Cloudflare priority is applied before Gemini for main tier', as
   assert.equal(result.meta.externalUsed, true);
 });
 
+
+test('configured NVIDIA priority is applied before Gemini for main tier', async () => {
+  clearQuarantine();
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+  const cfg = makeTestConfig({
+    modelMain: 'gemini-3.5-flash-lite',
+    priorityMain: ['nvidia', 'gemini-3.5-flash-lite'],
+    externalSlots: [makeTestConfig().externalSlots[0], nvidiaSlot, makeTestConfig().externalSlots[2]],
+  });
+  const calls: string[] = [];
+  const result = await generateWithRouter(
+    { prompt: 'Проверь фабулу дела', tier: 'main', allowExternal: true },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        calls.push(slot.name);
+        return {
+          text: 'Ответ NVIDIA',
+          usage: { promptTokens: 10, candidatesTokens: 5, cachedTokens: 0, totalTokens: 15 },
+        };
+      },
+      callGemini: async ({ model }) => {
+        calls.push(model);
+        return {
+          text: 'Ответ Gemini',
+          usage: { promptTokens: 10, candidatesTokens: 5, cachedTokens: 0, totalTokens: 15 },
+        };
+      },
+    },
+  );
+  assert.deepEqual(calls, ['NVIDIA NIM']);
+  assert.equal(result.meta.provider, 'NVIDIA NIM');
+  assert.equal(result.meta.model, nvidiaSlot.model);
+});
+
+test('NVIDIA HTTP 202 responses are polled without resubmitting inference', async () => {
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+
+  const makePendingFetch = (pendingPolls: number) => {
+    const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+    let polls = 0;
+    const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const method = String(init?.method || 'GET');
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      calls.push({ url: String(url), method, body });
+      if (method === 'POST') {
+        return new Response(JSON.stringify({ status: 'pending' }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json', 'nvcf-reqid': 'req-12345678' },
+        });
+      }
+      polls++;
+      if (polls <= pendingPolls) {
+        return new Response(JSON.stringify({ status: 'pending' }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'Ответ после ожидания NVIDIA' } }],
+        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    return { calls, mockFetch };
+  };
+
+  const nonStream = makePendingFetch(1);
+  const result = await callOpenAiCompatibleProvider({
+    slot: nvidiaSlot,
+    prompt: 'Проверь норму.',
+    maxOutputTokens: 4096,
+    timeoutMs: 10_000,
+  }, nonStream.mockFetch);
+  assert.equal(result.text, 'Ответ после ожидания NVIDIA');
+  assert.equal(nonStream.calls.filter((call) => call.method === 'POST').length, 1);
+  assert.equal(nonStream.calls.filter((call) => call.method === 'GET').length, 2);
+  assert.equal(nonStream.calls[1].url, 'https://integrate.api.nvidia.com/v1/status/req-12345678');
+
+  const stream = makePendingFetch(0);
+  const streamed = await callOpenAiStreamProvider({
+    slot: nvidiaSlot,
+    prompt: 'Проверь норму.',
+    maxOutputTokens: 4096,
+    timeoutMs: 10_000,
+  }, stream.mockFetch);
+  assert.equal(streamed.text, 'Ответ после ожидания NVIDIA');
+  assert.equal(stream.calls.filter((call) => call.method === 'POST').length, 1);
+  assert.equal(stream.calls[0].body.stream, true);
+  assert.equal(stream.calls.filter((call) => call.method === 'GET').length, 1);
+});
 
 test('testExternalSlotConnection uses chat completions POST for Cloudflare Workers AI', async () => {
   const cloudflareSlot = {

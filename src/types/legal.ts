@@ -72,12 +72,33 @@ export const DOCUMENT_TYPES = [
   'Юридическое заключение (справка)',
 ] as const;
 
+export interface ArticlePoint {
+  /** Метка пункта как в тексте: «3», «а», «2.1». */
+  label: string;
+  text: string;
+}
+
+export interface ArticlePart {
+  /** Номер части как в тексте («1», «2», «5.1»); пустая строка, если нумерованных частей нет. */
+  number: string;
+  text: string;
+  points: ArticlePoint[];
+}
+
 export interface ArticleSegment {
   id: string;
   articleNumber: string;
   heading: string;
   content: string;
   charCount: number;
+  /** Глава/раздел, в которой стоит статья (метаданные, не часть текста). */
+  chapter?: string;
+  /** Статья помечена как утратившая силу / исключённая. */
+  repealed?: boolean;
+  /** Сегмент — преамбула (текст до первой статьи). */
+  isPreamble?: boolean;
+  /** Размеченные части и пункты статьи (если распознаны). */
+  parts?: ArticlePart[];
 }
 
 export interface LawAct {
@@ -191,6 +212,27 @@ export interface LlmSlotTestResult {
   suggestedModels?: string[];
 }
 
+/**
+ * Итог детерминированной проверки ссылки кодом (без ИИ).
+ * - verbatim: норма выдана модели, цитата найдена в тексте статьи дословно;
+ * - confirmed: статья найдена среди выданных модели, цитаты для проверки не было;
+ * - quote_mismatch: статья найдена, но цитаты в ней нет (перефразирование/выдумка);
+ * - not_in_prompt: такая статья есть в базе, но текст модели не передавался (ссылка «по памяти»);
+ * - part_missing: статья найдена, но указанных части/пункта в ней нет;
+ * - repealed: статья найдена, но помечена как утратившая силу;
+ * - ambiguous: номер без акта, подходящих статей несколько;
+ * - missing: такой статьи нет в базе.
+ */
+export type CitationStatus =
+  | 'verbatim'
+  | 'confirmed'
+  | 'quote_mismatch'
+  | 'not_in_prompt'
+  | 'part_missing'
+  | 'repealed'
+  | 'ambiguous'
+  | 'missing';
+
 export interface VerifiedCitationRef {
   id: string;
   rawCitation: string;
@@ -198,11 +240,18 @@ export interface VerifiedCitationRef {
   clauseHint?: string;
   actHint?: string;
   found: boolean;
+  matchedActId?: string;
   matchedActTitle?: string;
   matchedShortCode?: string;
   matchedArticleLabel?: string;
   matchedHeading?: string;
   matchedContent?: string;
+  /** Подробный статус проверки (новое поле; старые ответы из архива его не содержат). */
+  status?: CitationStatus;
+  /** Цитата, которую привела модель для этой нормы. */
+  quote?: string;
+  /** Пояснение к статусу по-русски. */
+  statusNote?: string;
 }
 
 export type AiClaimVerdict = 'confirmed' | 'not_confirmed' | 'contradicts';

@@ -23,33 +23,22 @@ test('resolveGenerationProfile allocates thinking depth and output caps by mode 
   assert.ok(longText.length >= 400);
 
   assert.deepEqual(resolveGenerationProfile('consultation', longText), {
-    thinking: 'LOW',
-    maxOutputTokens: 4000,
-  });
-
-  assert.deepEqual(resolveGenerationProfile('analysis', shortText), {
-    thinking: 'LOW',
-    maxOutputTokens: 6000,
-    temperature: 0.3,
-  });
-
-  assert.deepEqual(resolveGenerationProfile('analysis', longText), {
     thinking: 'MEDIUM',
-    maxOutputTokens: 6000,
-    temperature: 0.3,
+    maxOutputTokens: 5000,
   });
 
-  assert.deepEqual(resolveGenerationProfile('document', shortText), {
-    thinking: 'LOW',
-    maxOutputTokens: 8000,
-    temperature: 0.3,
-  });
-
-  assert.deepEqual(resolveGenerationProfile('document', longText), {
-    thinking: 'MEDIUM',
-    maxOutputTokens: 8000,
-    temperature: 0.3,
-  });
+  for (const text of [shortText, longText]) {
+    assert.deepEqual(resolveGenerationProfile('analysis', text), {
+      thinking: 'MEDIUM',
+      maxOutputTokens: 9000,
+      temperature: 0.2,
+    });
+    assert.deepEqual(resolveGenerationProfile('document', text), {
+      thinking: 'MEDIUM',
+      maxOutputTokens: 10000,
+      temperature: 0.2,
+    });
+  }
 });
 
 test('buildAnalyzeUserPrompt places deterministic legal context prefix before variable user query', () => {

@@ -25,10 +25,13 @@ export function buildCitationVerificationPrompt(
   const articlesWithText = citedRefs.filter((r) => r.found && r.matchedContent);
 
   const articlesBlock = articlesWithText
-    .slice(0, 18)
+    .slice(0, 30)
     .map((ref) => {
-      const snippet = (ref.matchedContent || '').slice(0, 3500);
-      return `--- ${ref.matchedActTitle || ref.matchedShortCode || 'НПА'} · ${ref.matchedArticleLabel || ref.articleNumber} ---\n${snippet}`;
+      const snippet = (ref.matchedContent || '').slice(0, 7000);
+      const statusWarning = ref.status === 'repealed'
+        ? 'ВНИМАНИЕ: НОРМА ПОМЕЧЕНА В БАЗЕ КАК УТРАТИВШАЯ СИЛУ. Не считай её действующим правовым основанием.'
+        : '';
+      return `--- ${ref.matchedActTitle || ref.matchedShortCode || 'НПА'} · ${ref.matchedArticleLabel || ref.articleNumber} ---\n${statusWarning}\n${snippet}`;
     })
     .join('\n\n');
 
@@ -36,6 +39,7 @@ export function buildCitationVerificationPrompt(
 Сверь КАЖДОЕ утверждение со ссылкой на норму в тексте ответа с приведёнными ниже подлинными текстами процитированных статей.
 Вся остальная база намеренно не передаётся. Не придумывай нормы.
 
+Проверяй не только наличие нормы, но и условия: не пропущены ли исключения, примечания, сроки и оговорки статьи; не приписано ли норме то, чего в ней нет. Если рядом с текстом статьи есть предупреждение об утрате силы, обязательно укажи, что ссылаться на неё как на действующую норму нельзя.
 Для каждой проверяемой ссылки верни JSON-массив объектов с полями:
 - "norm": строка (например, "ст. 14 ПК SA")
 - "claim": краткая суть утверждения из ответа, опирающегося на эту норму

@@ -249,6 +249,7 @@ export async function generateWithRouter(
 
     let systemToSend = params.system;
     let promptToSend = params.prompt;
+    let usedCompactPrompt = false;
 
     if (step.providerType === 'openai-compatible' && step.slot) {
       systemToSend = systemToSend
@@ -265,6 +266,7 @@ export async function generateWithRouter(
             : undefined;
           promptToSend = sanitizeTextForExternalProvider(compacted.prompt);
           estTokens = estimateInputTokens(systemToSend, promptToSend);
+          usedCompactPrompt = estTokens <= step.slot.maxInputTokens;
         }
       }
 
@@ -318,6 +320,7 @@ export async function generateWithRouter(
             warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
             attempted,
             hadRateLimit429: hadGeminiRateLimit,
+            compacted: usedCompactPrompt,
           },
         };
       } catch (err) {
@@ -451,6 +454,7 @@ export async function generateStreamWithRouter(
 
     let systemToSend = params.system;
     let promptToSend = params.prompt;
+    let usedCompactPrompt = false;
 
     if (step.providerType === 'openai-compatible' && step.slot) {
       systemToSend = systemToSend
@@ -467,6 +471,7 @@ export async function generateStreamWithRouter(
             : undefined;
           promptToSend = sanitizeTextForExternalProvider(compacted.prompt);
           estTokens = estimateInputTokens(systemToSend, promptToSend);
+          usedCompactPrompt = estTokens <= step.slot.maxInputTokens;
         }
       }
 
@@ -536,6 +541,7 @@ export async function generateStreamWithRouter(
             warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
             attempted,
             hadRateLimit429: hadGeminiRateLimit,
+            compacted: usedCompactPrompt,
           },
         };
       } catch (err) {
@@ -553,6 +559,7 @@ export async function generateStreamWithRouter(
               warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
               attempted,
               hadRateLimit429: hadGeminiRateLimit,
+              compacted: usedCompactPrompt,
             },
             aborted: true,
           };

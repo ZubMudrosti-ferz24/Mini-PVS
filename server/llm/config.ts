@@ -9,9 +9,9 @@ import type {
 export const DEFAULT_MODEL_MAIN = 'gemini-3.5-flash-lite';
 export const DEFAULT_MODEL_FALLBACK = 'gemini-3.8-flash';
 export const DEFAULT_MODEL_CHECK = 'gemini-3.8-flash';
-export const DEFAULT_PRIORITY_MAIN = ['cloudflare', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
-export const DEFAULT_PRIORITY_FALLBACK = ['gemini-3.8-flash', 'cloudflare', 'gemini-3.5-flash-lite'];
-export const DEFAULT_PRIORITY_CHECK = ['gemini-3.8-flash', 'cloudflare', 'gemini-3.5-flash-lite'];
+export const DEFAULT_PRIORITY_MAIN = ['nvidia', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'cloudflare'];
+export const DEFAULT_PRIORITY_FALLBACK = ['nvidia', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'cloudflare'];
+export const DEFAULT_PRIORITY_CHECK = ['gemini-3.8-flash', 'cloudflare', 'nvidia', 'gemini-3.5-flash-lite'];
 
 function parsePriority(raw: string | undefined, fallback: string[]): string[] {
   const values = (raw || '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean);
