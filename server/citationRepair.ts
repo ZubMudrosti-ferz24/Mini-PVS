@@ -54,12 +54,17 @@ export function collectArticlesForRepair(
     // 1) статья уже сопоставлена (цитата не совпала, нет части и т.п.)
     if (ref.matchedShortCode && ref.matchedArticleLabel) {
       add(
-        allSegments.find(
-          (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
-        ) ||
-          selected.find(
-            (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
-          ),
+        (ref.matchedActId
+          ? allSegments.find(
+              (s) => s.actId === ref.matchedActId && s.articleNumber === ref.matchedArticleLabel,
+            ) || selected.find(
+              (s) => s.actId === ref.matchedActId && s.articleNumber === ref.matchedArticleLabel,
+            )
+          : allSegments.find(
+              (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
+            ) || selected.find(
+              (s) => s.shortCode === ref.matchedShortCode && s.articleNumber === ref.matchedArticleLabel,
+            )),
       );
       continue;
     }
