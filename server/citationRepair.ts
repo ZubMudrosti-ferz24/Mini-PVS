@@ -181,12 +181,12 @@ export async function repairCitationsIfNeeded(params: {
   for (const a of articles) {
     if (!passed.some((p) => p.actId === a.actId && p.articleNumber === a.articleNumber)) {
       passed.push(a);
-      extraKeys.add(`${a.shortCode}::${a.articleNumber}`);
+      extraKeys.add(`${a.actId}::${a.articleNumber}`);
     }
   }
   const reverified = verifyCitationsAgainstPromptContext(candidate, passed, { allArticles: allSegments }).map(
     (ref): VerifiedCitationRef => {
-      const isExtra = ref.found && extraKeys.has(`${ref.matchedShortCode}::${ref.matchedArticleLabel}`);
+      const isExtra = ref.found && Boolean(ref.matchedActId && ref.matchedArticleLabel) && extraKeys.has(`${ref.matchedActId}::${ref.matchedArticleLabel}`);
       if (isExtra && ref.status !== 'verbatim') {
         return {
           ...ref,
