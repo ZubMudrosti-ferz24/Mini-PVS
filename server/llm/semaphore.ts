@@ -8,7 +8,7 @@ type SemaphoreWaiter = {
 type SemaphoreState = { active: number; limit: number; queue: SemaphoreWaiter[] };
 const slotSemaphores = new Map<string, SemaphoreState>();
 
-function acquireSlotSemaphore(key: string, limit: number, signal?: AbortSignal): Promise<() => void> {
+export function acquireSlotSemaphore(key: string, limit: number, signal?: AbortSignal): Promise<() => void> {
   if (signal?.aborted) return Promise.reject(new DOMException('Generation stopped.', 'AbortError'));
   const state = slotSemaphores.get(key) || { active: 0, limit: Math.max(1, limit), queue: [] };
   state.limit = Math.max(1, limit);
