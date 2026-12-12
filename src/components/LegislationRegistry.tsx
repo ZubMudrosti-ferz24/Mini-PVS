@@ -451,6 +451,14 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                   <span>{HIERARCHY_LABELS[act.hierarchyLevel]}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">Ред. {act.editionDate}</span>
+                  {act.effectiveFrom && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular">
+                        Действует {act.effectiveFrom} — {act.effectiveTo || 'по настоящее время'}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span
                     className={
@@ -550,7 +558,11 @@ export const LegislationRegistry: React.FC<LegislationRegistryProps> = ({
                   {inspectedAct.title}
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-[#9CA3AF] mt-1">
-                  {inspectedAct.shortCode} · Редакция: {inspectedAct.editionDate} · {EDITION_STATUS_LABELS[inspectedAct.editionStatus]} · Сегментов: {inspectedAct.articles.length}
+                  {inspectedAct.shortCode} · Редакция: {inspectedAct.editionDate}
+                  {inspectedAct.effectiveFrom
+                    ? ` · Действует: ${inspectedAct.effectiveFrom} — ${inspectedAct.effectiveTo || 'по настоящее время'}`
+                    : ' · Интервал действия не указан'}
+                  · {EDITION_STATUS_LABELS[inspectedAct.editionStatus]} · Сегментов: {inspectedAct.articles.length}
                 </p>
               </div>
               <button
