@@ -693,7 +693,7 @@ export async function callOpenAiStreamProvider(
   let response = await request(body);
   if (wantsJson && (response.status === 400 || response.status === 422)) {
     const errorText = await response.clone().text().catch(() => '');
-    const mentionsFormat = /response_format|json_object/i.test(errorText);
+    const mentionsFormat = /response_format|json_object|must contain.{0,40}json/i.test(errorText);
     const rejectsFormat = /unsupported|not support|unknown|unrecognized|extra field|invalid parameter|not enabled|not allowed|invalid_request|must contain.{0,40}json/i.test(errorText);
     if (mentionsFormat && rejectsFormat) {
       await response.body?.cancel().catch(() => undefined);
