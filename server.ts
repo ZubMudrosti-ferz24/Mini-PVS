@@ -1809,6 +1809,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     chamberActs,
     queryText: `${query}\n${extraNotes}`,
     includeArchived: Boolean(includeArchived),
+    incidentDate: incidentDate || undefined,
     maxContextChars: getRetrievalMaxChars(),
     allowExternal,
     chamberId: effectiveChamberId,
