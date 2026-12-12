@@ -1157,3 +1157,48 @@ test('checker does not treat Gemini behind an unknown custom proxy as an indepen
   assert.equal(selected, 'Mistral Checker');
   assert.equal(result.meta.provider, 'Mistral Checker');
 });
+
+test('external slots sharing gateway host and API key share one concurrency budget', async () => {
+  clearQuarantine();
+  const base = makeTestConfig().externalSlots[0];
+  const shared = {
+    ...base,
+    baseUrl: 'https://shared-gateway.example/v1',
+    apiKey: 'shared-secret',
+    maxConcurrentRequests: 1,
+    role: 'writer' as const,
+  };
+  const cfgA = makeTestConfig({ geminiApiKey: '', geminiApiKeyBackup: '', externalSlots: [{ ...shared, slot: 1, name: 'Gateway slot A' }] });
+  const cfgB = makeTestConfig({ geminiApiKey: '', geminiApiKeyBackup: '', externalSlots: [{ ...shared, slot: 2, name: 'Gateway slot B' }] });
+  const calls: number[] = [];
+  let releaseFirst!: () => void;
+  const firstResult = new Promise<{ text: string; usage: { promptTokens: number; candidatesTokens: number; cachedTokens: number; totalTokens: number } }>((resolve) => {
+    releaseFirst = () => resolve({
+      text: 'Первый ответ',
+      usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 },
+    });
+  });
+  const first = generateWithRouter(
+    { prompt: 'Первый', tier: 'main', allowExternal: true },
+    {
+      config: cfgA,
+      callOpenAi: async ({ slot }) => { calls.push(slot.slot); return firstResult; },
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  const second = generateWithRouter(
+    { prompt: 'Второй', tier: 'main', allowExternal: true },
+    {
+      config: cfgB,
+      callOpenAi: async ({ slot }) => {
+        calls.push(slot.slot);
+        return { text: 'Второй ответ', usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [1]);
+  releaseFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(calls, [1, 2]);
+});
