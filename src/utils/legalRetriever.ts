@@ -293,7 +293,7 @@ export interface BuildLegalContextOptions {
 }
 
 export function isValidIsoLegalDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
@@ -406,7 +406,7 @@ export function buildLegalContext(
           `=== ТЕМПОРАЛЬНЫЙ ОТБОР НПА НА ДАТУ ${incidentDate} ===`,
           'Не найдено ни одной редакции с подтверждённым интервалом действия на указанную дату. Не применяй неподтверждённые редакции и не подменяй их текущими.',
           ...warnings,
-        ].join('\\n'),
+        ].join('\n'),
         usedFullCorpus: false,
         mode: 'selected',
         includedActTitles: [],
