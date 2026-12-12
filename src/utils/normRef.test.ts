@@ -79,3 +79,9 @@ test('диагностика: нормальный акт ok, пропуски �
   assert.equal(chunked.level, 'bad');
   assert.equal(chunked.scheme, 'chunked');
 });
+
+
+test('короткая цитата не считается точной, если совпала только часть другого слова', () => {
+  assert.equal(matchQuoteInArticle('закон', 'Действие признано незаконным.'), 'none');
+  assert.equal(matchQuoteInArticle('закон', 'Действие соответствует норме: закон.'), 'exact');
+});

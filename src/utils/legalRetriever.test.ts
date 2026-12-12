@@ -132,3 +132,24 @@ test('режимы чтения: значения по умолчанию и р�
   assert.ok(READING_MODE_CHARS.economy < READING_MODE_CHARS.balanced);
   assert.ok(READING_MODE_CHARS.balanced < READING_MODE_CHARS.max);
 });
+
+
+test('retrieval does not impose a 45-article cutoff when context budget remains', () => {
+  const act = makeAct('wide', 'ПК SA', 'Процессуальный кодекс SA', 3, bigCode('Релевантная', 70, 350));
+  const result = buildLegalContext([act], 'релевантная норма', {
+    maxContextChars: 100_000,
+    allowFullCorpus: false,
+  });
+  assert.ok(result.includedArticleCount > 45, `expected >45 relevant articles, got ${result.includedArticleCount}`);
+});
+
+test('planner act hints must identify a specific act and cannot match by vague abbreviation', () => {
+  const a = makeAct('a', 'ПК SA', 'Процессуальный кодекс SA', 3, bigCode('Общий', 12));
+  const b = makeAct('b', 'УК SA', 'Уголовный кодекс SA', 3, bigCode('Общий', 12));
+  const result = buildLegalContext([a, b], 'установить обстоятельства', {
+    maxContextChars: 20_000,
+    allowFullCorpus: false,
+    plannerHints: { articles: [{ act: 'ПК', article: '7' }], terms: [] },
+  });
+  assert.ok(!result.selectedArticles.some((article) => article.articleNumber === 'Ст. 7'));
+});

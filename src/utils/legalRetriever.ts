@@ -494,11 +494,19 @@ export function buildLegalContext(
         if (!articleMatchesNumber(e.article.articleNumber, planned.article)) continue;
         if (actHint) {
           const code = (actCodes.get(e.act.id) || e.act.shortCode).toLowerCase();
+          const normalizeActHint = (value: string) =>
+            value.toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
+          const normalizedHint = normalizeActHint(actHint);
+          const normalizedCode = normalizeActHint(code);
+          const normalizedShortCode = normalizeActHint(e.act.shortCode);
+          const normalizedTitle = normalizeActHint(e.act.title);
+          // Planner output is untrusted: accept exact act code/title, or a sufficiently
+          // distinctive title fragment. Never let a vague fragment match every act.
           const matchesAct =
-            code === actHint ||
-            e.act.shortCode.toLowerCase() === actHint ||
-            e.act.title.toLowerCase().includes(actHint) ||
-            actHint.includes(e.act.shortCode.toLowerCase());
+            normalizedHint === normalizedCode ||
+            normalizedHint === normalizedShortCode ||
+            normalizedHint === normalizedTitle ||
+            (normalizedHint.length >= 10 && normalizedTitle.includes(normalizedHint));
           if (!matchesAct) continue;
         }
         plannedKeys.add(keyOf(e.act.id, e.articleIndex));
@@ -657,7 +665,8 @@ export function buildLegalContext(
     tocText = buildTableOfContents(activePool, actCodes, tocBudget);
     usedChars += tocText.length + 1;
 
-    const MAX_RANKED_ARTICLES = 45;
+    // Лимит релевантных статей не должен преждевременно обрезать выборку: главный ограничитель — бюджет контекста.
+    const MAX_RANKED_ARTICLES = 90;
     let rankedTaken = 0;
 
     for (const s of scored) {

@@ -27,3 +27,17 @@ test('ответ планировщика разбирается устойчи�
   assert.equal(parsePlannerOutput('не json'), null);
   assert.equal(parsePlannerOutput('{"issues":[],"articles":[],"terms":[]}'), null);
 });
+
+
+test('planner explicitly covers substantive and procedural safeguards, not only named articles', () => {
+  const prompt = buildPlannerPrompt('[ПК SA] ст.1 Полномочия; ст.2 Доказательства', 'Спор о задержании и первичном обыске');
+  assert.match(prompt, /компетенцию и полномочия/);
+  assert.match(prompt, /уведомление\/разъяснение прав/);
+  assert.match(prompt, /допустимость и оценку доказательств/);
+  assert.match(prompt, /Не ограничивайся статьями, прямо названными сторонами/);
+});
+
+test('planner rejects malformed article identifiers instead of silently accepting numeric prefixes', () => {
+  const out = parsePlannerOutput('{"articles":[{"act":"ПК SA","article":"12.1abc"}],"terms":[]}');
+  assert.equal(out, null);
+});

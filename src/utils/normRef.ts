@@ -64,8 +64,15 @@ function splitQuoteFragments(quote: string): string[] {
 export function matchQuoteInArticle(quote: string, articleText: string): QuoteMatchKind {
   const fragments = splitQuoteFragments(quote);
   if (fragments.length === 0) return 'none';
-  const squashedArticle = squashText(articleText);
-  if (fragments.every((f) => squashedArticle.includes(squashText(f)))) return 'exact';
+  // Keep token boundaries: removing every separator can falsely accept "закон"
+  // as an exact quote inside "незаконность".
+  const normalizeQuote = (value: string) =>
+    value.toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
+  const normalizedArticle = ` ${normalizeQuote(articleText)} `;
+  if (fragments.every((fragment) => {
+    const normalizedFragment = normalizeQuote(fragment);
+    return normalizedFragment.length > 0 && normalizedArticle.includes(` ${normalizedFragment} `);
+  })) return 'exact';
 
   // «Похоже, но не дословно»: сравниваем тройки слов
   const articleWords = wordsOf(articleText);
