@@ -291,7 +291,9 @@ export function verifyCitationsAgainstPromptContext(
         matchedSegment = candidatesByNum[0];
       } else if (candidatesByNum.length > 1) {
         // Раньше брался первый попавшийся акт. Теперь: если акт не определён, ссылка считается неоднозначной.
-        const byAct = bestActId ? candidatesByNum.find((c) => c.actId === bestActId) : undefined;
+        const byAct = bestActId && bestActScore >= 4
+          ? candidatesByNum.find((c) => c.actId === bestActId)
+          : undefined;
         if (byAct) matchedSegment = byAct;
         else ambiguous = true;
       }
