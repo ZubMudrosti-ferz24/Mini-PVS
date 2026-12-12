@@ -183,7 +183,8 @@ test('NVIDIA Nemotron slot enables provider-side reasoning without changing othe
   }, mockFetch);
 
   assert.equal(result.text, 'Юридический вывод.');
-  assert.deepEqual(capturedBody.chat_template_kwargs, { enable_thinking: true });
+  assert.equal(capturedBody.reasoning_effort, 'low');
+  assert.equal('chat_template_kwargs' in capturedBody, false);
   assert.equal(capturedBody.model, nvidiaSlot.model);
 });
 
