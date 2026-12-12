@@ -74,3 +74,19 @@ test('verifier captures short verbatim quotations after a citation', () => {
   assert.equal(refs[0].quote, 'закон');
   assert.equal(refs[0].status, 'verbatim');
 });
+
+
+test('verifier rejects a quote that only matches a substring inside another word', () => {
+  const source = [{
+    actId: 'test',
+    actTitle: 'Тестовый кодекс SA',
+    shortCode: 'ТК SA',
+    hierarchyLevel: 3,
+    articleNumber: 'Ст. 1',
+    heading: 'Проверка',
+    content: 'Действие признано незаконным.',
+  }];
+  const refs = verifyCitationsAgainstPromptContext('Ст. 1 ТК SA\nЦитата: «закон»', source);
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0].status, 'quote_mismatch');
+});
