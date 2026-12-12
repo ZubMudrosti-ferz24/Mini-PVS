@@ -81,7 +81,7 @@ function priorityRank(step: CandidateStep, priority: string[]): number {
   ].filter(Boolean);
   for (let i = 0; i < priority.length; i++) {
     const wanted = priority[i].toLowerCase();
-    if (candidates.some((candidate) => candidate === wanted || candidate.includes(wanted) || wanted.includes(candidate))) {
+    if (candidates.some((candidate) => candidate === wanted || candidate.includes(wanted))) {
       return i;
     }
   }
@@ -612,23 +612,6 @@ export async function generateStreamWithRouter(
           },
         };
       } catch (err) {
-        if (params.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
-          return {
-            text: '',
-            usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
-            meta: {
-              provider: step.providerLabel,
-              providerType: step.providerType,
-              slot: step.slot?.slot,
-              model: step.model,
-              fallbackUsed: !isPrimaryCandidate,
-              externalUsed: step.providerType === 'openai-compatible',
-              warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
-              attempted,
-            },
-            aborted: true,
-          };
-        }
         if (err instanceof ProviderStreamAbortedError) {
           return {
             text: err.partialText,
@@ -644,6 +627,23 @@ export async function generateStreamWithRouter(
               attempted,
               hadRateLimit429: hadGeminiRateLimit,
               compacted: usedCompactPrompt,
+            },
+            aborted: true,
+          };
+        }
+        if (params.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return {
+            text: '',
+            usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+            meta: {
+              provider: step.providerLabel,
+              providerType: step.providerType,
+              slot: step.slot?.slot,
+              model: step.model,
+              fallbackUsed: !isPrimaryCandidate,
+              externalUsed: step.providerType === 'openai-compatible',
+              warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+              attempted,
             },
             aborted: true,
           };
