@@ -1492,11 +1492,12 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                   id="incident-date"
                   type="date"
                   value={incidentDate}
+                  disabled={Boolean(output) || loading || followupLoading}
                   onChange={(e) => setIncidentDate(e.target.value)}
-                  className="w-full max-w-xs px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E]"
+                  className="w-full max-w-xs px-3 py-2 text-sm bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:border-[#D9165E] disabled:opacity-50 disabled:cursor-not-allowed"
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
-                  При указании даты будут выбраны только редакции с заполненным и подтверждённым интервалом действия. Если даты редакции не указаны, система не подменит их текущей редакцией.
+                  Укажите дату до запуска анализа. Будут выбраны только редакции с заполненным интервалом действия и источником дат. После получения ответа дата блокируется, чтобы не приписать готовому заключению другой временной срез.
                 </p>
               </div>
               <div className="flex items-center gap-2">
