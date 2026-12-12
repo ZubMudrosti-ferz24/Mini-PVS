@@ -333,7 +333,7 @@ test('router rebuilds shorter context or skips external slot exceeding maxInputT
         apiKey: 'k2',
         model: 'large-m',
         role: 'writer',
-        maxInputTokens: 30000,
+        maxInputTokens: 1000,
         configured: true,
       },
     ],
@@ -343,7 +343,7 @@ test('router rebuilds shorter context or skips external slot exceeding maxInputT
   const res = await generateWithRouter(
     {
       system: 'S',
-      prompt: 'А'.repeat(2000),
+      prompt: 'А'.repeat(10000),
       tier: 'main',
       allowExternal: true,
       compactPromptBuilder: (cap) => {
@@ -368,6 +368,7 @@ test('router rebuilds shorter context or skips external slot exceeding maxInputT
 
   assert.deepEqual(usedSlots, ['LargeSlot']);
   assert.equal(res.meta.provider, 'LargeSlot');
+  assert.equal(res.meta.compacted, true);
 });
 
 test('checker tier prefers different provider when requested and testExternalSlotConnection checks /models', async () => {
