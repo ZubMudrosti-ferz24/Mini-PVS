@@ -156,8 +156,11 @@ function cleanQuote(raw: string | undefined): string {
 
 export function formatNormMarkdown(n: StructuredNorm): string {
   const fromId = labelFromNormId(n.normId);
+  const clausePrefix = n.article
+    ? /^(?:(?:п\.|пункт[аеу]?|пп\.|ч\.|част[ьи])\s*(?:[«\"']\s*)?[а-яa-z\d]+(?:\.\d+)*(?:\s*[»\"'])?\s*)+/i.exec(n.article)?.[0]?.trim()
+    : undefined;
   const ref = fromId
-    ? `${fromId.article} ${fromId.act}`
+    ? `${clausePrefix ? `${clausePrefix} ` : ''}${fromId.article} ${fromId.act}`
     : [n.article, n.act].filter(Boolean).join(' ').trim();
   const rel = n.relevance ? ` — ${n.relevance.trim()}` : '';
   const quote = cleanQuote(n.quote);
