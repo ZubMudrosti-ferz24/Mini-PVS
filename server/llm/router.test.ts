@@ -21,6 +21,7 @@ import {
   LlmExhaustedError,
 } from './router';
 import type { LlmConfig } from './types';
+import { acquireSlotSemaphore } from './semaphore';
 
 function makeTestConfig(overrides: Partial<LlmConfig> = {}): LlmConfig {
   return {
@@ -64,6 +65,36 @@ function makeTestConfig(overrides: Partial<LlmConfig> = {}): LlmConfig {
     ...overrides,
   };
 }
+
+test('external slot semaphore limits concurrency and releases queued work', async () => {
+  const key = 'test-semaphore-router-slot';
+  const release1 = await acquireSlotSemaphore(key, 2);
+  const release2 = await acquireSlotSemaphore(key, 2);
+  let thirdAcquired = false;
+  const thirdPending = acquireSlotSemaphore(key, 2).then((release) => {
+    thirdAcquired = true;
+    return release;
+  });
+  await Promise.resolve();
+  assert.equal(thirdAcquired, false);
+  release1();
+  const release3 = await thirdPending;
+  assert.equal(thirdAcquired, true);
+  release2();
+  release3();
+});
+
+test('external slot semaphore removes an aborted waiter without blocking the queue', async () => {
+  const key = 'test-semaphore-abort-slot';
+  const release1 = await acquireSlotSemaphore(key, 1);
+  const controller = new AbortController();
+  const waiting = acquireSlotSemaphore(key, 1, controller.signal);
+  controller.abort();
+  await assert.rejects(waiting, { name: 'AbortError' });
+  release1();
+  const release2 = await acquireSlotSemaphore(key, 1);
+  release2();
+});
 
 test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys', () => {
   const cfg = loadLlmConfig({
