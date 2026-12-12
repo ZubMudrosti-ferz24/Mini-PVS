@@ -101,6 +101,7 @@ export async function runHeavyModeOrchestration(
         temperature: DEFAULT_STAGE_PROFILE.temperature,
         tier: DEFAULT_STAGE_PROFILE.tier,
         allowExternal,
+        signal,
       }));
 
   const stagesCompleted: HeavyStageRecord[] = [];
