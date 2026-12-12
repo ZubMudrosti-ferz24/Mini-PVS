@@ -238,6 +238,7 @@ function buildNormBlock(params: {
     status,
     ...(act.effectiveFrom ? [`действует с ${act.effectiveFrom}`] : []),
     ...(act.effectiveTo ? [`действует по ${act.effectiveTo} включительно`] : []),
+    ...(act.effectiveSource ? [`основание дат действия: ${act.effectiveSource}`] : []),
   ];
   if (article.chapter) tags.push(article.chapter);
   if (article.repealed) tags.push('УТРАТИЛА СИЛУ: не применять');
@@ -327,6 +328,7 @@ export function selectActsForIncidentDate(
     const label = editions[0].shortCode || editions[0].title;
     const malformed = editions.filter((act) =>
       !isValidIsoLegalDate(act.effectiveFrom) ||
+      typeof act.effectiveSource !== 'string' || act.effectiveSource.trim().length < 5 ||
       (Boolean(act.effectiveTo) && !isValidIsoLegalDate(act.effectiveTo)) ||
       (Boolean(act.effectiveFrom && act.effectiveTo) && String(act.effectiveTo) < String(act.effectiveFrom)),
     );
@@ -453,7 +455,7 @@ export function buildLegalContext(
     const status = EDITION_STATUS_LABELS[act.editionStatus];
     const code = actCodes.get(act.id) || act.shortCode;
     const effective = act.effectiveFrom
-      ? ` | Действует: ${act.effectiveFrom} — ${act.effectiveTo || 'без установленной даты окончания'}`
+      ? ` | Действует: ${act.effectiveFrom} — ${act.effectiveTo || 'без установленной даты окончания'} | Источник дат: ${act.effectiveSource || 'не указан'}`
       : '';
     return `- ${act.title} [${code}] | Иерархия: ${hierarchy} | Редакция: ${act.editionDate} | Статус: ${status}${effective} | Статей: ${act.articleCount}`;
   });
