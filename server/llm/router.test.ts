@@ -939,3 +939,165 @@ test('generateWithRouter forwards AbortSignal to non-streaming provider and stop
   );
   assert.equal(providerCalled, false);
 });
+
+test('JSON mode includes an explicit JSON instruction and forwards the schema to OpenAI-compatible providers', async () => {
+  const slot = makeTestConfig().externalSlots[0];
+  let capturedBody: Record<string, unknown> = {};
+  const schema = { type: 'OBJECT', properties: { briefConclusion: { type: 'STRING' } } };
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"briefConclusion":"ok"}' } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  await callOpenAiCompatibleProvider({
+    slot, prompt: 'Проанализируй материалы', responseMimeType: 'application/json', responseSchema: schema,
+  }, mockFetch);
+  const messages = capturedBody.messages as Array<{ role: string; content: string }>;
+  assert.ok(messages.some((message) => /valid JSON/i.test(message.content)));
+  assert.ok(messages.some((message) => message.content.includes('briefConclusion')));
+});
+
+test('OpenAI-compatible JSON mode retries 422 format rejection but not unrelated 400 errors', async () => {
+  const slot = makeTestConfig().externalSlots[0];
+  let attempts = 0;
+  const retryFetch = (async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return new Response(JSON.stringify({ detail: 'response_format json_object is not enabled' }), { status: 422 });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), { status: 200 });
+  }) as typeof fetch;
+  const result = await callOpenAiCompatibleProvider({
+    slot, prompt: 'Верни JSON', responseMimeType: 'application/json',
+  }, retryFetch);
+  assert.equal(result.text, '{"ok":true}');
+  assert.equal(attempts, 2);
+
+  let unrelatedAttempts = 0;
+  const unrelatedFetch = (async () => {
+    unrelatedAttempts += 1;
+    return new Response(JSON.stringify({ error: { message: 'invalid prompt content' } }), { status: 400 });
+  }) as typeof fetch;
+  await assert.rejects(() => callOpenAiCompatibleProvider({
+    slot, prompt: 'Верни JSON', responseMimeType: 'application/json',
+  }, unrelatedFetch), (error: unknown) => error instanceof HttpStatusError && error.status === 400);
+  assert.equal(unrelatedAttempts, 1);
+});
+
+test('semaphore preserves FIFO and wakes all queued callers when the limit increases', async () => {
+  const key = 'test-semaphore-limit-increase';
+  const releaseA = await acquireSlotSemaphore(key, 1);
+  const order: string[] = [];
+  const pendingB = acquireSlotSemaphore(key, 1).then((release) => { order.push('B'); return release; });
+  const pendingC = acquireSlotSemaphore(key, 1).then((release) => { order.push('C'); return release; });
+  const pendingD = acquireSlotSemaphore(key, 3).then((release) => { order.push('D'); return release; });
+  const [releaseB, releaseC] = await Promise.all([pendingB, pendingC]);
+  assert.deepEqual(order, ['B', 'C']);
+  releaseB();
+  const releaseD = await pendingD;
+  assert.deepEqual(order, ['B', 'C', 'D']);
+  releaseA();
+  releaseC();
+  releaseD();
+});
+
+test('checker recognizes custom writer labels and excludes matching provider family', async () => {
+  clearQuarantine();
+  const base = makeTestConfig().externalSlots[0];
+  const cfg = makeTestConfig({
+    geminiApiKey: '',
+    geminiApiKeyBackup: '',
+    externalSlots: [
+      { ...base, slot: 1, name: 'Mistral checker', baseUrl: 'https://api.mistral.ai/v1', role: 'checker' },
+      { ...base, slot: 2, name: 'Cloudflare checker', baseUrl: 'https://api.cloudflare.com/client/v4/accounts/x/ai/v1', role: 'checker' },
+    ],
+  });
+  const calls: string[] = [];
+  const result = await generateWithRouter(
+    { prompt: 'Проверь', tier: 'check', allowExternal: true, preferDifferentFromProvider: 'Mistral custom writer' },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        calls.push(slot.name);
+        return { text: slot.name, usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+    },
+  );
+  assert.deepEqual(calls, ['Cloudflare checker']);
+  assert.equal(result.meta.provider, 'Cloudflare checker');
+});
+
+test('checker applies priorityCheck within independent provider families', async () => {
+  clearQuarantine();
+  const base = makeTestConfig().externalSlots[0];
+  const cfg = makeTestConfig({
+    modelCheck: 'gemini-3.8-flash',
+    modelFallback: 'gemini-fallback',
+    priorityCheck: ['gemini-3.8-flash', 'cloudflare'],
+    externalSlots: [
+      { ...base, slot: 1, name: 'Cloudflare checker', baseUrl: 'https://api.cloudflare.com/client/v4/accounts/x/ai/v1', role: 'checker' },
+      { ...base, slot: 2, name: 'NVIDIA writer', baseUrl: 'https://integrate.api.nvidia.com/v1', role: 'writer' },
+    ],
+  });
+  let chosen = '';
+  const result = await generateWithRouter(
+    { prompt: 'Проверь', tier: 'check', allowExternal: true, preferDifferentFromProvider: 'NVIDIA NIM' },
+    {
+      config: cfg,
+      callGemini: async ({ model }) => {
+        chosen = model;
+        return { text: 'Gemini check', usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+      callOpenAi: async ({ slot }) => {
+        chosen = slot.name;
+        return { text: slot.name, usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+    },
+  );
+  assert.equal(chosen, 'gemini-3.8-flash');
+  assert.equal(result.meta.provider, 'Gemini');
+});
+
+test('fallbackUsed is true when failover changes external slot but keeps the same model name', async () => {
+  clearQuarantine();
+  const base = makeTestConfig().externalSlots[0];
+  const cfg = makeTestConfig({
+    geminiApiKey: '',
+    geminiApiKeyBackup: '',
+    externalSlots: [
+      { ...base, slot: 1, name: 'Gateway A', baseUrl: 'https://a.example/v1', model: 'shared-model', role: 'writer' },
+      { ...base, slot: 2, name: 'Gateway B', baseUrl: 'https://b.example/v1', model: 'shared-model', role: 'writer' },
+    ],
+  });
+  const result = await generateWithRouter(
+    { prompt: 'Напиши', tier: 'main', allowExternal: true },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        if (slot.slot === 1) throw new HttpStatusError(503, 'temporary');
+        return { text: 'Ответ', usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+    },
+  );
+  assert.equal(result.meta.slot, 2);
+  assert.equal(result.meta.fallbackUsed, true);
+});
+
+test('stream router does not emit onStart again when aborted during retry sleep', async () => {
+  clearQuarantine();
+  const controller = new AbortController();
+  let startCount = 0;
+  const cfg = makeTestConfig({ externalSlots: [] });
+  const result = await generateStreamWithRouter(
+    { prompt: 'Поток', tier: 'main', signal: controller.signal },
+    { onChunk: () => undefined, onStart: () => { startCount += 1; } },
+    {
+      config: cfg,
+      callGeminiStream: async () => { throw new HttpStatusError(503, 'temporary'); },
+      sleep: async () => { controller.abort(); },
+    },
+  );
+  assert.equal(startCount, 1);
+  assert.equal(result.aborted, true);
+});
