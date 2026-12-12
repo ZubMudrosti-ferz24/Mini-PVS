@@ -21,7 +21,7 @@ test('размер запроса планировщику ограничен д
 });
 
 test('ответ планировщика разбирается устойчиво: markdown-обёртка, «ст.», мусор', () => {
-  const out = parsePlannerOutput('```json\n{"issues":["допустимость доказательств"],"articles":[{"act":"ПК SA","article":"ст. 12.1"},{"act":"УК SA","article":"абв"}],"terms":["превышение полномочий"]}\n```');
+  const out = parsePlannerOutput('```json\n{"issues":["допустимость доказательств"],"articles":[{"act":"ПК SA","article":"ст. 12.1"},{"act":"УК SA","article":"абв"},{"act":"","article":"14"}],"terms":["превышение полномочий"]}\n```');
   assert.deepEqual(out?.articles, [{ act: 'ПК SA', article: '12.1' }]);
   assert.ok(out?.terms.includes('превышение полномочий'));
   assert.equal(parsePlannerOutput('не json'), null);
