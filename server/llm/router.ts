@@ -60,8 +60,36 @@ export interface RouterDeps {
 
 const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Generation stopped.', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Generation stopped.', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function sleepWithAbort(sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException('Generation stopped.', 'AbortError'));
+  if (sleep === defaultSleep) return defaultSleep(ms, signal);
+  if (!signal) return sleep(ms);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Generation stopped.', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleep(ms).then(
+      () => { signal.removeEventListener('abort', onAbort); resolve(); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
 }
 
 function slotMatchesTier(slot: ExternalSlotConfig, tier: LlmGenerateParams['tier']): boolean {
@@ -76,6 +104,7 @@ function priorityRank(step: CandidateStep, priority: string[]): number {
   const candidates = [
     step.model.toLowerCase(),
     step.providerLabel.toLowerCase(),
+    providerFamily(step.providerLabel, step.slot),
     step.slot ? `ext${step.slot.slot}` : '',
     step.slot?.baseUrl.toLowerCase().includes('cloudflare') ? 'cloudflare' : '',
   ].filter(Boolean);
@@ -102,41 +131,34 @@ function applyPriority(steps: CandidateStep[], config: LlmConfig, tier: LlmGener
 }
 
 
+const KNOWN_PROVIDER_FAMILIES: Array<[string, RegExp]> = [
+  ['google', /google|generativelanguage|aiplatform|gemini/],
+  ['nvidia', /(?:^|[.\\s/_-])nvidia(?:$|[.\\s/_-])|integrate\\.api\\.nvidia/],
+  ['mistral', /mistral/],
+  ['groq', /groq/],
+  ['cerebras', /cerebras/],
+  ['cloudflare', /cloudflare/],
+  ['openrouter', /openrouter/],
+  ['together', /together/],
+  ['fireworks', /fireworks/],
+  ['deepseek', /deepseek/],
+  ['cohere', /cohere/],
+  ['perplexity', /perplexity/],
+  ['xai', /(?:^|[.\\s/_-])xai(?:$|[.\\s/_-])|x\\.ai/],
+  ['openai', /(?:^|[.\\s/_-])openai(?:$|[.\\s/_-])/],
+];
+
+function knownProviderFamily(value: string): string | undefined {
+  return KNOWN_PROVIDER_FAMILIES.find(([, pattern]) => pattern.test(value.toLowerCase()))?.[0];
+}
+
 function providerFamily(providerLabel: string, slot?: ExternalSlotConfig): string {
-  if (!slot) {
-    const normalized = providerLabel.toLowerCase();
-    if (normalized.includes('gemini') || normalized.includes('google')) return 'google';
-    return normalized;
-  }
-  const host = (() => {
-    try { return new URL(slot.baseUrl).hostname.toLowerCase(); } catch { return ''; }
-  })();
-  const label = slot.name.toLowerCase();
-  const known: Array<[string, RegExp]> = [
-    ['google', /google|generativelanguage|aiplatform/],
-    ['nvidia', /nvidia|integrate\.api\.nvidia/],
-    ['mistral', /mistral/],
-    ['groq', /groq/],
-    ['cerebras', /cerebras/],
-    ['cloudflare', /cloudflare/],
-    ['openrouter', /openrouter/],
-    ['together', /together/],
-    ['fireworks', /fireworks/],
-    ['deepseek', /deepseek/],
-    ['cohere', /cohere/],
-    ['perplexity', /perplexity/],
-    ['xai', /x\.ai|xai/],
-  ];
-  // Prefer the actual API gateway host over a display label that may include
-  // the model vendor (for example, "Mistral via OpenRouter").
-  for (const [family, pattern] of known) {
-    if (pattern.test(host)) return family;
-  }
-  for (const [family, pattern] of known) {
-    if (pattern.test(label)) return family;
-  }
-  // Unknown OpenAI-compatible gateways are grouped by hostname, not display name.
-  return host || label || 'unknown-external';
+  const host = slot
+    ? (() => { try { return new URL(slot.baseUrl).hostname.toLowerCase(); } catch { return ''; } })()
+    : '';
+  const label = slot?.name.toLowerCase() || providerLabel.toLowerCase();
+  // Gateway identity takes precedence over a model-vendor display label.
+  return knownProviderFamily(host) || knownProviderFamily(label) || host || label || 'unknown-external';
 }
 
 function buildCandidates(
@@ -197,20 +219,31 @@ function buildCandidates(
   if (params.tier === 'check') {
     const writerLabel = params.preferDifferentFromProvider;
     if (writerLabel && params.allowExternal) {
-      const writerSlot = config.externalSlots.find((slot) =>
-        slot.name.toLowerCase() === writerLabel.toLowerCase() ||
+      const exactNameMatches = config.externalSlots.filter((slot) =>
+        slot.name.toLowerCase() === writerLabel.toLowerCase(),
+      );
+      const exactModelMatches = config.externalSlots.filter((slot) =>
         slot.model.toLowerCase() === writerLabel.toLowerCase(),
       );
+      const writerSlot = exactNameMatches.length === 1
+        ? exactNameMatches[0]
+        : exactNameMatches.length === 0 && exactModelMatches.length === 1
+          ? exactModelMatches[0]
+          : undefined;
       const writerFamily = providerFamily(writerLabel, writerSlot);
-      // First try genuinely different provider families. Same-family slots remain
-      // available only after independent Gemini/other-family candidates fail.
+      // Provider independence is the outer ordering constraint. Honor priorityCheck
+      // inside the independent group and again in the same-family fallback group.
+      const independentStart = steps.length;
       addExternalSteps((family) => family !== writerFamily);
       addGeminiSteps([
         { model: config.modelCheck, primaryRetries: 1 },
         { model: config.modelFallback, primaryRetries: 0 },
       ]);
+      const independent = applyPriority(steps.splice(independentStart), config, 'check');
+      const sameFamilyStart = steps.length;
       addExternalSteps((family) => family === writerFamily);
-      return steps; // Explicit independence outranks configured generic priority.
+      const sameFamily = applyPriority(steps.splice(sameFamilyStart), config, 'check');
+      return [...independent, ...sameFamily];
     }
 
     addGeminiSteps([
@@ -359,6 +392,7 @@ export async function generateWithRouter(
 
         const isPrimaryCandidate =
           step.providerType === primaryCandidate.providerType &&
+          step.slot?.slot === primaryCandidate.slot?.slot &&
           normalizeModelName(step.model) === normalizeModelName(primaryCandidate.model);
 
         return {
@@ -432,7 +466,7 @@ export async function generateWithRouter(
           const delay =
             DEFAULT_RETRY_DELAYS_MS[attemptIdx] ??
             DEFAULT_RETRY_DELAYS_MS[DEFAULT_RETRY_DELAYS_MS.length - 1];
-          await sleep(delay);
+          await sleepWithAbort(sleep, delay, params.signal);
           continue;
         }
         break;
