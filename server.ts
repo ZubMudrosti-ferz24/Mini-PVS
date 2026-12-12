@@ -2236,6 +2236,9 @@ async function finalizeAnswerCitations(args: {
     }
     return { text: args.text, verifiedCitations: verified };
   } catch (err) {
+    if (args.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw new DOMException('Генерация остановлена пользователем.', 'AbortError');
+    }
     console.warn('Citation repair failed:', err instanceof Error ? err.message : String(err));
     return { text: args.text, verifiedCitations: verified };
   }
@@ -2595,6 +2598,10 @@ app.post('/api/analyze-stream', async (req, res) => {
       });
       res.end();
     } catch (streamErr) {
+      if (abortController.signal.aborted) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
       if (streamErr instanceof LlmExhaustedError && streamErr.status === 429) {
         void recordQuotaHit429();
       }
