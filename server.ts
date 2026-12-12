@@ -1424,6 +1424,7 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
+      incidentDate = '',
       } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -1432,8 +1433,13 @@ app.post('/api/analyze', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
+      incidentDate?: string;
       };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
         error: 'Опишите правовую ситуацию, вопрос или текст для проверки (минимум 5 символов).',
@@ -1729,6 +1735,7 @@ async function prepareHeavyModeContext(req: express.Request) {
     extraNotes = '',
     externalDraft = '',
     includeArchived = false,
+    incidentDate = '',
     debateMode = false,
   } = req.body as {
     chamberId?: string;
@@ -1737,8 +1744,13 @@ async function prepareHeavyModeContext(req: express.Request) {
     extraNotes?: string;
     externalDraft?: string;
     includeArchived?: boolean;
+    incidentDate?: string;
     debateMode?: boolean;
   };
+
+  if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+    return { ok: false as const, status: 400, error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' };
+  }
 
   const queryLimit = isDocumentImport === true ? MAX_IMPORTED_DOCUMENT_CHARS : MAX_QUERY_CHARS;
   if (typeof query !== 'string' || query.trim().length < 5 || query.length > queryLimit) {
@@ -2313,6 +2325,7 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport = false,
       extraNotes = '',
       includeArchived = false,
+      incidentDate = '',
       } = req.body as {
       chamberId?: string;
       mode?: AnalysisMode;
@@ -2321,8 +2334,13 @@ app.post('/api/analyze-stream', async (req, res) => {
       isDocumentImport?: boolean;
       extraNotes?: string;
       includeArchived?: boolean;
+      incidentDate?: string;
       };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!query || typeof query !== 'string' || query.trim().length < 5) {
       res.status(400).json({
         error: 'Опишите правовую ситуацию, вопрос или текст для проверки (минимум 5 символов).',
@@ -2669,14 +2687,20 @@ app.post('/api/followup-stream', async (req, res) => {
       history = [],
       question = '',
       includeArchived = false,
+      incidentDate = '',
     } = req.body as {
       chamberId?: string;
       caseSummary?: string;
       history?: Array<{ role: 'user' | 'model'; text: string }>;
       question?: string;
       includeArchived?: boolean;
+      incidentDate?: string;
     };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!question || typeof question !== 'string' || question.trim().length < 2) {
       res.status(400).json({ error: 'Введите уточняющий вопрос (минимум 2 символа).' });
       return;
@@ -3068,14 +3092,20 @@ app.post('/api/verify-citations', async (req, res) => {
       writerProvider = '',
       isAutoStrict = false,
       includeArchived = false,
+      incidentDate = '',
     } = req.body as {
       chamberId?: string;
       answerText?: string;
       writerProvider?: string;
       isAutoStrict?: boolean;
       includeArchived?: boolean;
+      incidentDate?: string;
     };
 
+    if (incidentDate && !isValidIsoLegalDate(incidentDate)) {
+      res.status(400).json({ error: 'Дата события должна быть в формате ГГГГ-ММ-ДД.' });
+      return;
+    }
     if (!answerText || typeof answerText !== 'string' || answerText.trim().length < 20) {
       res.status(400).json({ error: 'Передайте текст ответа для перепроверки ссылок.' });
       return;
