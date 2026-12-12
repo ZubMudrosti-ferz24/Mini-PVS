@@ -979,7 +979,8 @@ app.get('/api/chambers/:chamberId/cases', async (req, res) => {
         id: item.id, chamberId,
         title: String(d.title || ''), mode: d.mode,
         documentType: String(d.documentType || ''),
-        inputFacts: String(d.inputFacts || ''), outputMarkdown: String(d.outputMarkdown || ''),
+        inputFacts: String(d.inputFacts || ''), incidentDate: String(d.incidentDate || '') || undefined,
+        outputMarkdown: String(d.outputMarkdown || ''),
         citedActs: Array.isArray(d.citedActs) ? d.citedActs.map(String) : [],
         authorId: String(d.authorId || ''), authorName: String(d.authorName || ''),
         createdAtMs: timestampToMillis(d.createdAt), updatedAtMs: timestampToMillis(d.updatedAt),
@@ -1005,6 +1006,7 @@ app.post('/api/chambers/:chamberId/cases', async (req, res) => {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(caseId)
     || typeof body.title !== 'string' || body.title.length > 200
     || typeof body.inputFacts !== 'string' || body.inputFacts.length > 40000
+    || (body.incidentDate !== undefined && body.incidentDate !== '' && !isValidIsoLegalDate(body.incidentDate))
     || typeof body.outputMarkdown !== 'string' || body.outputMarkdown.length > 120000
     || typeof body.documentType !== 'string' || body.documentType.length > 80
     || !['analysis', 'document', 'consultation'].includes(String(body.mode || 'analysis'))) {
@@ -1025,7 +1027,8 @@ app.post('/api/chambers/:chamberId/cases', async (req, res) => {
     const record = {
       chamberId, title: body.title.slice(0, 200), mode: String(body.mode || 'analysis'),
       documentType: body.documentType.slice(0, 80),
-      inputFacts: body.inputFacts, outputMarkdown: body.outputMarkdown, citedActs: safeCited,
+      inputFacts: body.inputFacts, incidentDate: body.incidentDate || null,
+      outputMarkdown: body.outputMarkdown, citedActs: safeCited,
       authorId: existing.exists ? String(previous.authorId || access.uid) : access.uid,
       authorName: existing.exists ? String(previous.authorName || actor.displayName || access.email).slice(0, 100)
         : String(actor.displayName || access.email).slice(0, 100),
@@ -1037,6 +1040,7 @@ app.post('/api/chambers/:chamberId/cases', async (req, res) => {
       case: {
         id: caseId, chamberId, title: record.title, mode: record.mode,
         documentType: record.documentType, inputFacts: record.inputFacts,
+        incidentDate: body.incidentDate || undefined,
         outputMarkdown: record.outputMarkdown, citedActs: record.citedActs,
         authorId: record.authorId, authorName: record.authorName,
         createdAtMs: timestampToMillis(record.createdAt), updatedAtMs: now.getTime(),
