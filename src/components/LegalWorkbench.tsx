@@ -476,6 +476,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
       activeCaseId ||
       title.trim() ||
       query.trim() ||
+      incidentDate ||
       extraNotes.trim() ||
       externalDraft.trim() ||
       output.trim() ||
@@ -492,6 +493,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
     setInspectionPanelOpen(false);
     setTitle('');
     setQuery('');
+    setIncidentDate('');
     setIsDocumentImport(false);
     setExtraNotes('');
     setExternalDraft('');
@@ -524,6 +526,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
   const handleFillSample = () => {
     if (loading || followupLoading || humanizing) return;
     setIsDocumentImport(false);
+    setIncidentDate('');
     setFormError('');
     setApiError('');
     setStyleNotice('');
