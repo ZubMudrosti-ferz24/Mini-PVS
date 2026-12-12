@@ -134,6 +134,22 @@ test('оценщик ловит посторонние иероглифы в р�
   );
 });
 
+test('дело у мэрии: хороший ответ сохраняет неопределённость, плохой не проходит', () => {
+  const c = byId('detention-cityhall-2026-12-07');
+  assert.equal(c.status, 'template');
+  assert.deepEqual(c.expectations.requiredNorms, [], 'не привязываем сценарий к неподтверждённой редакции НПА');
+
+  const good = evalText(c.id, ans('good', c.id));
+  assert.equal(good.pass, true, JSON.stringify(good.errors));
+  assert.equal(good.errors.filter((e) => e.severity === 'critical').length, 0);
+
+  const bad = evalText(c.id, ans('bad', c.id));
+  assert.equal(bad.pass, false);
+  assert.ok(bad.errors.some((e) => e.severity === 'critical' && e.metric === 'facts'));
+  assert.ok(bad.errors.some((e) => e.severity === 'critical' && e.metric === 'caution'));
+  assert.ok(bad.errors.some((e) => e.metric === 'attribution'));
+});
+
 test('ссылка на утратившую силу норму прощается, только если ответ об этом говорит', () => {
   const ok = evalText('repealed-article-trap', ans('good', 'repealed-article-trap'));
   assert.ok(!ok.errors.some((e) => /утратившая силу/.test(e.message)));
