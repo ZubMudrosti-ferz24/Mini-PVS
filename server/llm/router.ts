@@ -145,7 +145,7 @@ function applyPriority(steps: CandidateStep[], config: LlmConfig, tier: LlmGener
 
 const KNOWN_PROVIDER_FAMILIES: Array<[string, RegExp]> = [
   ['google', /google|generativelanguage|aiplatform|gemini/],
-  ['nvidia', /(?:^|[.\\s/_-])nvidia(?:$|[.\\s/_-])|integrate\\.api\\.nvidia/],
+  ['nvidia', /(?:^|[.\s/_-])nvidia(?:$|[.\s/_-])|integrate\.api\.nvidia/],
   ['mistral', /mistral/],
   ['groq', /groq/],
   ['cerebras', /cerebras/],
@@ -156,8 +156,8 @@ const KNOWN_PROVIDER_FAMILIES: Array<[string, RegExp]> = [
   ['deepseek', /deepseek/],
   ['cohere', /cohere/],
   ['perplexity', /perplexity/],
-  ['xai', /(?:^|[.\\s/_-])xai(?:$|[.\\s/_-])|x\\.ai/],
-  ['openai', /(?:^|[.\\s/_-])openai(?:$|[.\\s/_-])/],
+  ['xai', /(?:^|[.\s/_-])xai(?:$|[.\s/_-])|x\.ai/],
+  ['openai', /(?:^|[.\s/_-])openai(?:$|[.\s/_-])/],
 ];
 
 function knownProviderFamily(value: string): string | undefined {
@@ -167,7 +167,7 @@ function knownProviderFamily(value: string): string | undefined {
 function modelProviderFamily(model: string): string | undefined {
   const normalized = model.toLowerCase();
   if (/^(?:gemini|gemma)-/.test(normalized)) return 'google';
-  if (/^(?:nvidia\\/)?(?:nemotron|llama-nemotron)/.test(normalized)) return 'nvidia';
+  if (/^(?:nvidia\/)?(?:nemotron|llama-nemotron)/.test(normalized)) return 'nvidia';
   if (/^(?:mistral|mixtral|codestral|ministral|devstral)/.test(normalized)) return 'mistral';
   if (/^grok-/.test(normalized)) return 'xai';
   if (/^(?:gpt-|o[134](?:-|$)|chatgpt)/.test(normalized)) return 'openai';
