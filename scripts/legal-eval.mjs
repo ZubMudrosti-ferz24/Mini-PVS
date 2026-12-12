@@ -45,7 +45,7 @@ for (const scenario of cases) {
     checks.push({ id: phrase.id, type: 'mustMention', passed: ok, detail: ok ? 'required concept found' : 'required concept missing' });
   }
   for (const phrase of scenario.rubric?.mustNotAssert ?? []) {
-    const found = phrase.anyOf.some((candidate) => answer.includes(normalize(candidate)));
+    const found = phrase.anyOf.some((candidate) => {\n      const needle = normalize(candidate);\n      let index = answer.indexOf(needle);\n      while (index >= 0) {\n        const prefix = answer.slice(Math.max(0, index - 36), index);\n        if (!/(?:не\\s+|не\\s+означает\\s+|нельзя\\s+утверждать\\s+|не\\s+позволяет\\s+считать\\s+)$/i.test(prefix)) return true;\n        index = answer.indexOf(needle, index + needle.length);\n      }\n      return false;\n    });
     checks.push({ id: phrase.id, type: 'mustNotAssert', passed: !found, detail: found ? 'prohibited categorical assertion found' : 'no prohibited assertion found' });
   }
   const passed = checks.filter((check) => check.passed).length;
