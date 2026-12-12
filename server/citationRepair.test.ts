@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { repairCitationsIfNeeded, buildRepairPrompt } from './citationRepair';
+import { repairCitationsIfNeeded, buildRepairPrompt, collectArticlesForRepair } from './citationRepair';
 import { verifyCitationsAgainstPromptContext, type PassedArticleSegment } from '../src/utils/citationVerifier';
 import type { LlmGenerateResult } from './llm/types';
 
@@ -35,6 +35,19 @@ const bad = [
   '## 6. Итог',
   'Итог.',
 ].join('\n');
+
+test('repair evidence resolves duplicate short codes by stable act ID', () => {
+  const first = { ...seg('ПК SA', '14', 'Неверный текст.') };
+  const second = { ...seg('ПК SA', '14', 'Правильный текст.'), actId: 'pk_second', actTitle: 'Другой процессуальный кодекс' };
+  const picked = collectArticlesForRepair([{
+    id: 'x', rawCitation: 'ст. 14 ПК SA', articleNumber: '14', found: true,
+    matchedActId: 'pk_second', matchedShortCode: 'ПК SA', matchedArticleLabel: 'Ст. 14',
+    status: 'quote_mismatch',
+  }], [first, second], [first, second]);
+  assert.equal(picked.length, 1);
+  assert.equal(picked[0].actId, 'pk_second');
+  assert.equal(picked[0].content, 'Правильный текст.');
+});
 
 test('исправление применяется, если число проблем уменьшилось', async () => {
   const verified = verifyCitationsAgainstPromptContext(bad, selected, { allArticles: all });
