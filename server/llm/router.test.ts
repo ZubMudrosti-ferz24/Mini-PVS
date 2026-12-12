@@ -105,6 +105,7 @@ test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys'
     EXT1_API_KEY: 'secret_mistral',
     EXT1_MODEL: 'mistral-small-latest',
     EXT1_ROLE: 'both',
+    EXT1_MAX_CONCURRENT_REQUESTS: '3',
     EXT2_NAME: 'NVIDIA NIM',
     EXT2_BASE_URL: 'https://integrate.api.nvidia.com/v1',
     EXT2_API_KEY: 'secret_nvidia',
@@ -118,6 +119,7 @@ test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys'
   assert.equal(cfg.priorityFallback?.[0], 'nvidia');
   assert.equal(cfg.externalSlots[0].baseUrl, 'https://api.mistral.ai/v1');
   assert.equal(cfg.externalSlots[0].configured, true);
+  assert.equal(cfg.externalSlots[0].maxConcurrentRequests, 3);
   assert.equal(cfg.externalSlots[1].name, 'NVIDIA NIM');
   assert.equal(cfg.externalSlots[1].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
   assert.equal(cfg.externalSlots[1].maxInputTokens, 100000);
