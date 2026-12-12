@@ -101,7 +101,7 @@ function tokenizeToStems(text: string): string[] {
 // Avoid treating calendar dates (e.g. 07.12.2026) as article numbers
 const DATE_PATTERN_REGEX = /\b\d{1,2}\.\d{1,2}\.\d{2,4}\b/g;
 // Время («14.30», «в 9:15»), суммы («2.5 млн», «1.500$»), телефоны и длинные числа — не номера статей и не слова для поиска.
-const TIME_PATTERN_REGEX = /\b(?:[01]?\d|2[0-3])[.:][0-5]\d\b(?!\.\d)/g;
+const TIME_PATTERN_REGEX = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b|(?<![а-яёa-z0-9])(?:в|до|после|с|около)\s*(?:[01]?\d|2[0-3])\.[0-5]\d\b/gi;
 const MONEY_PATTERN_REGEX =
   /\b\d+(?:[.,]\d+)?\s*(?:\$|₽|руб[а-я]*|долл[а-я]*|тыс[а-я.]*|млн|млрд|к\b|usd)/gi;
 const LONG_NUMBER_REGEX = /\b\d{5,}\b/g;
@@ -112,7 +112,8 @@ export function cleanQueryForSearch(text: string): string {
     .replace(DATE_PATTERN_REGEX, ' ')
     .replace(MONEY_PATTERN_REGEX, ' ')
     .replace(TIME_PATTERN_REGEX, ' ')
-    .replace(LONG_NUMBER_REGEX, ' ');
+    .replace(LONG_NUMBER_REGEX, ' ')
+    .replace(/[ \t]{2,}/g, ' ');
 }
 
 /** Номера статей, названные явно: «ст. 12.3», «статья 14», «статьи 5.1», «ст. 7а». Без «голых» чисел. */
