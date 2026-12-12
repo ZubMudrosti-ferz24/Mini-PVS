@@ -446,8 +446,8 @@ async function resolveNvidiaPendingResponse(
       continue;
     }
     if (polled.status === 404) {
-      const detail = await polled.text().catch(() => '');
-      throw new Error(`${slot.name}: NVIDIA status endpoint не нашёл принятый запрос (${detail.slice(0, 180)})`);
+      await polled.body?.cancel().catch(() => undefined);
+      throw new Error(`${slot.name}: NVIDIA status endpoint не распознал принятый запрос; результат не удалось получить`);
     }
     return polled;
   }
