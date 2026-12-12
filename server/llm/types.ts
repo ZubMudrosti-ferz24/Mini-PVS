@@ -68,6 +68,7 @@ export interface LlmGenerateParams {
   preferDifferentFromProvider?: string;
   compactPromptBuilder?: (maxInputTokens: number) => LlmPromptPayload | null;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export interface LlmGenerateResult {
