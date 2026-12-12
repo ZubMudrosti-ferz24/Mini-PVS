@@ -180,6 +180,29 @@ test('OpenAI-compatible provider requests JSON mode and retries without response
   assert.equal('response_format' in bodies[1], false);
 });
 
+test('streaming OpenAI-compatible provider requests JSON mode and retries unsupported response_format', async () => {
+  const slot = makeTestConfig().externalSlots[0];
+  const bodies: Array<Record<string, unknown>> = [];
+  const sse = [
+    'data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"},"finish_reason":null}]}',
+    '',
+    'data: [DONE]',
+    '',
+  ].join('\\n');
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    bodies.push(body);
+    if (bodies.length === 1) return new Response(JSON.stringify({ error: { message: 'response_format is unsupported' } }), { status: 400 });
+    return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  }) as typeof fetch;
+  const result = await callOpenAiStreamProvider({
+    slot, prompt: 'Верни JSON', responseMimeType: 'application/json',
+  }, mockFetch);
+  assert.equal(result.text, '{"ok":true}');
+  assert.deepEqual(bodies[0].response_format, { type: 'json_object' });
+  assert.equal('response_format' in bodies[1], false);
+});
+
 test('NVIDIA Nemotron disables hidden reasoning and reports streamed usage without changing other providers', async () => {
   const nvidiaSlot = {
     slot: 2 as const,
