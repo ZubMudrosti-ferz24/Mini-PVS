@@ -135,8 +135,8 @@ test('структурный ответ с normId и цитатой выводи
     missingInformation: '',
   });
   const md = formatStructuredAnalysisToMarkdown(json)!;
-  assert.match(md, /- \*\*Ст\. 14 ПК SA\*\* — Порядок задержания\.\n  Цитата: «Сотрудник обязан разъяснить права»/);
-  assert.match(md, /\*\*Разбор по элементам норм:\*\*\n- \*\*Ст\. 14 ПК SA\*\*: разъяснение прав → права не разъяснены \(не выполнено\)/);
+  assert.match(md, /\\*\\*Ст\\. 14 ПК SA\\*\\* — Порядок задержания\\.\\nЦитата: «Сотрудник обязан разъяснить права»/);
+  assert.match(md, /\\*\\*Разбор по элементам норм:\\*\\*\\n\\*\\*Ст\\. 14 ПК SA\\*\\*: разъяснение прав → права не разъяснены \\(не выполнено\\)/);
 
   const partial = formatPartialStructuredAnalysisToMarkdown(json.slice(0, json.indexOf('"proceduralIssues"')))!;
   assert.match(partial, /Цитата: «Сотрудник обязан разъяснить права»/);
