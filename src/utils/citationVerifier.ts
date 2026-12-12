@@ -241,7 +241,6 @@ export function verifyCitationsAgainstPromptContext(
     const afterWindow = maskedText.slice(matchEnd, Math.min(maskedText.length, matchEnd + 110));
     const beforeWindow = maskedText.slice(Math.max(0, match.index - 80), match.index);
     const actHint = extractActHintText(afterWindow, beforeWindow);
-    const searchWindow = `${beforeWindow.slice(-45)} ${afterWindow.slice(0, 85)}`;
 
     // Score which act this citation refers to among acts passed in prompt
     let bestActId = '';
