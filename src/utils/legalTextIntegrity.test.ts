@@ -14,3 +14,10 @@ test('humanization may rephrase prose but cannot alter legal references or quote
   assert.equal(hasSameLegalTextIntegrity(before, changedReference), false);
   assert.equal(hasSameLegalTextIntegrity(before, changedQuote), false);
 });
+
+test('humanization cannot remove legal verification warning markers', () => {
+  const before = 'Вывод требует осторожности. [ПРОВЕРИТЬ ПО ИГРОВОМУ ЗАКОНОДАТЕЛЬСТВУ]';
+  const after = 'Вывод требует осторожности.';
+  assert.equal(hasSameLegalTextIntegrity(before, before), true);
+  assert.equal(hasSameLegalTextIntegrity(before, after), false);
+});
