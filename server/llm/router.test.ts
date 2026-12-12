@@ -83,6 +83,8 @@ test('loadLlmConfig and getPublicLlmOverview read env and never expose API keys'
   });
 
   assert.equal(cfg.modelMain, 'gemini-3.5-flash-lite');
+  assert.equal(cfg.priorityMain?.[0], 'nvidia');
+  assert.equal(cfg.priorityFallback?.[0], 'nvidia');
   assert.equal(cfg.externalSlots[0].baseUrl, 'https://api.mistral.ai/v1');
   assert.equal(cfg.externalSlots[0].configured, true);
   assert.equal(cfg.externalSlots[1].name, 'NVIDIA NIM');
