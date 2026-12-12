@@ -111,7 +111,6 @@ function providerFamily(providerLabel: string, slot?: ExternalSlotConfig): strin
   const host = (() => {
     try { return new URL(slot.baseUrl).hostname.toLowerCase(); } catch { return ''; }
   })();
-  const model = slot.model.toLowerCase();
   const label = slot.name.toLowerCase();
   const known: Array<[string, RegExp]> = [
     ['google', /google|generativelanguage|aiplatform/],
@@ -129,7 +128,7 @@ function providerFamily(providerLabel: string, slot?: ExternalSlotConfig): strin
     ['xai', /x\.ai|xai/],
   ];
   for (const [family, pattern] of known) {
-    if (pattern.test(host) || pattern.test(label) || pattern.test(model)) return family;
+    if (pattern.test(host) || pattern.test(label)) return family;
   }
   // Unknown OpenAI-compatible gateways are grouped by hostname, not display name.
   return host || label || 'unknown-external';
