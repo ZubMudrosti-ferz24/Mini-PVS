@@ -485,7 +485,7 @@ export async function callOpenAiCompatibleProvider(
     messages,
     temperature,
     ...(isNvidiaNemotronSlot(slot)
-      ? { reasoning_effort: 'low' }
+      ? { reasoning_effort: 'none' }
       : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
@@ -532,6 +532,7 @@ export async function callOpenAiCompatibleProvider(
 
   const payload = (await response.json()) as {
     choices?: Array<{
+      finish_reason?: string | null;
       message?: {
         content?: string | Array<{ type?: string; text?: string }>;
       };
@@ -540,6 +541,7 @@ export async function callOpenAiCompatibleProvider(
       prompt_tokens?: number;
       completion_tokens?: number;
       total_tokens?: number;
+      completion_tokens_details?: { reasoning_tokens?: number };
     };
   };
 
@@ -555,7 +557,12 @@ export async function callOpenAiCompatibleProvider(
 
   const text = stripThinkBlocks(contentStr);
   if (!text) {
-    throw new Error(`${slot.name}: модель вернула пустой ответ`);
+    const finishReason = payload.choices?.[0]?.finish_reason || 'unknown';
+    const completionTokens = Number(payload.usage?.completion_tokens || 0);
+    const reasoningTokens = Number(payload.usage?.completion_tokens_details?.reasoning_tokens || 0);
+    throw new Error(
+      `${slot.name}: пустой финальный ответ (finish_reason=${finishReason}, output_tokens=${completionTokens}, reasoning_tokens=${reasoningTokens})`,
+    );
   }
 
   const promptTokens = Number(payload.usage?.prompt_tokens || 0);
@@ -614,7 +621,7 @@ export async function callOpenAiStreamProvider(
     temperature,
     stream: true,
     ...(isNvidiaNemotronSlot(slot)
-      ? { reasoning_effort: 'low' }
+      ? { reasoning_effort: 'none', stream_options: { include_usage: true } }
       : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
@@ -679,6 +686,8 @@ export async function callOpenAiStreamProvider(
   let promptTokens = 0;
   let candidatesTokens = 0;
   let totalTokens = 0;
+  let finishReason = '';
+  let reasoningTokens = 0;
 
   try {
     while (true) {
@@ -703,8 +712,17 @@ export async function callOpenAiStreamProvider(
         if (!dataPart || dataPart === '[DONE]') continue;
         try {
           const parsed = JSON.parse(dataPart) as {
-            choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
-            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+            choices?: Array<{
+              delta?: { content?: string };
+              message?: { content?: string };
+              finish_reason?: string | null;
+            }>;
+            usage?: {
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              total_tokens?: number;
+              completion_tokens_details?: { reasoning_tokens?: number };
+            };
           };
           const piece =
             parsed.choices?.[0]?.delta?.content ??
@@ -726,9 +744,13 @@ export async function callOpenAiStreamProvider(
               }
             }
           }
+          if (parsed.choices?.[0]?.finish_reason) {
+            finishReason = parsed.choices[0].finish_reason || '';
+          }
           if (parsed.usage) {
             promptTokens = Number(parsed.usage.prompt_tokens || promptTokens);
             candidatesTokens = Number(parsed.usage.completion_tokens || candidatesTokens);
+            reasoningTokens = Number(parsed.usage.completion_tokens_details?.reasoning_tokens || reasoningTokens);
             totalTokens = Number(
               parsed.usage.total_tokens || promptTokens + candidatesTokens,
             );
@@ -753,7 +775,9 @@ export async function callOpenAiStreamProvider(
 
   const finalText = stripThinkBlocks(rawAccumulated);
   if (!finalText) {
-    throw new Error(`${slot.name}: модель вернула пустой ответ`);
+    throw new Error(
+      `${slot.name}: пустой потоковый ответ (finish_reason=${finishReason || 'unknown'}, output_tokens=${candidatesTokens}, reasoning_tokens=${reasoningTokens})`,
+    );
   }
 
   return {
