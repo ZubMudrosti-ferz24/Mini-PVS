@@ -576,10 +576,30 @@ export async function generateStreamWithRouter(
 
     const totalAttemptsForStep = 1 + Math.max(0, step.retries);
     for (let attemptIdx = 0; attemptIdx < totalAttemptsForStep; attemptIdx++) {
+      if (params.signal?.aborted) {
+        return {
+          text: '',
+          usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+          meta: {
+            provider: step.providerLabel,
+            providerType: step.providerType,
+            slot: step.slot?.slot,
+            model: step.model,
+            fallbackUsed: step.providerType !== primaryCandidate.providerType ||
+              step.slot?.slot !== primaryCandidate.slot?.slot ||
+              normalizeModelName(step.model) !== normalizeModelName(primaryCandidate.model),
+            externalUsed: step.providerType === 'openai-compatible',
+            warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+            attempted,
+          },
+          aborted: true,
+        };
+      }
       attempted.push(`${step.providerLabel}:${step.model}`);
       let emittedAnyChunk = false;
       const isPrimaryCandidate =
         step.providerType === primaryCandidate.providerType &&
+        step.slot?.slot === primaryCandidate.slot?.slot &&
         normalizeModelName(step.model) === normalizeModelName(primaryCandidate.model);
 
       callbacks.onStart?.({
@@ -743,7 +763,28 @@ export async function generateStreamWithRouter(
           const delay =
             DEFAULT_RETRY_DELAYS_MS[attemptIdx] ??
             DEFAULT_RETRY_DELAYS_MS[DEFAULT_RETRY_DELAYS_MS.length - 1];
-          await sleep(delay);
+          try {
+            await sleepWithAbort(sleep, delay, params.signal);
+          } catch (sleepError) {
+            if (params.signal?.aborted || (sleepError instanceof Error && sleepError.name === 'AbortError')) {
+              return {
+                text: '',
+                usage: { promptTokens: 0, candidatesTokens: 0, cachedTokens: 0, totalTokens: 0 },
+                meta: {
+                  provider: step.providerLabel,
+                  providerType: step.providerType,
+                  slot: step.slot?.slot,
+                  model: step.model,
+                  fallbackUsed: !isPrimaryCandidate,
+                  externalUsed: step.providerType === 'openai-compatible',
+                  warning: ownerWarnings.length > 0 ? ownerWarnings.join(' ') : undefined,
+                  attempted,
+                },
+                aborted: true,
+              };
+            }
+            throw sleepError;
+          }
           continue;
         }
         break;
