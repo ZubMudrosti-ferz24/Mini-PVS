@@ -124,7 +124,7 @@ test('числовые пункты с точкой после номера и �
     'Текст второй нормы.',
     '1.3. Решение принимается уполномоченным органом.',
     'Текст третьей нормы.',
-  ].join('\\n');
+  ].join('\n');
   const parsed = parseLegislationDetailed(text);
   assert.equal(parsed.scheme, 'numeric');
   assert.deepEqual(parsed.segments.map((s) => s.articleNumber), ['Ст. 1.1', 'Ст. 1.2', 'Ст. 1.3']);
