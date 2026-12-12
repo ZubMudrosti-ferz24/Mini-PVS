@@ -98,6 +98,6 @@ test('analysis instructions require calibrated conclusions and distinguish missi
   const prompt = buildSystemInstruction('analysis');
   assert.match(prompt, /Не делай категоричный вывод/);
   assert.match(prompt, /Отсутствие документа, видеозаписи или иного доказательства само по себе не доказывает противоположное событие/);
-  assert.match(prompt, /Каждое спорное обстоятельство атрибутируй стороне или источнику/);
+  assert.match(prompt, /каждое спорное обстоятельство атрибутируй стороне или источнику/i);
   assert.match(prompt, /норма → её юридические условия → подтверждающий\/опровергающий факт/);
 });
