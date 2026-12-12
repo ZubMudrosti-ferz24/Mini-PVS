@@ -1941,6 +1941,7 @@ app.post('/api/heavy-mode', async (req, res) => {
       uid: prep.accessCheck.uid,
       userEmail: prep.accessCheck.email,
       allowRepair: true,
+      judgeOnly: true,
     });
     res.json(buildHeavyResponsePayload(
       orchestration, prep.contextResult, prep.isOwner, prep.allArticleSegments, finalized,
@@ -2025,6 +2026,7 @@ app.post('/api/heavy-mode-stream', async (req, res) => {
       uid: prep.accessCheck.uid,
       userEmail: prep.accessCheck.email,
       allowRepair: true,
+      judgeOnly: true,
       signal: abortController.signal,
       onProgress: (label) => writeSseEvent(res, 'progress', {
         step: prep.debateMode ? 6 : 3,
@@ -2147,6 +2149,7 @@ async function finalizeAnswerCitations(args: {
   uid: string;
   userEmail: string;
   allowRepair: boolean;
+  judgeOnly?: boolean;
   signal?: AbortSignal;
   onProgress?: (label: string) => void;
 }): Promise<{ text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string }> {
@@ -2157,6 +2160,9 @@ async function finalizeAnswerCitations(args: {
   const sourceMain = mainContent || args.text;
   const judgeHeading = '# Итоговая оценка судьи';
   const judgeStart = sourceMain.lastIndexOf(judgeHeading);
+  if (args.judgeOnly && judgeStart < 0) {
+    throw new Error('Не удалось выделить итоговое решение судьи для обязательной проверки ссылок.');
+  }
   const answerPrefix = judgeStart >= 0 ? sourceMain.slice(0, judgeStart) : '';
   const answerText = judgeStart >= 0 ? sourceMain.slice(judgeStart) : sourceMain;
   const reattachRounds = (finalText: string) => {
