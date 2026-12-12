@@ -240,6 +240,7 @@ export interface VerifiedCitationRef {
   clauseHint?: string;
   actHint?: string;
   found: boolean;
+  matchedActId?: string;
   matchedActTitle?: string;
   matchedShortCode?: string;
   matchedArticleLabel?: string;
