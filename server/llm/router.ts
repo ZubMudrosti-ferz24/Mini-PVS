@@ -92,6 +92,18 @@ function sleepWithAbort(sleep: (ms: number) => Promise<void>, ms: number, signal
   });
 }
 
+function externalSlotConcurrencyKey(slot: ExternalSlotConfig): string {
+  let host = '';
+  try { host = new URL(slot.baseUrl).hostname.toLowerCase(); } catch { host = slot.baseUrl.toLowerCase(); }
+  // Hash the API key so two configured slots sharing the same gateway credential
+  // share one process-local concurrency budget without retaining the secret as a Map key.
+  let hash = 2166136261;
+  for (let i = 0; i < slot.apiKey.length; i++) {
+    hash = Math.imul(hash ^ slot.apiKey.charCodeAt(i), 16777619);
+  }
+  return `external-api:${host}:${(hash >>> 0).toString(36)}`;
+}
+
 function slotMatchesTier(slot: ExternalSlotConfig, tier: LlmGenerateParams['tier']): boolean {
   if (!slot.configured) return false;
   if (tier === 'check') {
@@ -368,7 +380,7 @@ export async function generateWithRouter(
       attempted.push(`${step.providerLabel}:${step.model}`);
       try {
         const releaseSlot = step.slot
-          ? await acquireSlotSemaphore(`external-slot:${step.slot.slot}`, step.slot.maxConcurrentRequests ?? 2, params.signal)
+          ? await acquireSlotSemaphore(externalSlotConcurrencyKey(step.slot), step.slot.maxConcurrentRequests ?? 2, params.signal)
           : undefined;
         let result: Awaited<ReturnType<typeof callOpenAi>>;
         try {
