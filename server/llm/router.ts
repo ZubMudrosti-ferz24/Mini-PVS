@@ -127,8 +127,13 @@ function providerFamily(providerLabel: string, slot?: ExternalSlotConfig): strin
     ['perplexity', /perplexity/],
     ['xai', /x\.ai|xai/],
   ];
+  // Prefer the actual API gateway host over a display label that may include
+  // the model vendor (for example, "Mistral via OpenRouter").
   for (const [family, pattern] of known) {
-    if (pattern.test(host) || pattern.test(label)) return family;
+    if (pattern.test(host)) return family;
+  }
+  for (const [family, pattern] of known) {
+    if (pattern.test(label)) return family;
   }
   // Unknown OpenAI-compatible gateways are grouped by hostname, not display name.
   return host || label || 'unknown-external';
@@ -321,6 +326,7 @@ export async function generateWithRouter(
           : undefined;
         let result: Awaited<ReturnType<typeof callOpenAi>>;
         try {
+          if (params.signal?.aborted) throw new DOMException('Generation stopped.', 'AbortError');
           result = await (
             step.providerType === 'openai-compatible' && step.slot
               ? callOpenAi({
@@ -558,6 +564,7 @@ export async function generateStreamWithRouter(
           : undefined;
         let result: Awaited<ReturnType<typeof callOpenAiStream>>;
         try {
+          if (params.signal?.aborted) throw new DOMException('Generation stopped.', 'AbortError');
           result = await (
             step.providerType === 'openai-compatible' && step.slot
               ? callOpenAiStream({
