@@ -542,6 +542,7 @@ ${safeExtraNotes}`,
     const profile = resolveGenerationProfile(mode, query);
     consumeUserDailyRequest(accessCheck.uid, { isOwner });
 
+    let compactContextResultForResponse: ReturnType<typeof buildLegalContext> | null = null;
     const buildCompactPrompt = (maxInputTokens: number) => {
       const totalCharBudget = Math.floor(maxInputTokens * 2.1);
       const fixedChars =
@@ -559,6 +560,7 @@ ${safeExtraNotes}`,
           plannerHints,
         },
       );
+      compactContextResultForResponse = compactContext;
       return {
         system: systemInstruction,
         prompt: buildAnalyzeUserPrompt({
@@ -652,9 +654,12 @@ ${safeExtraNotes}`,
       `[LLM usage] route=/api/analyze user=${accessCheck.email} mode=${mode} structured=${structuredUsed} provider=${llmResult.meta.provider} model=${llmResult.meta.model} input=${llmResult.usage.promptTokens} cached=${llmResult.usage.cachedTokens} output=${llmResult.usage.candidatesTokens} total=${llmResult.usage.totalTokens}`,
     );
 
+    const citationContextResult = llmResult.meta.compacted && compactContextResultForResponse
+      ? compactContextResultForResponse
+      : contextResult;
     const finalized = await finalizeAnswerCitations({
       text: rawText,
-      contextResult,
+      contextResult: citationContextResult,
       chamberActs,
       includeArchived: Boolean(includeArchived),
       system: systemInstruction,
@@ -711,15 +716,15 @@ ${safeExtraNotes}`,
         warning: isOwner ? llmResult.meta.warning : undefined,
       },
       contextMeta: {
-        usedFullCorpus: contextResult.usedFullCorpus,
-        includedActTitles: contextResult.includedActTitles,
-        matchedRefs: contextResult.matchedRefs,
-        warnings: contextResult.warnings,
-        totalCorpusChars: contextResult.totalCorpusChars,
-        readingMode: contextResult.mode,
-        totalArticles: contextResult.totalArticles,
-        includedArticleCount: contextResult.includedArticleCount,
-        omitted: contextResult.omitted,
+        usedFullCorpus: citationContextResult.usedFullCorpus,
+        includedActTitles: citationContextResult.includedActTitles,
+        matchedRefs: citationContextResult.matchedRefs,
+        warnings: citationContextResult.warnings,
+        totalCorpusChars: citationContextResult.totalCorpusChars,
+        readingMode: citationContextResult.mode,
+        totalArticles: citationContextResult.totalArticles,
+        includedArticleCount: citationContextResult.includedArticleCount,
+        omitted: citationContextResult.omitted,
       },
     });
   } catch (err) {
@@ -1403,6 +1408,7 @@ ${safeExtraNotes}`,
           plannerHints,
         },
       );
+      compactContextResultForResponse = compactContext;
       return {
         system: systemInstruction,
         prompt: buildAnalyzeUserPrompt({
@@ -1526,9 +1532,12 @@ ${safeExtraNotes}`,
       let finalDisplayText = rawText || lastRendered;
       let verifiedCitations: VerifiedCitationRef[] = [];
       if (finalDisplayText) {
+        const citationContextResult = llmResult.meta.compacted && compactContextResultForResponse
+          ? compactContextResultForResponse
+          : contextResult;
         const finalized = await finalizeAnswerCitations({
           text: finalDisplayText,
-          contextResult,
+          contextResult: citationContextResult,
           chamberActs,
           includeArchived: Boolean(includeArchived),
           system: systemInstruction,
@@ -1593,11 +1602,11 @@ ${safeExtraNotes}`,
           warning: isOwner ? llmResult.meta.warning : undefined,
         },
         contextMeta: {
-          usedFullCorpus: contextResult.usedFullCorpus,
-          includedActTitles: contextResult.includedActTitles,
-          matchedRefs: contextResult.matchedRefs,
-          warnings: contextResult.warnings,
-          totalCorpusChars: contextResult.totalCorpusChars,
+          usedFullCorpus: citationContextResult.usedFullCorpus,
+          includedActTitles: citationContextResult.includedActTitles,
+          matchedRefs: citationContextResult.matchedRefs,
+          warnings: citationContextResult.warnings,
+          totalCorpusChars: citationContextResult.totalCorpusChars,
         readingMode: contextResult.mode,
         totalArticles: contextResult.totalArticles,
         includedArticleCount: contextResult.includedArticleCount,
