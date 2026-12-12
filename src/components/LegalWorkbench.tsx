@@ -1465,7 +1465,7 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
                   className="w-full px-3 py-2 text-sm leading-relaxed bg-white dark:bg-[#131317] border border-slate-300 dark:border-[#2E2E38] rounded-md text-slate-900 dark:text-[#F3F4F6] placeholder:text-slate-400 dark:placeholder:text-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#D9165E]/20 focus:border-[#D9165E] resize-y"
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
-                  Отдельный вход для судьи; позиции прокурора и защиты друг от друга изолированы.
+                  Отдельный вход для судьи; позиции истца и ответчика друг от друга изолированы.
                 </p>
               </div>
             )}
