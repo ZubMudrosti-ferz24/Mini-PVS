@@ -198,7 +198,7 @@ test('NVIDIA Nemotron slot enables provider-side reasoning without changing othe
     '',
     'data: [DONE]',
     '',
-  ].join('\\n');
+  ].join('\n');
   const streamFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     streamBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
     return new Response(sse, {
