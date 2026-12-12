@@ -92,7 +92,7 @@ export function parsePlannerOutput(raw: string): PlannerHints | null {
       const article = typeof it.article === 'string' ? it.article.replace(/^(?:ст\.?|статья)\s*/i, '').trim() : '';
       const act = typeof it.act === 'string' ? it.act.trim() : '';
       // Без кода/названия акта одинаковые номера статей могут попасть из разных НПА.
-      if (!article || !/^\\d+(?:[.\\-]\\d+)*[а-яa-z]?$/i.test(article) || !act) continue;
+      if (!article || !/^\d+(?:[.\-]\d+)*[а-яa-z]?$/i.test(article) || !act) continue;
       articles.push({ act, article: article.toLowerCase() });
       if (articles.length >= 40) break;
     }
