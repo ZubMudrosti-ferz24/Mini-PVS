@@ -82,20 +82,28 @@ export function parseAiVerificationJson(rawText: string): AiCitationCheckItem[] 
     candidate = fenceMatch[1].trim();
   }
 
-  // Extract JSON array slice if model added brief text around it
-  if (!candidate.startsWith('[')) {
-    const startIdx = candidate.indexOf('[');
-    const endIdx = candidate.lastIndexOf(']');
-    if (startIdx >= 0 && endIdx > startIdx) {
-      candidate = candidate.slice(startIdx, endIdx + 1);
-    }
-  }
-
   let parsed: unknown;
   try {
+    // Prefer the complete JSON value so object envelopes such as { "items": [...] }
+    // are preserved instead of being reduced to an arbitrary nested array.
     parsed = JSON.parse(candidate);
   } catch {
-    return [];
+    // Backward compatibility: extract a top-level array if prose surrounds it.
+    if (!candidate.startsWith('[')) {
+      const startIdx = candidate.indexOf('[');
+      const endIdx = candidate.lastIndexOf(']');
+      if (startIdx >= 0 && endIdx > startIdx) {
+        try {
+          parsed = JSON.parse(candidate.slice(startIdx, endIdx + 1));
+        } catch {
+          return [];
+        }
+      } else {
+        return [];
+      }
+    } else {
+      return [];
+    }
   }
 
   const arrayKeys = ['items', 'results', 'checks', 'verdicts', 'data'] as const;
