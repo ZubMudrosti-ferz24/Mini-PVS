@@ -84,6 +84,7 @@ import {
 import { runHeavyModeOrchestration, type HeavyStageRecord } from './server/heavyDebate';
 import { chunkTextForFirestore, parseLegislationText } from './src/utils/legalParser';
 import { splitDebateOutput } from './src/utils/debateFormat';
+import { hasSameLegalTextIntegrity } from './src/utils/legalTextIntegrity';
 import { createEmptyPermissions, createFullOwnerPermissions, normalizePermissions } from './src/utils/permissions';
 import { isPrimaryOwnerIdentity } from './server/ownerIdentity';
 import { ACCESS_PERMISSION_KEYS, canGrantAccessPermissions } from './server/accessPolicy';
@@ -2887,6 +2888,13 @@ ${blocksPayload}`,
       cleaned = text.trim();
     }
 
+    if (!hasSameLegalTextIntegrity(text, cleaned)) {
+      res.status(422).json({
+        error: 'Редактура отклонена: модель изменила ссылку на норму или текст в кавычках. Исходный текст сохранён.',
+      });
+      return;
+    }
+
     console.log(
       `[LLM usage] route=/api/humanize user=${accessCheck.email} edited=${scan.problematicIndices.length}/${scan.paragraphs.length} provider=${llmResult.meta.provider} model=${llmResult.meta.model} input=${llmResult.usage.promptTokens} cached=${llmResult.usage.cachedTokens} output=${llmResult.usage.candidatesTokens} total=${llmResult.usage.totalTokens}`,
     );
@@ -2963,11 +2971,13 @@ app.post('/api/verify-citations', async (req, res) => {
       answerText = '',
       writerProvider = '',
       isAutoStrict = false,
+      includeArchived = false,
     } = req.body as {
       chamberId?: string;
       answerText?: string;
       writerProvider?: string;
       isAutoStrict?: boolean;
+      includeArchived?: boolean;
     };
 
     if (!answerText || typeof answerText !== 'string' || answerText.trim().length < 20) {
@@ -3007,23 +3017,7 @@ app.post('/api/verify-citations', async (req, res) => {
       accessCheck.idToken,
     );
 
-    const allSegments: PassedArticleSegment[] = [];
-    for (const act of chamberActs) {
-      if (act.editionStatus === 'archived') continue;
-      for (const art of act.articles) {
-        allSegments.push({
-          actId: act.id,
-          actTitle: act.title,
-          shortCode: act.shortCode,
-          hierarchyLevel: act.hierarchyLevel,
-          articleNumber: art.articleNumber,
-          heading: art.heading,
-          content: art.content,
-          repealed: art.repealed,
-          parts: art.parts,
-        });
-      }
-    }
+    const allSegments = flattenActsToSegments(chamberActs, includeArchived === true);
 
     const citedRefs = verifyCitationsAgainstPromptContext(answerText, allSegments, { allArticles: allSegments });
     const foundWithText = citedRefs.filter((c) => c.found && c.matchedContent);
