@@ -161,6 +161,12 @@ function extractActHintText(afterWindow: string, beforeWindow: string): string {
     const uppercaseCount = (code.match(/[A-ZА-ЯЁ]/g) || []).length;
     if (uppercaseCount >= 2 || /[0-9._-]/.test(code)) return code;
   }
+  const codeBeforeMatch = /(?:^|[\\s,;:])([A-ZА-ЯЁ][A-ZА-ЯЁa-zа-яё0-9._-]{1,15})\\s*$/u.exec(beforeWindow);
+  if (codeBeforeMatch) {
+    const code = codeBeforeMatch[1];
+    const uppercaseCount = (code.match(/[A-ZА-ЯЁ]/g) || []).length;
+    if (uppercaseCount >= 2 || /[0-9._-]/.test(code)) return code;
+  }
   const beforeMatch =
     /(?:кодекса|кодекс|закона|закон|конституции|конституция|УК|ПК|УПК|ГК|АК|ТК|КоАП)\s*(?:штата\s+)?(?:San\s+Andreas|Сан-Андреас|SA|Orlando)?$/i.exec(
       beforeWindow.trim(),
