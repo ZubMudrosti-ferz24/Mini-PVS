@@ -2394,12 +2394,12 @@ app.post('/api/analyze-stream', async (req, res) => {
         if (tryStructured && activeProviderType !== 'openai-compatible' && fullRaw.trimStart().startsWith('{')) {
           const formatted = formatPartialStructuredAnalysisToMarkdown(fullRaw);
           if (formatted && formatted !== lastRendered) {
+            // Keep generated text server-side until citation verification/repair finishes.
             lastRendered = formatted;
-            writeSseEvent(res, 'delta', { text: formatted });
           }
         } else {
+          // Do not expose an unverified draft to the client.
           lastRendered = fullRaw;
-          writeSseEvent(res, 'delta', { text: fullRaw });
         }
       };
 
@@ -2448,8 +2448,8 @@ app.post('/api/analyze-stream', async (req, res) => {
                 writeSseEvent(res, 'start', info);
               },
               onChunk: (fullText) => {
+                // Fallback generation is also withheld until the verification gate completes.
                 lastRendered = fullText;
-                writeSseEvent(res, 'delta', { text: fullText });
               },
             },
           );
