@@ -92,3 +92,12 @@ test('legal response style prefers paragraphs and avoids decorative bullet marke
   assert.doesNotMatch(element, /^[-•]/);
   assert.match(norm, /Цитата:/);
 });
+
+
+test('analysis instructions require calibrated conclusions and distinguish missing evidence from contrary proof', () => {
+  const prompt = buildSystemInstruction('analysis');
+  assert.match(prompt, /Не делай категоричный вывод/);
+  assert.match(prompt, /Отсутствие документа, видеозаписи или иного доказательства само по себе не доказывает противоположное событие/);
+  assert.match(prompt, /Каждое спорное обстоятельство атрибутируй стороне или источнику/);
+  assert.match(prompt, /норма → её юридические условия → подтверждающий\/опровергающий факт/);
+});
