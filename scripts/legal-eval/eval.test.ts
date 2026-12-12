@@ -138,12 +138,12 @@ test('оценщик не пропускает умолчание о позиц�
   const c = byId('detention-cityhall-2026-12-07');
   const good = ans('good', c.id);
   const incomplete = good.replace(
-    /Ответчик, напротив, утверждает,[^\\n]*\\n?/,
+    /Ответчик, напротив, утверждает,[^\n]*\n?/,
     '',
   );
   const r = evalText(c.id, incomplete);
   assert.ok(
-    r.errors.some((e) => e.metric === 'attribution' && /Не отражено существенное утверждение стороны \\(ответчик\\)/.test(e.message)),
+    r.errors.some((e) => e.metric === 'attribution' && /Не отражено существенное утверждение стороны \(ответчик\)/.test(e.message)),
     JSON.stringify(r.errors),
   );
   assert.equal(r.pass, false);
