@@ -46,6 +46,8 @@ export interface LlmResponseMeta {
   warning?: string;
   attempted: string[];
   hadRateLimit429?: boolean;
+  /** True only when this successful provider call used compactPromptBuilder output. */
+  compacted?: boolean;
 }
 
 export interface LlmPromptPayload {
