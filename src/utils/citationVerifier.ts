@@ -189,7 +189,7 @@ export function hasCitationProblems(refs: VerifiedCitationRef[]): boolean {
 }
 
 // «Цитата: «текст»» сразу после ссылки на норму (до следующей ссылки)
-const QUOTE_AFTER_CITATION_REGEX = /^(?:(?!«)[\s\S]){0,140}?Цитата[^«]{0,25}«([^»]{12,900})»/i;
+const QUOTE_AFTER_CITATION_REGEX = /Цитата\s*:\s*[«\"“]([\s\S]{12,900}?)[»\"”]/i;
 
 function mergeRefs(existing: VerifiedCitationRef, incoming: VerifiedCitationRef): VerifiedCitationRef {
   const exProblem = isProblemCitation(existing);
@@ -214,7 +214,7 @@ export function verifyCitationsAgainstPromptContext(
 
   // Matches optional prefix "п. 2 ч. 1 " followed by "ст. 14" / "статья 12.3" / "статьи 5.1"
   const citationRegexSource =
-    /((?:(?:п\.|пункт[аеу]?|ч\.|част[ьи])\s*\d+(?:\.\d+)?[а-яa-z]?\s*,?\s*){0,3})?(ст\.?|стать[яиею]|статьях|статьям)\s*№?\s*(\d+(?:[.\-]\d+)*[а-яa-z]?)/gi;
+    /((?:(?:п\.|пункт[аеу]?|ч\.|част[ьи])\s*[\dа-яa-z]+(?:\.\d+)*\s*,?\s*){0,3})?(ст\.?|стать[яиею]|статьях|статьям|п\.|пункт[аеу]?)\s*№?\s*(\d+(?:[.\-]\d+)*[а-яa-z]?)/gi;
   const citationRegex = new RegExp(citationRegexSource.source, 'gi');
 
   // Build unique act descriptors from the articles passed in the prompt
