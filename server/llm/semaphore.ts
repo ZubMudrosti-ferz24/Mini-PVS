@@ -19,7 +19,7 @@ export function acquireSlotSemaphore(key: string, limit: number, signal?: AbortS
       if (released) return;
       released = true;
       state.active = Math.max(0, state.active - 1);
-      while (state.queue.length) {
+      while (state.active < state.limit && state.queue.length) {
         const waiter = state.queue.shift()!;
         if (waiter.signal?.aborted) {
           waiter.signal.removeEventListener('abort', waiter.onAbort!);
