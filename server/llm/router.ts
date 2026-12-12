@@ -10,6 +10,7 @@ import {
   sanitizeTextForExternalProvider,
 } from './providers';
 import { isQuarantined, markQuarantined } from './quarantine';
+import { acquireSlotSemaphore } from './semaphore';
 import type {
   ExternalSlotConfig,
   LlmConfig,
