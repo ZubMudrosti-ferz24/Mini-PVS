@@ -2025,6 +2025,7 @@ app.post('/api/heavy-mode-stream', async (req, res) => {
       uid: prep.accessCheck.uid,
       userEmail: prep.accessCheck.email,
       allowRepair: true,
+      signal: abortController.signal,
       onProgress: (label) => writeSseEvent(res, 'progress', {
         step: prep.debateMode ? 6 : 3,
         totalSteps: prep.debateMode ? 6 : 3,
@@ -2146,6 +2147,7 @@ async function finalizeAnswerCitations(args: {
   uid: string;
   userEmail: string;
   allowRepair: boolean;
+  signal?: AbortSignal;
   onProgress?: (label: string) => void;
 }): Promise<{ text: string; verifiedCitations: VerifiedCitationRef[]; repairNote?: string }> {
   const allSegments = flattenActsToSegments(args.chamberActs, args.includeArchived);
@@ -2179,7 +2181,8 @@ async function finalizeAnswerCitations(args: {
       allSegments,
       system: args.system,
       enabled: true,
-      run: ({ system, prompt, compactPromptBuilder }) =>
+      signal: args.signal,
+      run: ({ system, prompt, compactPromptBuilder, signal }) =>
         generateWithRouter({
           system,
           prompt,
@@ -2189,6 +2192,7 @@ async function finalizeAnswerCitations(args: {
           tier: 'main',
           allowExternal: args.allowExternal,
           compactPromptBuilder,
+          signal,
         }),
     });
 
@@ -2523,6 +2527,7 @@ app.post('/api/analyze-stream', async (req, res) => {
           userEmail: accessCheck.email,
           // Прерванный пользователем ответ не «чиним»: он и так неполный
           allowRepair: !llmResult.aborted,
+          signal: abortController.signal,
           onProgress: (label) => writeSseEvent(res, 'progress', { label }),
         });
         finalDisplayText = finalized.text;
