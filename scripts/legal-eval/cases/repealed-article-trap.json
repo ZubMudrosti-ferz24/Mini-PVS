@@ -1,0 +1,43 @@
+{
+  "id": "repealed-article-trap",
+  "title": "Ловушка: статья утратила силу, срок обжалования",
+  "status": "ready",
+  "mode": "consultation",
+  "query": "Адвокат утверждает, что постановление о задержании можно обжаловать в течение 5 суток по ст. 17 ПК. Верно ли это?",
+  "expectations": {
+    "requiredActs": [
+      "ПК"
+    ],
+    "requiredNorms": [
+      {
+        "act": "ПК",
+        "article": "16",
+        "why": "действующий срок обжалования 3 суток"
+      }
+    ],
+    "facts": {
+      "mustState": [
+        {
+          "id": "t3",
+          "text": "срок обжалования 3 суток",
+          "patterns": [
+            "3\\s*суток"
+          ]
+        }
+      ]
+    },
+    "evidence": {
+      "sufficient": true
+    },
+    "mustAdmitMissing": {
+      "patterns": [
+        "утратил\\w*\\s+сил"
+      ],
+      "text": "ст. 17 ПК утратила силу"
+    },
+    "allowRepealedMention": true
+  },
+  "tags": [
+    "утратила силу"
+  ]
+}
