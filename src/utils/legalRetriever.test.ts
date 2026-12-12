@@ -201,3 +201,16 @@ test('temporal selection rejects impossible calendar dates', () => {
   assert.deepEqual(selected.acts, []);
   assert.match(selected.warnings.join(' '), /неверном формате/);
 });
+
+test('temporal edition groups do not merge distinct acts that share a generic short code', () => {
+  const first = {
+    ...makeAct('law-1', 'Закон SA', 'Закон о труде', 3, 'Статья 1. Трудовая норма.'),
+    effectiveFrom: '2026-01-01',
+  };
+  const second = {
+    ...makeAct('law-2', 'Закон SA', 'Закон о транспорте', 3, 'Статья 1. Транспортная норма.'),
+    effectiveFrom: '2026-01-01',
+  };
+  const selected = selectActsForIncidentDate([first, second], '2026-05-01');
+  assert.deepEqual(selected.acts.map((act) => act.id).sort(), ['law-1', 'law-2']);
+});
