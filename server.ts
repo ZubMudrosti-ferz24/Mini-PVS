@@ -1640,8 +1640,8 @@ app.post('/api/analyze', async (req, res) => {
     const finalized = await finalizeAnswerCitations({
       text: rawText,
       contextResult: citationContextResult,
-      chamberActs,
-      includeArchived: Boolean(includeArchived),
+      chamberActs: incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+      includeArchived: incidentDate ? true : Boolean(includeArchived),
       system: systemInstruction,
       allowExternal,
       mode,
@@ -1835,9 +1835,12 @@ async function prepareHeavyModeContext(req: express.Request) {
     debateMode: Boolean(debateMode),
     externalDraft,
     contextResult,
-    chamberActs,
-    includeArchived: Boolean(includeArchived),
-    allArticleSegments: flattenActsToSegments(chamberActs, Boolean(includeArchived)),
+    chamberActs: incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+    includeArchived: incidentDate ? true : Boolean(includeArchived),
+    allArticleSegments: flattenActsToSegments(
+      incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+      incidentDate ? true : Boolean(includeArchived),
+    ),
     commonCase,
     baseSystem,
   };
@@ -2568,8 +2571,8 @@ app.post('/api/analyze-stream', async (req, res) => {
         const finalized = await finalizeAnswerCitations({
           text: finalDisplayText,
           contextResult: citationContextResult,
-          chamberActs,
-          includeArchived: Boolean(includeArchived),
+          chamberActs: incidentDate ? selectActsForIncidentDate(chamberActs, incidentDate).acts : chamberActs,
+          includeArchived: incidentDate ? true : Boolean(includeArchived),
           system: systemInstruction,
           allowExternal,
           mode,
