@@ -370,6 +370,16 @@ export class HttpStatusError extends Error {
   }
 }
 
+function isNvidiaNemotronSlot(slot: ExternalSlotConfig): boolean {
+  try {
+    const host = new URL(slot.baseUrl).hostname.toLowerCase();
+    return host === 'integrate.api.nvidia.com' &&
+      slot.model.toLowerCase().startsWith('nvidia/nemotron-3.5-super-vl');
+  } catch {
+    return false;
+  }
+}
+
 export async function callOpenAiCompatibleProvider(
   params: {
     slot: ExternalSlotConfig;
@@ -399,6 +409,9 @@ export async function callOpenAiCompatibleProvider(
     model: slot.model,
     messages,
     temperature,
+    ...(isNvidiaNemotronSlot(slot)
+      ? { chat_template_kwargs: { enable_thinking: true } }
+      : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
@@ -523,6 +536,9 @@ export async function callOpenAiStreamProvider(
     messages,
     temperature,
     stream: true,
+    ...(isNvidiaNemotronSlot(slot)
+      ? { chat_template_kwargs: { enable_thinking: true } }
+      : {}),
   };
   if (typeof maxOutputTokens === 'number' && maxOutputTokens > 0) {
     body.max_tokens = maxOutputTokens;
