@@ -241,6 +241,8 @@ test('buildLegalContext applies only the edition effective on the supplied incid
   assert.match(result.contextText, /СТАРЫЙ ТЕКСТ НОРМЫ/);
   assert.doesNotMatch(result.contextText, /НОВЫЙ ТЕКСТ НОРМЫ/);
   assert.match(result.warnings.join(' '), /2026-10-15/);
+  assert.match(result.warnings.join(' '), /не проверяет подлинность/);
+  assert.match(result.warnings.join(' '), /обратную силу закона/);
 });
 
 test('buildLegalContext never falls back to an undated current edition for a dated event', () => {
