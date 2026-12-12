@@ -52,7 +52,7 @@ function splitQuoteFragments(quote: string): string[] {
   return quote
     .split(/\[\s*\.{2,}\s*\]|\[\s*…\s*\]|…|\.{3,}/)
     .map((f) => f.trim())
-    .filter((f) => squashText(f).length >= 12);
+    .filter((f) => squashText(f).length >= 4);
 }
 
 /**
