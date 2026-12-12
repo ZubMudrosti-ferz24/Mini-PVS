@@ -184,7 +184,7 @@ test('NVIDIA Nemotron slot enables provider-side reasoning without changing othe
   }, mockFetch);
 
   assert.equal(result.text, 'Юридический вывод.');
-  assert.equal(capturedBody.reasoning_effort, 'low');
+  assert.equal(capturedBody.reasoning_effort, 'none');
   assert.equal('chat_template_kwargs' in capturedBody, false);
   assert.equal(capturedBody.model, nvidiaSlot.model);
 
@@ -209,8 +209,48 @@ test('NVIDIA Nemotron slot enables provider-side reasoning without changing othe
     maxOutputTokens: 2000,
   }, streamFetch);
   assert.equal(streamed.text, 'Проверенный ответ.');
-  assert.equal(streamBody.reasoning_effort, 'low');
+  assert.equal(streamBody.reasoning_effort, 'none');
+  assert.deepEqual(streamBody.stream_options, { include_usage: true });
   assert.equal(streamBody.stream, true);
+});
+
+test('NVIDIA empty response reports max-token exhaustion without exposing reasoning text', async () => {
+  const nvidiaSlot = {
+    slot: 2 as const,
+    name: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKey: 'nvidia_secret',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    role: 'both' as const,
+    maxInputTokens: 100000,
+    configured: true,
+  };
+  const mockFetch = (async () => new Response(JSON.stringify({
+    choices: [{ message: { content: '', reasoning: 'must not leak' }, finish_reason: 'length' }],
+    usage: {
+      prompt_tokens: 12000,
+      completion_tokens: 9000,
+      total_tokens: 21000,
+      completion_tokens_details: { reasoning_tokens: 9000 },
+    },
+  }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })) as typeof fetch;
+
+  await assert.rejects(
+    callOpenAiCompatibleProvider({
+      slot: nvidiaSlot,
+      prompt: 'Длинный правовой контекст',
+      maxOutputTokens: 9000,
+    }, mockFetch),
+    (err: unknown) => {
+      assert.match(String(err), /finish_reason=length/);
+      assert.match(String(err), /reasoning_tokens=9000/);
+      assert.doesNotMatch(String(err), /must not leak/);
+      return true;
+    },
+  );
 });
 
 test('router retries twice on 503 transient failure before failing over to backup key', async () => {
