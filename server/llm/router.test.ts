@@ -599,6 +599,27 @@ test('checker excludes the writer provider family before same-family fallback sl
   assert.equal(result.meta.provider, 'Groq checker');
 });
 
+test('checker identifies gateway family from hostname before model-vendor label', async () => {
+  clearQuarantine();
+  const base = makeTestConfig().externalSlots[0];
+  const cfg = makeTestConfig({
+    externalSlots: [
+      { ...base, slot: 1, name: 'Mistral via OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', role: 'both' },
+      { ...base, slot: 2, name: 'OpenRouter secondary', baseUrl: 'https://openrouter.ai/api/v1', role: 'checker' },
+      { ...base, slot: 3, name: 'Mistral direct', baseUrl: 'https://api.mistral.ai/v1', role: 'checker' },
+    ],
+  });
+  const result = await generateWithRouter(
+    { prompt: 'Проверь ответ', tier: 'check', allowExternal: true, preferDifferentFromProvider: 'Mistral via OpenRouter' },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => ({ text: slot.name, usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } }),
+      callGemini: async () => ({ text: 'Gemini', usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } }),
+    },
+  );
+  assert.equal(result.meta.provider, 'Mistral direct');
+});
+
 test('checker tier prefers different provider when requested and testExternalSlotConnection checks /models', async () => {
   clearQuarantine();
   const cfg = makeTestConfig();
