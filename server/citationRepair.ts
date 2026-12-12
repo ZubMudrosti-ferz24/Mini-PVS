@@ -34,7 +34,7 @@ const MIN_COMPACT_ARTICLE_CHARS = 300;
 function numberMatches(articleNumber: string, wanted: string): boolean {
   const art = articleNumber.toLowerCase().replace(/^(?:ст\.?|статья)\s*/i, '').trim();
   const target = wanted.toLowerCase().trim();
-  return art === target || art.startsWith(`${target}.`) || art.startsWith(`${target}-`);
+  return art === target;
 }
 
 /** Подлинные тексты статей, которые нужны модели, чтобы исправить отмеченные ссылки. */
