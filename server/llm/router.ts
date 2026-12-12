@@ -100,6 +100,40 @@ function applyPriority(steps: CandidateStep[], config: LlmConfig, tier: LlmGener
     .map(({ step }) => step);
 }
 
+
+function providerFamily(providerLabel: string, slot?: ExternalSlotConfig): string {
+  if (!slot) {
+    const normalized = providerLabel.toLowerCase();
+    if (normalized.includes('gemini') || normalized.includes('google')) return 'google';
+    return normalized;
+  }
+  const host = (() => {
+    try { return new URL(slot.baseUrl).hostname.toLowerCase(); } catch { return ''; }
+  })();
+  const model = slot.model.toLowerCase();
+  const label = slot.name.toLowerCase();
+  const known: Array<[string, RegExp]> = [
+    ['google', /google|generativelanguage|aiplatform/],
+    ['nvidia', /nvidia|integrate\.api\.nvidia/],
+    ['mistral', /mistral/],
+    ['groq', /groq/],
+    ['cerebras', /cerebras/],
+    ['cloudflare', /cloudflare/],
+    ['openrouter', /openrouter/],
+    ['together', /together/],
+    ['fireworks', /fireworks/],
+    ['deepseek', /deepseek/],
+    ['cohere', /cohere/],
+    ['perplexity', /perplexity/],
+    ['xai', /x\.ai|xai/],
+  ];
+  for (const [family, pattern] of known) {
+    if (pattern.test(host) || pattern.test(label) || pattern.test(model)) return family;
+  }
+  // Unknown OpenAI-compatible gateways are grouped by hostname, not display name.
+  return host || label || 'unknown-external';
+}
+
 function buildCandidates(
   config: LlmConfig,
   params: LlmGenerateParams,
@@ -139,11 +173,11 @@ function buildCandidates(
     }
   };
 
-  const addExternalSteps = (excludeProviderLabel?: string) => {
+  const addExternalSteps = (familyFilter?: (family: string) => boolean) => {
     if (!params.allowExternal) return;
     for (const slot of config.externalSlots) {
       if (!slotMatchesTier(slot, params.tier)) continue;
-      if (excludeProviderLabel && slot.name === excludeProviderLabel) continue;
+      if (familyFilter && !familyFilter(providerFamily(slot.name, slot))) continue;
       pushStep({
         providerType: 'openai-compatible',
         providerLabel: slot.name,
@@ -156,32 +190,29 @@ function buildCandidates(
   };
 
   if (params.tier === 'check') {
-    const preferDifferent = Boolean(params.preferDifferentFromProvider && params.allowExternal);
-    const writerWasGemini =
-      params.preferDifferentFromProvider === 'Gemini' ||
-      params.preferDifferentFromProvider === 'Gemini (резервный ключ)' ||
-      params.preferDifferentFromProvider === 'gemini' ||
-      params.preferDifferentFromProvider === 'gemini-backup';
-
-    if (preferDifferent && writerWasGemini) {
-      // Prefer external checker/both slot first so errors don't match primary writer
-      addExternalSteps();
+    const writerLabel = params.preferDifferentFromProvider;
+    if (writerLabel) {
+      const writerSlot = config.externalSlots.find((slot) =>
+        slot.name.toLowerCase() === writerLabel.toLowerCase() ||
+        slot.model.toLowerCase() === writerLabel.toLowerCase(),
+      );
+      const writerFamily = providerFamily(writerLabel, writerSlot);
+      // First try genuinely different provider families. Same-family slots remain
+      // available only after independent Gemini/other-family candidates fail.
+      addExternalSteps((family) => family !== writerFamily);
       addGeminiSteps([
         { model: config.modelCheck, primaryRetries: 1 },
         { model: config.modelFallback, primaryRetries: 0 },
       ]);
-      return steps; // Preserve the explicit different-provider requirement.
-    } else {
-      addGeminiSteps([
-        { model: config.modelCheck, primaryRetries: 1 },
-        { model: config.modelFallback, primaryRetries: 0 },
-      ]);
-      addExternalSteps(params.preferDifferentFromProvider);
-      if (params.preferDifferentFromProvider) {
-        // Allow previously excluded slot only as final fallback if needed
-        addExternalSteps();
-      }
+      addExternalSteps((family) => family === writerFamily);
+      return steps; // Explicit independence outranks configured generic priority.
     }
+
+    addGeminiSteps([
+      { model: config.modelCheck, primaryRetries: 1 },
+      { model: config.modelFallback, primaryRetries: 0 },
+    ]);
+    addExternalSteps();
     return applyPriority(steps, config, params.tier);
   }
 
