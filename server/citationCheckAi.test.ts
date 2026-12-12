@@ -35,3 +35,11 @@ test('citation checker preserves the requested array when the JSON object has ot
   assert.equal(parsed[0].norm, 'ст. 3');
   assert.equal(parsed[0].verdict, 'contradicts');
 });
+
+test('empty citation items are not replaced by unrelated diagnostic arrays', () => {
+  const parsed = parseAiVerificationJson(JSON.stringify({
+    items: [],
+    diagnostics: ['no claims were extracted'],
+  }));
+  assert.deepEqual(parsed, []);
+});
