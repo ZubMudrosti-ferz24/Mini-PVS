@@ -1219,7 +1219,8 @@ app.post('/api/chambers/:chamberId/acts', async (req, res) => {
     || (body.effectiveFrom !== undefined && body.effectiveFrom !== '' && !isValidIsoLegalDate(body.effectiveFrom))
     || (body.effectiveTo !== undefined && body.effectiveTo !== '' && !isValidIsoLegalDate(body.effectiveTo))
     || (Boolean(body.effectiveTo) && !body.effectiveFrom)
-    || (Boolean(body.effectiveFrom) && (typeof body.effectiveSource !== 'string' || body.effectiveSource.trim().length < 5 || body.effectiveSource.length > 500))
+    || (body.effectiveSource !== undefined && (typeof body.effectiveSource !== 'string' || body.effectiveSource.length > 500))
+    || (Boolean(body.effectiveFrom) && (typeof body.effectiveSource !== 'string' || body.effectiveSource.trim().length < 5))
     || (Boolean(body.effectiveFrom && body.effectiveTo) && String(body.effectiveTo) < String(body.effectiveFrom))
     || !Number.isInteger(hierarchyLevel) || hierarchyLevel < 1 || hierarchyLevel > 8
     || !['active', 'archived', 'unverified'].includes(body.editionStatus)
