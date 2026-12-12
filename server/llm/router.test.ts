@@ -1126,3 +1126,34 @@ test('streaming JSON mode retries 422 gateway validation errors and JSON-wording
     assert.equal(attempts, 2);
   }
 });
+
+test('checker does not treat Gemini behind an unknown custom proxy as an independent family', async () => {
+  clearQuarantine();
+  const base = makeTestConfig().externalSlots[0];
+  const cfg = makeTestConfig({
+    geminiApiKey: 'key_primary',
+    geminiApiKeyBackup: '',
+    externalSlots: [
+      { ...base, slot: 1, name: 'My Custom Proxy', baseUrl: 'https://my-proxy.internal/v1', model: 'gemini-3.8-flash', role: 'writer' },
+      { ...base, slot: 2, name: 'Google Gateway', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.8-flash', role: 'checker' },
+      { ...base, slot: 3, name: 'Mistral Checker', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', role: 'checker' },
+    ],
+  });
+  let selected = '';
+  const result = await generateWithRouter(
+    { prompt: 'Проверь', tier: 'check', allowExternal: true, preferDifferentFromProvider: 'My Custom Proxy' },
+    {
+      config: cfg,
+      callOpenAi: async ({ slot }) => {
+        selected = slot.name;
+        return { text: slot.name, usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+      callGemini: async () => {
+        selected = 'Gemini';
+        return { text: 'Gemini', usage: { promptTokens: 1, candidatesTokens: 1, cachedTokens: 0, totalTokens: 2 } };
+      },
+    },
+  );
+  assert.equal(selected, 'Mistral Checker');
+  assert.equal(result.meta.provider, 'Mistral Checker');
+});
