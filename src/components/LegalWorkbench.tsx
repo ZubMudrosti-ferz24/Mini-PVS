@@ -1050,6 +1050,16 @@ export const LegalWorkbench: React.FC<LegalWorkbenchProps> = ({
           : nextMain,
       );
       setStyleAudit(data.styleAudit);
+      if (data.integrityRejected) {
+        setStyleNotice(data.message || 'Редактура отклонена: исходный текст сохранён без изменений.');
+        if (data.meta) {
+          setLlmMeta(data.meta as LlmResponseMeta);
+        }
+        if (data.usage && (data.usage as LlmUsageMeta).totalTokens > 0) {
+          setLlmUsage(data.usage as LlmUsageMeta);
+        }
+        return;
+      }
       if (data.alreadyClean) {
         setStyleNotice(data.message || 'Текст чистый');
         return;
